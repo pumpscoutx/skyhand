@@ -211,7 +211,9 @@ flowchart LR
 
 ## Privacy and control
 
-- **What leaves your computer:** screenshots and the words of your request, sent only to the model you connected.
+- **What leaves your computer:** screenshots, the words of your request and, in the browser, the text visible on the
+  page (up to 2,000 characters a turn, so Skyhand reads words instead of guessing them from pixels), sent only to the
+  model you connected.
   With the on-device speech the apps include, your voice itself stays on the computer.
 - **"Hey Sky" is checked on your computer.** Until you say it, nothing you say leaves the computer or appears on
   screen. Settings → Wake on "Hey Sky" turns it off.

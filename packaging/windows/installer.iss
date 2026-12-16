@@ -1,7 +1,7 @@
 ; Inno Setup script: a per-user installer (no admin prompt) for the Skyhand Windows app.
 ; Build: iscc installer.iss  (build.ps1 does this after PyInstaller). Output: dist\SkyhandSetup-<version>.exe
 #ifndef AppVersion
-#define AppVersion "0.2.2"
+#define AppVersion "0.3.0"
 #endif
 
 [Setup]
@@ -45,3 +45,29 @@ Filename: "{app}\Skyhand.exe"; Description: "Open Skyhand"; Flags: nowait postin
 
 [UninstallRun]
 Filename: "{app}\Skyhand.exe"; Parameters: "--cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "SkyhandCleanup"
+
+[Code]
+// A running Skyhand, or the helper Chrome starts for the extension
+// (skyhand-native-host.exe), keeps its files locked: copying over them fails with
+// "access denied". Close both before installing or uninstalling. Restart Manager
+// (CloseApplications) can miss the helper, because Chrome owns it.
+procedure CloseSkyhand();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM Skyhand.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM skyhand-native-host.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500); // let Windows release the files
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseSkyhand();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseSkyhand();
+  Result := True;
+end;
