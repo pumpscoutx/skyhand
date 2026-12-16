@@ -53,6 +53,15 @@ def _data(name: str) -> Path:
     return d / name
 
 
+def _join(base: str, more: str) -> str:
+    """Words said after a request has started join it as a list: "open the 2048 game, left, right"
+    reads as further instructions, and "book a table for 4, on Friday" still reads as one request."""
+    base, more = base.rstrip(), more.strip()
+    if base.endswith((".", "!", "?")):  # a finished sentence: the next one follows it
+        return f"{base} {more}"
+    return f"{base.rstrip(',')}, {more}"
+
+
 def _load(name: str, default):
     try:
         return json.loads(_data(name).read_text(encoding="utf-8"))
@@ -390,7 +399,7 @@ class DesktopApp:
         base = self.hold.get("voice_base")
         if base and self._busy():
             # More of the request after a pause: the task hears it as it's said, added to what came before.
-            full = f"{base} {text}"
+            full = _join(base, text)
             if len(full) > len(self.hold.get("voice_shown") or base) + 3:
                 self.hold["voice_shown"] = full
                 self._correct(full, final=False)
@@ -407,7 +416,7 @@ class DesktopApp:
         if self._busy():
             # A follow-up while working: it adds to the request, never replaces it.
             base = self.hold.get("voice_base")
-            full = f"{base} {text}" if base else text
+            full = _join(base, text) if base else text
             self._correct(full, final=True)
             self.hold["voice_base"] = full
             self.hold.pop("voice_shown", None)

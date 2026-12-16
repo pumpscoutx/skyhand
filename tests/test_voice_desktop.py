@@ -237,3 +237,21 @@ def test_words_said_while_the_model_loads_are_kept(monkeypatch):
     first_listening = next(t for t, st in states if st.get("listening"))
     assert first_listening < 0.3  # "Listening" at once, not after the load
     assert finals == [sentence]  # and the start of the sentence wasn't lost
+
+
+def test_single_words_after_a_request_join_it_as_instructions(app):
+    """ "Hey Sky, open the 2048 game" then "left", "right": the task reads them as more
+    instructions ("..., left, right"), not as part of the game's name."""
+    a, started, brain = app
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        a._voice_intent("open the 2048 game")
+        a._voice_final("open the 2048 game")
+        await asyncio.sleep(0.05)
+        a._voice_final("left")
+        a._voice_final("right")
+        a.runner.cancel()
+
+    asyncio.run(run())
+    assert brain.updates[-1][0] == "open the 2048 game, left, right"
