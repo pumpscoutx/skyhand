@@ -8,6 +8,9 @@
   window.__skyhandKeyguard = true;
   const guard = (e) => {
     if (!e.target || e.target.localName !== "skyhand-overlay") return;
+    // A copy left from before the extension was reloaded must not hold keys back
+    // from the new one.
+    try { if (!chrome.runtime.id) return; } catch { return; }
     e.stopImmediatePropagation();
     const on = window.__skyhandOnKey;
     if (typeof on === "function") on(e);

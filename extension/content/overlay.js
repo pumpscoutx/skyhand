@@ -82,7 +82,7 @@
     <div class="bar"><i></i></div>
   </div>
   <div class="vp" data-show="false" data-mode="listening" data-open="false">
-    <div class="vp-orb" aria-hidden="true"><i class="vp-glow"></i><i class="vp-ring"></i><i class="vp-ring"></i><i class="vp-ring"></i><i class="vp-arc"></i><img class="vp-logo" src="${chrome.runtime.getURL("icons/orb.png")}" alt=""></div>
+    <div class="vp-orb" aria-hidden="true"><i class="vp-glow"></i><i class="vp-ring"></i><i class="vp-ring"></i><i class="vp-ring"></i><i class="vp-arc"></i><img class="vp-logo" src="${chrome.runtime.getURL("icons/orb-clear.png")}" alt=""></div>
     <div class="vp-pill">
       <div class="vp-now">
         <button class="vp-body" type="button" aria-label="Listening. Click to type instead"><span class="vp-text">Listening</span></button>
@@ -90,7 +90,7 @@
       </div>
       <form class="vp-type" inert>
         <input class="vp-input" type="text" spellcheck="false" autocomplete="off" placeholder="Ask Skyhand to do something…" aria-label="Tell Skyhand what to do">
-        <button class="vp-send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+        <button class="vp-send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
       </form>
     </div>
   </div>
@@ -117,6 +117,7 @@
     window.__skyhandKeyguard = true; // injected without keyguard.js: guard from here
     const guard = (e) => {
       if (!e.target || e.target.localName !== "skyhand-overlay") return;
+      try { if (!chrome.runtime.id) return; } catch { return; }
       e.stopImmediatePropagation();
       window.__skyhandOnKey(e);
     };
@@ -528,25 +529,35 @@
     if ((pillView || {}).stop === "task") return post({ type: "task.stop" });
     post({ type: "pill.close" });
   });
-  const syncSend = () => (vpSend.disabled = !vpInput.value.trim());
+  // The arrow only looks off while empty: a disabled submit button would also block
+  // Enter (implicit submission), and sending must never depend on a key event arriving.
+  const syncSend = () => (vpSend.dataset.empty = String(!vpInput.value.trim()));
+  syncSend();
   onKey(vpInput, "input", syncSend);
   onKey(vpInput, "keydown", (e) => {
-    if (e.key === "Escape") {
+    setTimeout(syncSend); // after the key has changed the text
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      sendTyped();
+    } else if (e.key === "Escape") {
       e.preventDefault();
       setTyping(false);
     }
   });
   $(".vp-type").addEventListener("submit", (e) => {
     e.preventDefault();
+    sendTyped();
+  });
+  function sendTyped() {
     const text = vpInput.value.trim();
-    if (!text) return;
+    if (!text) return vpInput.focus();
     post({ type: "task.start", text, live: ((state && state.settings) || {}).mode !== "preview" });
     vpInput.value = "";
     syncSend();
     dismissed = null;
     expanded = false;
     setTyping(false);
-  });
+  }
   // A click anywhere else folds the text box back into the pill (the draft stays).
   document.addEventListener("pointerdown", (e) => { if (typing && !e.composedPath().includes(host)) setTyping(false); }, true);
   // Typing on the page while the microphone is on: the keyboard's clatter can be

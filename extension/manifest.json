@@ -74,7 +74,7 @@
       "resources": [
         "content/overlay.css",
         "icons/icon-64.png",
-        "icons/orb.png"
+        "icons/orb-clear.png"
       ],
       "matches": [
         "http://*/*",
