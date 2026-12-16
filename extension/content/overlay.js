@@ -86,7 +86,8 @@
     <div class="vp-pill">
       <div class="vp-now">
         <button class="vp-body" type="button" aria-label="Listening. Click to type instead"><span class="vp-text">Listening</span></button>
-        <button class="vp-stop" type="button" aria-label="Stop"><i></i></button>
+        <button class="vp-mic" type="button" aria-pressed="false" aria-label="Talk to Skyhand"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="vp-stop" type="button" aria-label="Close"><i></i></button>
       </div>
       <form class="vp-type" inert>
         <input class="vp-input" type="text" spellcheck="false" autocomplete="off" placeholder="Ask Skyhand to do something…" aria-label="Tell Skyhand what to do">
@@ -103,6 +104,25 @@
   const palette = $(".palette"), scrim = $(".scrim"), input = $(".pal-input"), list = $(".pal-list");
   const hud = $(".hud"), timeline = $(".timeline");
   root.querySelector("link").addEventListener("load", () => (host.style.visibility = "visible"));
+
+  // Keys typed into Skyhand's own boxes: keyguard.js holds them back from the page
+  // (which could swallow them) and hands them here.
+  const keyHandlers = new Map();
+  const onKey = (el, type, fn) => keyHandlers.set(el, { ...(keyHandlers.get(el) || {}), [type]: fn });
+  window.__skyhandOnKey = (e) => {
+    const el = root.activeElement;
+    const fn = el && (keyHandlers.get(el) || {})[e.type];
+    if (fn) fn(e);
+  };
+  if (!window.__skyhandKeyguard) {
+    window.__skyhandKeyguard = true; // injected without keyguard.js: guard from here
+    const guard = (e) => {
+      if (!e.target || e.target.localName !== "skyhand-overlay") return;
+      e.stopImmediatePropagation();
+      window.__skyhandOnKey(e);
+    };
+    for (const t of ["keydown", "keyup", "keypress", "beforeinput", "input", "textInput", "compositionstart", "compositionupdate", "compositionend", "paste", "copy", "cut"]) window.addEventListener(t, guard, true);
+  }
   (document.documentElement || document).appendChild(host);
 
   let state = null, myTab = null, port = null, mode = "live", pick = -1, lastSeq = null;
@@ -121,8 +141,6 @@
         state = m;
         render();
       } else if (m.type === "palette.toggle") togglePalette();
-      else if (m.type === "pill.open") openPill();
-      else if (m.type === "pill.close") closePill();
       else if (m.type === "toast" && document.hasFocus()) toast(m.text);
     });
     port.onDisconnect.addListener(() => {
@@ -317,8 +335,7 @@
     post({ type: "task.start", text, live: mode === "live" });
   }
 
-  input.addEventListener("keydown", (e) => {
-    e.stopPropagation();
+  onKey(input, "keydown", (e) => {
     const recent = (state && state.recent) || [];
     if (e.key === "Enter") {
       e.preventDefault();
@@ -339,8 +356,6 @@
       renderPalette();
     }
   });
-  // Keep the page's own shortcuts away while typing in the bar.
-  for (const t of ["keyup", "keypress", "input"]) input.addEventListener(t, (e) => e.stopPropagation());
   scrim.addEventListener("mousedown", () => togglePalette(false));
   root.querySelectorAll(".seg button").forEach((b) =>
     b.addEventListener("click", () => {
@@ -420,40 +435,44 @@
   }
 
   // ------------------------------------------------------- listening pill
-  // Opened by the toolbar icon (only without the Windows app, whose own widget is the pill).
-  // What it says follows the Windows widget (desktop/orb.py): listening, the words so far,
-  // the task's progress, then its result for a few seconds.
-  const vp = $(".vp"), vpText = $(".vp-text"), vpInput = $(".vp-input"), vpSend = $(".vp-send");
-  const DONE_MS = 4000, READY_MS = 30000;
-  let pillOn = false, pillAt = 0, typing = false, endedSeen = null, endedAt = 0, pillView = null, pillTimer = null;
+  // Opened by the toolbar icon; one pill for every tab, until it is closed (the
+  // background keeps state.pill). With the Windows app, the app's own widget is
+  // the pill and nothing is drawn here. What it says follows the app's widget
+  // (desktop/orb.py): listening, the words so far, the task's progress, its result.
+  const vp = $(".vp"), vpText = $(".vp-text"), vpInput = $(".vp-input"), vpSend = $(".vp-send"), vpMic = $(".vp-mic");
+  const DONE_MS = 4000;
+  let typing = false, endedSeen = undefined, endedAt = 0, pillView = null, pillTimer = null, pausedForTyping = false, shownAt = 0;
+
+  const pillUp = () => !!(state && state.pill && !state.desktop);
 
   function pillState() {
-    if (!pillOn || !state) return null;
+    if (!pillUp()) return null;
     const v = state.voice || {};
     const t = state.task;
     const listening = !!v.listening && !v.waiting;
-    const fresh = Date.now() - pillAt < 6000;
-    if (state.conn !== "connected" && !listening) {
-      if (!fresh) return null;
+    if (state.conn !== "connected") {
       return { mode: "error", stop: "close", text: state.conn === "connecting" ? "Connecting to Skyhand…" : state.conn === "unpaired" ? "Not paired yet: right-click the icon, Open panel" : "Skyhand isn't running. Start the app" };
     }
-    if (state.model && !state.model.ready && !listening && fresh) return { mode: "error", stop: "close", text: "Connect a model first: right-click the icon, Open panel" };
-    if (t && t.tabId === myTab && !t.endedAt) {
+    if (state.model && !state.model.ready) return { mode: "error", stop: "close", text: "Connect a model first: right-click the icon, Open panel" };
+    if (t && !t.endedAt) {
       const text = t.confirm ? "Needs your OK" : ["Starting", "Thinking"].includes(t.phase) && t.text ? t.text : t.phase || "Working";
       return { mode: "working", text, stop: "task" };
     }
-    if (t && t.tabId === myTab && t.endedAt) {
+    if (t && t.endedAt) {
+      if (endedSeen === undefined) endedSeen = t.id; // a result from before the pill opened isn't news
       if (endedSeen !== t.id) { endedSeen = t.id; endedAt = Date.now(); }
       if (Date.now() - endedAt < DONE_MS) {
         const ok = t.status === "done";
-        return { mode: ok ? "done" : "failed", text: ok ? t.summary || "Done" : t.status === "stopped" ? "Stopped" : t.error ? `Couldn't finish: ${t.error}` : "Couldn't finish", stop: "close" };
+        return { mode: ok ? "done" : "failed", stop: "close", text: ok ? t.summary || "Done" : t.status === "stopped" ? "Stopped" : t.error ? `Couldn't finish: ${t.error}` : "Couldn't finish" };
       }
     }
-    if (v.error && !listening) return { mode: "error", text: v.error, stop: "close" };
-    if (listening) return { mode: "listening", text: v.text ? tail(v.text) : v.preparing ? v.hint || "Getting voice ready…" : "Listening", stop: "voice" };
-    if (typing) return { mode: "listening", text: "Listening", stop: "voice" };
-    if (Date.now() - pillAt < READY_MS && !v.final) return { mode: "listening", text: v.hint || "Getting ready…", stop: "voice" };
-    return null;
+    if (v.error && !listening) return { mode: "error", stop: "close", text: v.error };
+    if (listening) {
+      pausedForTyping = false;
+      return { mode: "listening", stop: "close", text: v.text ? tail(v.text) : v.preparing ? v.hint || "Getting voice ready…" : "Listening" };
+    }
+    if (Date.now() - state.pillAt < 4000 && !pausedForTyping) return { mode: "listening", stop: "close", text: v.hint || "Getting ready…" };
+    return { mode: "idle", stop: "close", text: pausedForTyping ? "Paused while you type" : "Ask Skyhand" };
   }
   const tail = (s, n = 46) => {
     s = String(s).split(/\s+/).join(" ");
@@ -464,38 +483,36 @@
     const view = pillState();
     const was = !!pillView;
     pillView = view;
+    clearTimeout(pillTimer);
     if (!view) {
-      if (was || pillOn) closePill(true);
+      if (was) {
+        setTyping(false);
+        vp.dataset.show = "false";
+        endedSeen = undefined;
+        renderHud(); // the card comes back
+      }
       return;
+    }
+    if (!was) {
+      // Only the click that opened it animates; switching tabs just shows it.
+      vp.dataset.enter = String(Date.now() - state.pillAt < 1500);
+      shownAt = Date.now();
     }
     vp.dataset.show = "true";
     vp.dataset.mode = view.mode;
     vpText.textContent = view.text;
     vpText.dataset.strong = String(["Listening", "Needs your OK", "Done", "Stopped"].includes(view.text));
-    $(".vp-stop").setAttribute("aria-label", view.stop === "task" ? "Stop Skyhand" : view.stop === "voice" ? "Stop listening" : "Close");
+    const listening = !!(state.voice && state.voice.listening && !state.voice.waiting);
+    vpMic.setAttribute("aria-pressed", String(listening));
+    vpMic.setAttribute("aria-label", listening ? "Stop listening" : "Talk to Skyhand");
+    vpMic.hidden = view.mode === "error";
+    $(".vp-stop").setAttribute("aria-label", view.stop === "task" ? "Stop Skyhand" : "Close");
+    $(".vp-stop").dataset.kind = view.stop;
     $(".vp-body").setAttribute("aria-label", `${view.text}. Click to type instead`);
-    // The pill's resting width follows its words, like the app's (150px at least).
-    if (!typing) vp.style.setProperty("--vp-w", `${Math.max(150, Math.min(vpText.scrollWidth + 70, innerWidth - 32))}px`);
-    clearTimeout(pillTimer);
+    // The resting width follows the words (like the app's pill); typing opens it wide.
+    vp.style.setProperty("--vp-w", `${Math.max(176, Math.min(vpText.scrollWidth + 104, 420, innerWidth - 32))}px`);
     pillTimer = setTimeout(() => state && renderPill(), 500); // results and "Getting ready" time out
     if (!was) renderHud();
-  }
-
-  function openPill() {
-    pillOn = true;
-    pillAt = Date.now();
-    endedSeen = state && state.task ? state.task.id : null; // an old result isn't news
-    state && render();
-  }
-
-  function closePill(fromRender) {
-    pillOn = false;
-    setTyping(false);
-    vp.dataset.show = "false";
-    clearTimeout(pillTimer);
-    pillView = null;
-    if (!fromRender && state) render();
-    else if (state && state.task) renderHud(); // the card comes back
   }
 
   function setTyping(on) {
@@ -503,12 +520,8 @@
     vp.dataset.open = String(on);
     $(".vp-type").inert = !on;
     $(".vp-now").inert = on;
-    if (on) {
-      setTimeout(() => vpInput.focus(), 200);
-    } else {
-      vpInput.blur();
-      state && renderPill();
-    }
+    if (on) setTimeout(() => vpInput.focus(), 180);
+    else vpInput.blur();
   }
 
   $(".vp-body").addEventListener("click", () => {
@@ -516,36 +529,49 @@
     if (state && state.voice && state.voice.listening) post({ type: "voice.stop" });
     setTyping(true);
   });
+  vpMic.addEventListener("click", () => {
+    const on = !!(state && state.voice && state.voice.listening);
+    pausedForTyping = false;
+    post({ type: on ? "voice.stop" : "voice.start" });
+  });
   $(".vp-stop").addEventListener("click", () => {
-    const view = pillView || {};
-    if (view.stop === "task") return post({ type: "task.stop" });
-    if (view.stop === "voice") post({ type: "voice.stop" });
-    closePill();
+    if ((pillView || {}).stop === "task") return post({ type: "task.stop" });
+    post({ type: "pill.close" });
   });
   const syncSend = () => (vpSend.disabled = !vpInput.value.trim());
-  vpInput.addEventListener("input", (e) => { e.stopPropagation(); syncSend(); });
-  vpInput.addEventListener("keydown", (e) => {
-    e.stopPropagation();
+  onKey(vpInput, "input", syncSend);
+  onKey(vpInput, "keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault();
       setTyping(false);
     }
   });
-  for (const t of ["keyup", "keypress"]) vpInput.addEventListener(t, (e) => e.stopPropagation());
   $(".vp-type").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (e.isComposing) return;
     const text = vpInput.value.trim();
     if (!text) return;
     post({ type: "task.start", text, live: ((state && state.settings) || {}).mode !== "preview" });
-    vpInput.value = ""; // the draft is kept until it is sent
+    vpInput.value = "";
     syncSend();
     dismissed = null;
     expanded = false;
     setTyping(false);
   });
   // A click anywhere else folds the text box back into the pill (the draft stays).
-  document.addEventListener("pointerdown", (e) => { if (typing && !e.composedPath().includes(vp)) setTyping(false); }, true);
+  document.addEventListener("pointerdown", (e) => { if (typing && !e.composedPath().includes(host)) setTyping(false); }, true);
+  // Typing on the page while the microphone is on: the keyboard's clatter can be
+  // heard as words and start something you didn't ask for. Listening pauses; the
+  // pill's mic button turns it back on.
+  window.addEventListener("keydown", (e) => {
+    if (e.target === host || !pillUp() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key.length !== 1 && e.key !== "Backspace" && e.key !== "Enter") return;
+    const v = state.voice || {};
+    // (not while a task runs: then the keys may be Skyhand's own typing)
+    if (v.listening && !v.waiting && !(state.task && !state.task.endedAt)) {
+      pausedForTyping = true;
+      post({ type: "voice.stop" });
+    }
+  }, true);
 
   connect();
 })();

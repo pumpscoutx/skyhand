@@ -39,6 +39,8 @@ let provider = "";
 let model = null; // { name, model, ready, ... } from the brain
 let auto = "unknown"; // native host: unknown | yes | no
 let desktop = false; // the brain is the Windows app's: its voice widget is the one listening pill
+let pill = false; // the listening pill is up (on every tab, until it is closed)
+let pillAt = 0;
 const NATIVE_HOST = "ai.skyhand.brain";
 let task = null;
 let voice = null; // { listening, level, text, final, error } while the mic is on
@@ -185,6 +187,8 @@ async function onBrainMessage(msg) {
     case "voice.state": {
       const { type, ...v } = msg;
       voice = v.listening || v.error ? v : null;
+      // The Windows app's widget is the pill: it closing ends the pill here too.
+      if (desktop && pill && !(voice && voice.listening)) pill = false;
       broadcast();
       break;
     }
@@ -404,6 +408,8 @@ function snapshot() {
     model,
     auto,
     desktop,
+    pill,
+    pillAt,
     settings: { ...settings, token: settings.token ? "set" : "" },
     task,
     voice,
@@ -449,6 +455,9 @@ async function onUiMessage(m, from) {
     case "task.start":
       startTask({ text: m.text, live: m.live, attachments: Array.isArray(m.attachments) ? m.attachments.slice(0, 8) : [],
                   tabId: from.tabId ?? (await activeTabId()) });
+      break;
+    case "pill.close":
+      closePill();
       break;
     case "thread.new":
       threadStart = Date.now();
@@ -556,24 +565,13 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 // over every window): the extension borrows it and the words still act on this tab.
 // Without it, the pill is drawn on the page. Pages Skyhand can't draw on, or no
 // connection yet: the side panel opens instead.
-function postToTab(tabId, msg) {
-  let ok = false;
-  for (const p of ports) {
-    if (p.kind === "overlay" && p.tabId === tabId) {
-      p.port.postMessage(msg);
-      ok = true;
-    }
-  }
-  return ok;
-}
-
 // Tabs open before the extension was installed or reloaded have no live page
 // script: put one there now instead of waiting for the tab to reload.
 async function ensureOverlay(tabId) {
   const has = () => [...ports].some((p) => p.kind === "overlay" && p.tabId === tabId);
   if (has()) return true;
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["content/overlay.js"] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content/keyguard.js", "content/overlay.js"] });
   } catch {
     return false;
   }
@@ -581,31 +579,41 @@ async function ensureOverlay(tabId) {
   return has();
 }
 
-async function togglePill(tab) {
+function usable() {
+  return conn === "connected" && !(model && !model.ready);
+}
+
+function closePill() {
+  if (!pill) return;
+  pill = false;
+  if (voice && voice.listening) send({ type: "voice.stop" });
+  broadcast();
+}
+
+async function openPill(tab) {
   await ready;
-  const listening = !!(voice && voice.listening && !voice.waiting);
-  const usable = conn === "connected" && !(model && !model.ready);
-  // With the Windows app, its own widget is the pill, on any page.
-  if (desktop && usable) return send({ type: listening ? "voice.stop" : "voice.start" });
-  if (listening) {
-    send({ type: "voice.stop" });
-    postToTab(tab.id, { type: "pill.close" });
-    return;
-  }
-  if (!/^https?:/.test(tab.url || "") || !(await ensureOverlay(tab.id))) return false;
-  postToTab(tab.id, { type: "pill.open" }); // not connected yet: the pill says why
-  if (usable) send({ type: "voice.start" });
+  pill = true;
+  pillAt = Date.now();
+  broadcast();
+  if (!desktop) await ensureOverlay(tab.id);
+  if (usable()) send({ type: "voice.start" });
   return true;
 }
 
+// First click: the listening pill. With the pill up, the icon opens the side panel.
 chrome.action.onClicked.addListener((tab) => {
-  // Pages Skyhand can't draw on (chrome://, the Web Store, PDFs): the side panel,
-  // opened right away because it only opens inside the click.
-  if (!/^https?:/.test(tab.url || "") && !(desktop && conn === "connected")) {
-    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-    return;
-  }
-  togglePill(tab);
+  const panel = () => chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  if (pill) return panel(); // (the panel only opens inside the click: decided before any await)
+  const web = /^https?:/.test(tab.url || "");
+  if (desktop && usable()) return openPill(tab); // the app's widget works over any page
+  if (!web) return panel(); // chrome:// pages, the Web Store, PDFs: Skyhand can't draw there
+  openPill(tab);
+});
+
+// The pill stays at the top while you move between tabs: tabs opened before the
+// extension was (re)loaded get their page script when you switch to them.
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  if (pill && !desktop) ensureOverlay(tabId);
 });
 
 // Right-click on the icon: the panel and the command bar, which the old popup linked to.
@@ -626,7 +634,7 @@ globalThis.skyhand = {
   stopTask,
   snapshot,
   openPalette,
-  togglePill: async (tabId) => togglePill(await chrome.tabs.get(tabId)),
+  togglePill: async (tabId) => (pill ? closePill() : openPill(await chrome.tabs.get(tabId))),
   configure: (values) => onUiMessage({ type: "settings.set", values }, null),
   answer: (ok) => task && task.confirm && onUiMessage({ type: "confirm.reply", id: task.confirm.id, ok }, null),
   // Tests open the side panel as a tab; this points its tasks at a page tab instead.

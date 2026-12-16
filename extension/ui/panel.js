@@ -362,11 +362,39 @@ function turnEl(t, live) {
 }
 
 let liveSig = "";
+// Empty conversation: a greeting and a few things to try (your recent ones first).
+const SUGGEST = ["Summarize this page", "Find the contact email on this site", "Fill in this form from my notes"];
+let helloSig = "";
+function renderHello(show) {
+  $(".sp-hello").hidden = !show;
+  if (!show) return;
+  const list = [...new Set([...(state.recent || []), ...SUGGEST])].slice(0, 4);
+  if (list.join("\n") === helloSig) return;
+  helloSig = list.join("\n");
+  $(".sp-sugg").replaceChildren(...list.map((text) => {
+    const b = h("button", "sp-sugg-item");
+    b.type = "button";
+    b.setAttribute("role", "listitem");
+    b.append(h("span", "sp-sugg-text", text));
+    const arrow = h("span", "sp-sugg-arrow");
+    arrow.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+    b.append(arrow);
+    b.addEventListener("click", () => {
+      input.value = text;
+      autosize();
+      renderComposer();
+      input.focus();
+    });
+    return b;
+  }));
+}
+
 function renderThread() {
   const items = state.thread || [];
   const t = state.task;
   const showLive = !!(t && !t.endedAt);
   thread.hidden = !items.length && !showLive;
+  renderHello(thread.hidden);
 
   // finished turns: build once, keep
   const want = items.map((i) => i.id);
@@ -599,7 +627,9 @@ function renderVoice() {
   mic.disabled = state.conn !== "connected" || noModel();
   mic.title = v.listening ? "Stop listening" : "Talk to Skyhand";
   const box = $(".sp-voice");
-  box.hidden = st === "idle";
+  // While the listening pill is up on the page (or the app's widget), it shows the
+  // listening: the panel doesn't repeat it.
+  box.hidden = st === "idle" || (!!state.pill && st !== "speaking");
   box.dataset.state = st;
   $(".sp-voice-label").textContent = { listening: v.preparing ? "Getting ready" : "Listening", processing: "Working on it", speaking: "Speaking", error: "Couldn't listen" }[st] || "";
   $(".sp-voice-text").textContent =
