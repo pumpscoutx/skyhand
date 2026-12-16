@@ -29,7 +29,7 @@ jobs:
       - name: Python tests
         run: |
           python -m pip install -e ".[dev]"
-          python -m pytest -q -p no:warnings
+          python -m pytest -q -p no:warnings --basetemp=/tmp/skyhand-pytest  # macOS caps Unix socket paths at 104 bytes
       - name: Swift tests
         run: app/scripts/test.sh
       - name: Signing certificate (when configured)
