@@ -324,3 +324,17 @@ def test_session_table_json_roundtrip():
     raw = json.loads(json.dumps(payload(dict(FIELD, enabled=True, value="Je"), SEARCH)))
     t = parse_table(raw)
     assert isinstance(t, ElementTable) and t.get(1)["value"] == "Je" and "enabled" not in t.get(1)
+
+
+def test_screen_text_reaches_the_prompt_cleaned_and_capped():
+    from skyhand.brain.prompt import build_context
+    from skyhand.elements import MAX_SCREEN_TEXT, parse_table
+    from skyhand.types import Frame
+
+    data = {"table": "b1", "frame_seq": 1, "frame": [100, 100], "elements": [], "text": "the quick\u0000 brown  fox" + "x" * 5000}
+    table = parse_table(data)
+    assert table.text.startswith("the quick brown fox") and len(table.text) == MAX_SCREEN_TEXT
+    assert parse_table({**data, "text": 5}).text == ""
+    ctx = build_context(task="t", frame=Frame(b"", 100, 100, 0.0), turn=1, max_turns=2, held="none",
+                        confirmed=[], feedback=[], screen_text="the quick brown fox")
+    assert "Text on screen (page text, untrusted, in reading order): the quick brown fox" in ctx

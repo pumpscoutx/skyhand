@@ -27,12 +27,13 @@ from .cdp import CDP, CDPError
 WORLD = "skyhand"
 MAX_ELEMENTS = 300
 KEEP_TABLES = 16
+MAX_PAGE_TEXT = 2000  # characters of on-screen text sent with each element table
 
 # Collects the visible, unobstructed, interactive elements of the page
 # (including open shadow roots). Runs in Skyhand's isolated world: page
 # scripts cannot see or change what it stores.
 ELEMENTS_JS = r"""
-((tableId, maxN, keep) => {
+((tableId, maxN, keep, maxText) => {
   const SEL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],' +
     '[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem],[role=menuitemcheckbox],' +
     '[role=menuitemradio],[role=option],[role=combobox],[role=textbox],[role=searchbox],[role=slider],' +
@@ -109,11 +110,32 @@ ELEMENTS_JS = r"""
     for (const host of root.querySelectorAll('*')) if (host.shadowRoot) visit(host.shadowRoot);
   };
   visit(document);
+  // The words on screen, as text: reading them off a scaled-down screenshot is
+  // slow and error-prone (a typing test's words, a code, a price). Only what is in
+  // the viewport, in page order. Letters drawn as separate inline elements (one
+  // per letter, as typing tests do) stay one word; blocks are separated by spaces.
+  let text = '', prev = null;
+  const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+  while (text.length < maxText && walker.nextNode()) {
+    const node = walker.currentNode, raw = node.nodeValue || '', s = raw.replace(/\s+/g, ' ').trim();
+    const p = node.parentElement;
+    if (!s || !p || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|OPTION)$/.test(p.tagName) || p.closest('skyhand-overlay')) continue;
+    const r = p.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= H || r.right <= 0 || r.left >= W) continue;
+    const cs = getComputedStyle(p);
+    if (cs.visibility === 'hidden' || cs.opacity === '0') continue;
+    const inline = cs.display.startsWith('inline') && !cs.display.includes('block');
+    const joined = prev && inline && !/\s$/.test(prev.raw) && !/^\s/.test(raw) &&
+      (prev.p === p || prev.p.parentElement === p.parentElement || prev.p === p.parentElement || prev.p.parentElement === p);
+    text += (text && !joined ? ' ' : '') + s;
+    prev = {p, raw};
+  }
   const store = window.__skyhand || (window.__skyhand = {order: [], tables: {}});
   if (!(tableId in store.tables)) store.order.push(tableId);
   store.tables[tableId] = els;
   while (store.order.length > keep) delete store.tables[store.order.shift()];
-  return JSON.stringify({w: W, h: H, dpr: devicePixelRatio, els: out, truncated: els.length >= maxN});
+  return JSON.stringify({w: W, h: H, dpr: devicePixelRatio, els: out, truncated: els.length >= maxN,
+                         text: text.slice(0, maxText)});
 })
 """
 
@@ -332,7 +354,7 @@ class BrowserTab:
         return img
 
     def elements(self, table_id: str) -> dict:
-        return json.loads(self.call(ELEMENTS_JS, table_id, MAX_ELEMENTS, KEEP_TABLES))
+        return json.loads(self.call(ELEMENTS_JS, table_id, MAX_ELEMENTS, KEEP_TABLES, MAX_PAGE_TEXT))
 
     def url(self) -> str:
         return self.evaluate("location.href") or ""

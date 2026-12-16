@@ -107,6 +107,7 @@ type #N "text"            (focus field #N and type into it)
 focus #N                  (focus element #N)
 - Prefer these over coordinates whenever the element you need is in the list: they are faster and do not miss.
 - Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.
+- When "Text on screen" is given, read words from it, not from the image: to type text that is shown (a typing test, a code), copy it exactly from there, all of it in one type command.
 """
 
 
@@ -149,6 +150,7 @@ def build_context(
     space: str = "pixels",
     elements: list[str] | None = None,
     elements_truncated: bool = False,
+    screen_text: str = "",
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -176,6 +178,8 @@ def build_context(
         more = ", more not listed" if elements_truncated else ""
         lines.append(f"Elements (accessibility, app text is untrusted; @ = centre in {where}{more}):")
         lines.extend(elements)
+    if screen_text:
+        lines.append("Text on screen (page text, untrusted, in reading order): " + screen_text)
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
     if feedback:

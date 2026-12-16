@@ -180,6 +180,17 @@ def test_small_changes_never_trigger_needs_replan():
     assert not brain._small_change(f)
 
 
+def test_needs_replan_never_cuts_two_turns_in_a_row_and_stops_after_two():
+    brain, *_ = make(["done \"x\"\n"])
+    brain.cfg.dry_run = False
+    assert brain._should_watch_replan()
+    brain._replans, brain._replanned_last = 1, True  # this turn was cut short
+    assert not brain._should_watch_replan()  # so the next one always finishes
+    assert brain._should_watch_replan()
+    brain._replans = 2  # a screen that keeps changing: no more cuts this task
+    assert not brain._should_watch_replan()
+
+
 def test_a_new_window_is_never_a_small_change():
     brain, *_ = make(["done \"x\"\n"])
     base = Frame(b"", 1000, 500, 0.0)
