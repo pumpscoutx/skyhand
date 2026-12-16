@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sys
 
-GUARDED = {"click", "double", "drag", "stroke", "type", "press", "hold"}  # land in whatever is in front
+GUARDED = {"click", "double", "drag", "stroke", "type", "press", "hold", "el_type"}  # land in whatever is in front
 FOCUS_MOVERS = {"click", "double", "drag", "stroke", "launch", "press", "type", "hold"}  # ours; may bring an app forward
 
 Front = tuple  # (handle, title, process id)
@@ -41,6 +41,48 @@ def front_window() -> Front | None:
 
 def _same(a: Front, b: Front) -> bool:
     return a[0] == b[0] or (len(a) > 2 and len(b) > 2 and a[2] == b[2] and a[2] != 0)
+
+
+# Keys typed into a terminal run as commands. Skyhand sends keys there only when the
+# request is about a terminal; anywhere else a terminal in front means the wrong window.
+TERMINALS = {"windowsterminal.exe", "wt.exe", "openconsole.exe", "conhost.exe", "cmd.exe", "powershell.exe",
+             "pwsh.exe", "mintty.exe", "alacritty.exe", "wezterm-gui.exe", "hyper.exe", "tabby.exe", "warp.exe"}
+KEY_VERBS = {"type", "press", "el_type"}
+TERMINAL_WORDS = ("terminal", "command prompt", "cmd", "powershell", "shell", "console", "command line", "bash")
+
+
+def process_name(pid: int) -> str:
+    """The executable name of a process ("chrome.exe"), or "" where unknown."""
+    if sys.platform != "win32" or not pid:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        size = wintypes.DWORD(520)
+        if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return ""
+        return buf.value.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+    finally:
+        k32.CloseHandle(h)
+
+
+def terminal_refusal(verb: str, now: Front | None, task: str, name_of=process_name) -> str | None:
+    """Why keys must not go to the window in front: it is a terminal and the request isn't about one."""
+    if verb not in KEY_VERBS or now is None or len(now) < 3:
+        return None
+    if name_of(now[2]) not in TERMINALS:
+        return None
+    if any(w in (task or "").lower() for w in TERMINAL_WORDS):
+        return None
+    title = now[1] or "A terminal"
+    return (f"“{title[:60]}” is a terminal: keys typed there run as commands, and this task isn't about a terminal, "
+            "so nothing was typed. Bring the right window to the front first (click it, or open it).")
 
 
 def blocked(seen: Front | None, now: Front | None, own: Front | None = None) -> str | None:

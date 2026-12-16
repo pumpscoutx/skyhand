@@ -332,7 +332,8 @@ class Brain:
             return
         if cmd.verb in focus.GUARDED and self.front is not None and not self.cfg.dry_run:
             own = self._own_front if self._own_focus_t is not None and self._own_focus_t >= frame.t else None
-            why = focus.blocked(frame.meta.get("front"), self.front(), own)
+            now = self.front()
+            why = focus.blocked(frame.meta.get("front"), now, own) or focus.terminal_refusal(cmd.verb, now, str(self.task))
             if why:
                 timing.dispatched_t = self.clock.now()
                 timing.extra["error"] = "focus_changed"
