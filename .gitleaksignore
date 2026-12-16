@@ -1,0 +1,6 @@
+# Reviewed false positives (gitleaks fingerprints). Anything new still fails CI.
+# The extension's PUBLIC key: Chrome needs it in the manifest to pin the extension id.
+# The private half lives in keys/, which is never committed.
+b5faa31ce98debd2ac0ab8b36d88b1fe9c933678:extension/manifest.json:generic-api-key:6
+# A made-up key in a keystore test.
+b5faa31ce98debd2ac0ab8b36d88b1fe9c933678:tests/test_desktop.py:generic-api-key:38
