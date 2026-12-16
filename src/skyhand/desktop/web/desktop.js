@@ -2,6 +2,7 @@
 // Same look and step words as the extension (app.css, format.js, models.js are shared copies).
 import { duration } from "./format.js";
 import { mountModels } from "./models.js";
+import { icon, hydrateIcons } from "./icons.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const h = (tag, cls, text) => {
@@ -10,20 +11,21 @@ const h = (tag, cls, text) => {
   if (text != null) el.textContent = text;
   return el;
 };
+// Step icons (Lucide): the same keys the step data uses.
 const ICON = {
-  click: '<svg viewBox="0 0 24 24"><path d="M9 9l10 4-4.2 1.6L13 19z"/><path d="M5 3v3M3 5h3M9.5 4.5l-1 1M4.5 9.5l1-1"/></svg>',
-  type: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>',
-  key: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 15l3-6 3 6M10 13h4"/></svg>',
-  scroll: '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v4"/></svg>',
-  pointer: '<svg viewBox="0 0 24 24"><path d="M5 3l14 7-6 2-2 6z"/></svg>',
-  drag: '<svg viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M19 9l3 3-3 3M2 12h20"/></svg>',
-  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
-  say: '<svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>',
-  note: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>',
-  dot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>',
-  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
-  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  redo: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
+  click: icon("mouse-pointer-click"),
+  type: icon("text-cursor-input"),
+  key: icon("keyboard"),
+  scroll: icon("mouse"),
+  pointer: icon("mouse-pointer"),
+  drag: icon("move-horizontal"),
+  clock: icon("clock"),
+  say: icon("message-square"),
+  note: icon("info"),
+  dot: icon("dot"),
+  check: icon("check"),
+  x: icon("x"),
+  redo: icon("rotate-ccw"),
 };
 const EXAMPLES = [
   "Open Notepad and write a short thank-you note",
@@ -31,6 +33,11 @@ const EXAMPLES = [
   "Open the Downloads folder and sort it by date",
   "Find tomorrow's weather in the browser",
 ];
+const EXAMPLE_ICONS = ["notebook-pen", "moon", "folder-open", "cloud-sun"];
+
+// Paint before the first state arrives: icons in, and the system theme so there is no flash.
+hydrateIcons();
+document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
 // The token comes in the URL fragment (never sent to a server); drop it from the address bar.
 const params = new URLSearchParams(location.hash.slice(1));
@@ -125,12 +132,27 @@ let view = "run";
 function setView(v) {
   view = v;
   document.querySelectorAll("[data-view]").forEach((el) => (el.hidden = el.dataset.view !== v));
-  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === v)));
+  document.querySelectorAll(".tabs button").forEach((b) => {
+    b.setAttribute("aria-selected", String(b.dataset.tab === v));
+    b.tabIndex = b.dataset.tab === v ? 0 : -1;
+  });
   if (v === "history") post({ type: "history.get" });
   if (v === "settings" && models) models.refresh();
   if (v === "run") $(".prompt").focus();
 }
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.tab)));
+// Arrow keys move between tabs (WAI-ARIA tabs pattern); Home and End jump to the ends.
+$(".tabs").addEventListener("keydown", (e) => {
+  const tabs = [...document.querySelectorAll(".tabs button")];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (j == null) return;
+  e.preventDefault();
+  const next = tabs[(j + tabs.length) % tabs.length];
+  next.click();
+  next.focus();
+});
 
 function render() {
   const p = state.prefs;
@@ -143,20 +165,46 @@ function render() {
   renderVoice();
 }
 
+// "google/gemini-3.5-flash" -> "Gemini 3.5 Flash"; "anthropic/claude-haiku-5-5" -> "Claude Haiku 5.5".
+// View only: the id itself is untouched and stays in the tooltip.
+const UPPER = new Set(["gpt", "glm", "vl", "llm", "ai", "lm", "oss"]);
+function friendlyModel(m) {
+  const id = String(m.model || "");
+  if (!id || id === "default") return m.name || "Default model";
+  const words = id.split("/").pop().split(":")[0].split(/[-_\s]+/).filter(Boolean);
+  const out = [];
+  for (const w of words) {
+    if (/^\d+$/.test(w) && out.length && /^\d+(\.\d+)?$/.test(out[out.length - 1]) && !out[out.length - 1].includes(".")) {
+      out[out.length - 1] += "." + w;
+    } else out.push(UPPER.has(w.toLowerCase()) ? w.toUpperCase() : /^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1));
+  }
+  return out.join(" ");
+}
+const monogram = (m) => (String(m.name || m.vendor || "?").trim()[0] || "?").toUpperCase();
+
 function renderChip() {
   const chip = $(".chip");
   const noModel = state && !state.model.ready;
   chip.dataset.state = conn === "connected" ? (noModel ? "connecting" : "connected") : conn === "unpaired" ? "unpaired" : "connecting";
-  $(".chip-text").textContent =
-    conn === "unpaired" ? "Reopen from the tray" : conn !== "connected" ? "Connecting" : noModel ? "Choose a model" : state.model.model.split("/").pop();
+  const label = conn === "unpaired" ? "Reopen from the tray" : conn !== "connected" ? "Connecting" : noModel ? "Choose a model" : friendlyModel(state.model);
+  $(".chip-text").textContent = label;
+  $(".chip-glyph").textContent = state && conn === "connected" && !noModel ? monogram(state.model) : "";
   chip.title = state ? `${state.model.name} · ${state.model.model}` : "";
+  chip.setAttribute("aria-label", `Model: ${label}. Change model`);
 }
+// The chip opens the same place "Change" does: Settings, with the model list open.
+$(".chip").addEventListener("click", () => {
+  setView("settings");
+  const change = $(".models-change");
+  if (change && !change.hidden) change.click();
+});
 
 function renderComposer() {
   document.querySelectorAll(".composer .seg button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === mode)));
   const busy = state.task && !state.task.endedAt;
   const noModel = !state.model.ready;
   $(".run").disabled = busy || conn !== "connected" || noModel;
+  $(".run").dataset.busy = String(!!busy);
   $(".run-label").textContent = busy ? "Working…" : mode === "live" ? "Run" : "Preview";
   const notice = $(".notice");
   notice.hidden = !noModel && conn === "connected";
@@ -165,7 +213,15 @@ function renderComposer() {
   if (!chips.childElementCount) {
     const recent = (state.recent || []).slice(0, 2);
     for (const ex of [...recent, ...EXAMPLES].slice(0, 3)) {
-      const b = h("button", "example", ex);
+      const b = h("button", "example");
+      b.type = "button";
+      b.title = ex;
+      const fromHistory = recent.includes(ex);
+      const tile = h("span", "ex-tile");
+      tile.innerHTML = icon(fromHistory ? "history" : EXAMPLE_ICONS[EXAMPLES.indexOf(ex)] || "sparkles");
+      const arrow = h("span", "ex-arrow");
+      arrow.innerHTML = icon("arrow-right");
+      b.append(tile, h("span", "ex-title", ex), arrow);
       b.addEventListener("click", () => {
         $(".prompt").value = ex;
         autosize();
@@ -174,7 +230,17 @@ function renderComposer() {
       chips.append(b);
     }
   }
-  $(".open-key").textContent = (state.prefs.hotkey || "ctrl+shift+space").split("+").map(pretty).join(" ");
+  keycaps($(".open-key"), state.prefs.hotkey || "ctrl+shift+space");
+}
+
+// One keycap per key: <kbd><kbd>Ctrl</kbd><kbd>Shift</kbd>…</kbd>
+function keycaps(el, combo) {
+  if (!el) return;
+  const keys = combo.split("+").map(pretty);
+  if (el.dataset.keys === keys.join("+")) return;
+  el.dataset.keys = keys.join("+");
+  el.setAttribute("aria-label", keys.join(" + "));
+  el.replaceChildren(...keys.map((k) => h("kbd", "", k)));
 }
 
 const pretty = (k) => ({ ctrl: "Ctrl", shift: "Shift", alt: "Alt", win: "Win", space: "Space", enter: "Enter" })[k] || k.toUpperCase();
@@ -188,7 +254,7 @@ function stepRow(s) {
     // how long the step took, like a flight log: speed is the product
     li.append(h("span", "step-ms", s.ms != null && s.status !== "running" ? (s.ms < 1000 ? `${s.ms} ms` : `${(s.ms / 1000).toFixed(1)} s`) : ""));
     const st = h("span", "step-st");
-    st.innerHTML = s.status === "done" ? ICON.check : s.status === "error" ? ICON.x : '<i class="spin"></i>';
+    st.innerHTML = s.status === "done" ? ICON.check : s.status === "error" ? ICON.x : '<i class="spin" aria-label="Working"></i>';
     li.append(st);
     if (s.error) li.append(h("div", "step-err", s.error));
   }
@@ -198,6 +264,7 @@ function stepRow(s) {
 function renderTask() {
   const t = state.task;
   const card = $(".task");
+  document.body.dataset.task = !t ? "none" : t.endedAt ? "ended" : "running";
   card.hidden = !t;
   $(".empty").hidden = !!t;
   if (!t) return;
@@ -217,6 +284,15 @@ function renderTask() {
   if (c) {
     $(".confirm-text", box).textContent = c.text;
     $(".confirm-reason", box).textContent = c.reason || "";
+    // the countdown bar: how long until an unanswered question counts as "Skip"
+    const total = (c.timeoutS || 30) * 1000;
+    const left = Math.max(0, Math.min(1, 1 - (Date.now() - (c.at || Date.now())) / total));
+    const bar = $(".confirm-timer", box);
+    if (bar.dataset.id !== String(c.id)) {
+      bar.dataset.id = String(c.id);
+      bar.style.setProperty("--confirm-left", String(left));
+      bar.style.setProperty("--confirm-s", `${(left * total) / 1000}s`);
+    }
   }
   tick();
   clearInterval(timer);
@@ -228,48 +304,75 @@ function tick() {
   if (t) $(".task-time").textContent = duration((t.endedAt || Date.now()) - t.startedAt);
 }
 
-function ago(ts) {
-  const s = (Date.now() - ts) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(ts).toLocaleDateString();
+const clock = (ts) => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function dayLabel(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(today) - start(d)) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: diff < 7 ? "long" : undefined, month: "short", day: "numeric", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
+const STATUS = { done: ["circle-check", "Done"], error: ["circle-x", "Failed"], stopped: ["circle-slash", "Stopped"] };
+let historyQuery = "";
 
 function renderHistory() {
   const list = $(".history-list");
+  const q = historyQuery.trim().toLowerCase();
+  const shown = q ? items.filter((i) => i.text.toLowerCase().includes(q)) : items;
   $(".history-empty").hidden = items.length > 0;
+  $(".history-search").hidden = items.length === 0;
+  $(".history-nomatch").hidden = !(items.length && !shown.length);
   $(".clear").hidden = items.length === 0;
-  list.replaceChildren(
-    ...items.map((item) => {
-      const li = h("li", `hist ${item.status}`);
-      const head = h("button", "hist-head");
-      const body = h("span", "hist-body");
-      body.append(h("span", "hist-text", item.text));
-      const acts = item.steps.filter((s) => s.kind === "action").length;
-      body.append(h("span", "hist-meta", `${item.live ? "" : "Preview · "}${acts} steps · ${duration(item.ms)} · ${ago(item.at)}`));
-      head.append(h("span", "hist-dot"), body);
-      head.addEventListener("click", () => {
-        openItem = openItem === item.id ? null : item.id;
-        renderHistory();
-      });
-      li.append(head);
-      if (openItem === item.id) {
-        const more = h("div", "hist-more");
-        if (item.summary || item.error) more.append(h("p", "hist-summary", item.summary || item.error));
-        const ol = h("ol", "timeline");
-        ol.append(...item.steps.map(stepRow));
-        const again = h("button", "btn ghost");
-        again.innerHTML = ICON.redo;
-        again.append(h("span", "", "Run again"));
-        again.addEventListener("click", () => start(item.text, item.live));
-        more.append(ol, again);
-        li.append(more);
-      }
-      return li;
-    })
-  );
+  const rows = [];
+  let day = "";
+  for (const item of shown) {
+    const label = dayLabel(item.at);
+    if (label !== day) {
+      day = label;
+      rows.push(h("li", "hist-day", label));
+    }
+    const li = h("li", `hist ${item.status}`);
+    li.dataset.open = String(openItem === item.id);
+    const head = h("button", "hist-head");
+    head.setAttribute("aria-expanded", String(openItem === item.id));
+    const [ic, word] = STATUS[item.status] || STATUS.done;
+    const icBox = h("span", "hist-ic");
+    icBox.innerHTML = icon(ic);
+    const body = h("span", "hist-body");
+    body.append(h("span", "hist-text", item.text));
+    const acts = item.steps.filter((s) => s.kind === "action").length;
+    body.append(h("span", "hist-meta", `${clock(item.at)} · ${duration(item.ms)} · ${acts} step${acts === 1 ? "" : "s"}`));
+    const chip = h("span", "hist-chip", item.live ? word : `Preview · ${word}`);
+    const chev = h("span", "hist-chev");
+    chev.innerHTML = icon("chevron-right");
+    head.append(icBox, body, chip, chev);
+    head.addEventListener("click", () => {
+      openItem = openItem === item.id ? null : item.id;
+      renderHistory();
+    });
+    li.append(head);
+    if (openItem === item.id) {
+      const more = h("div", "hist-more");
+      if (item.summary || item.error) more.append(h("p", "hist-summary", item.summary || item.error));
+      const ol = h("ol", "timeline");
+      ol.append(...item.steps.map(stepRow));
+      const again = h("button", "btn secondary");
+      again.innerHTML = ICON.redo;
+      again.append(h("span", "", "Run again"));
+      again.addEventListener("click", () => start(item.text, item.live));
+      more.append(ol, again);
+      li.append(more);
+    }
+    rows.push(li);
+  }
+  list.replaceChildren(...rows);
 }
+$(".history-q").addEventListener("input", (e) => {
+  historyQuery = e.target.value;
+  renderHistory();
+});
 
 // --------------------------------------------------------------- settings
 function renderSettings() {
@@ -288,6 +391,40 @@ function renderSettings() {
     if (hk.dataset.recording !== "true") hk.textContent = (p[hk.dataset.pref] || "").split("+").map(pretty).join(" + ");
   });
   $(".version").textContent = `Skyhand ${state.version}`;
+  renderModelSummary();
+}
+
+// The settled model, as a card: who, which model, ready, and Change. The key's
+// location moves into "Details". Built from state.model; "Change" clicks models.js's own button.
+function renderModelSummary() {
+  const card = $(".models-root .models");
+  if (!card) return;
+  let sum = $(".model-summary", card);
+  if (!sum) {
+    const head = $(".models-head h3", card);
+    if (head && !head.querySelector(".i")) head.insertAdjacentHTML("afterbegin", icon("cpu"));
+    sum = h("div", "model-summary");
+    sum.innerHTML = `<span class="provider-tile" aria-hidden="true"></span>
+      <span class="model-meta"><span class="model-friendly"><span></span><span class="pill-ok"><i></i>Ready</span></span><span class="model-provider"></span></span>
+      <button class="btn secondary small model-change" type="button">Change</button>`;
+    const det = h("details", "model-details");
+    det.innerHTML = `<summary>Details${icon("chevron-down")}</summary><dl></dl>`;
+    $(".models-head", card).after(sum, det);
+    $(".model-change", sum).addEventListener("click", () => $(".models-change", card).click());
+  }
+  const m = state.model;
+  const plan = String(m.vendor || "").endsWith("-plan");
+  $(".provider-tile", sum).textContent = monogram(m);
+  $(".model-friendly > span", sum).textContent = friendlyModel(m);
+  $(".model-provider", sum).textContent = plan ? `Your ${m.name}` : m.name;
+  const rows = [["Model id", m.model && m.model !== "default" ? m.model : "Default"]];
+  if (m.key_source) rows.push(["Key", `in ${m.key_source}`]);
+  const dl = $(".model-details dl", card);
+  dl.replaceChildren(...rows.flatMap(([k, v]) => {
+    const dd = h("dd");
+    dd.append(h("code", "", v));
+    return [h("dt", "", k), dd];
+  }));
 }
 const setPrefs = (values) => post({ type: "prefs.set", values });
 document.querySelectorAll(".set-mode button").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.mode; setPrefs({ mode: b.dataset.mode }); }));
@@ -340,8 +477,8 @@ function renderVoice() {
   box.dataset.state = v.error && !v.listening ? "error" : v.final ? "final" : "listening";
   $(".voice-text").textContent = v.error && !v.listening ? v.error : v.text || v.hint || "Listening… say what you want done.";
   $(".voice-done").hidden = !v.listening;
-  const vk = $(".voice-key");
-  if (vk) vk.textContent = (state.prefs.voice_hotkey || "ctrl+alt+space").split("+").map(pretty).join(" ");
+  keycaps($(".voice-key"), state.prefs.voice_hotkey || "ctrl+alt+space");
+  mic.setAttribute("aria-label", mic.title);
 }
 $(".mic").addEventListener("click", () => post({ type: (state.voice || {}).listening ? "voice.stop" : "voice.start" }));
 $(".voice-done").addEventListener("click", () => post({ type: "voice.stop" }));
