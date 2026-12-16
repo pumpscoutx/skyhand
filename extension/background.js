@@ -38,6 +38,7 @@ let connError = "";
 let provider = "";
 let model = null; // { name, model, ready, ... } from the brain
 let auto = "unknown"; // native host: unknown | yes | no
+let desktop = false; // the brain is the Windows app's: its voice widget is the one listening pill
 const NATIVE_HOST = "ai.skyhand.brain";
 let task = null;
 let voice = null; // { listening, level, text, final, error } while the mic is on
@@ -141,6 +142,7 @@ async function onBrainMessage(msg) {
       backoff = 1000;
       provider = msg.provider || "";
       model = msg.model || null;
+      desktop = !!msg.desktop;
       setConn("connected", "");
       break;
     case "models.state":
@@ -401,6 +403,7 @@ function snapshot() {
     provider,
     model,
     auto,
+    desktop,
     settings: { ...settings, token: settings.token ? "set" : "" },
     task,
     voice,
@@ -545,6 +548,50 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
       await chrome.sidePanel.open({ tabId });
     } catch {}
   }
+});
+
+// ------------------------------------------------------------ toolbar icon
+// Clicking Skyhand's icon starts listening, with the listening pill at the top.
+// With the Windows app, the app's own widget is that pill (one microphone, one pill,
+// over every window): the extension borrows it and the words still act on this tab.
+// Without it, the pill is drawn on the page. Pages Skyhand can't draw on, or no
+// connection yet: the side panel opens instead.
+function postToTab(tabId, msg) {
+  let ok = false;
+  for (const p of ports) {
+    if (p.kind === "overlay" && p.tabId === tabId) {
+      p.port.postMessage(msg);
+      ok = true;
+    }
+  }
+  return ok;
+}
+
+chrome.action.onClicked.addListener((tab) => {
+  // Decide before any await: the side panel only opens inside the click.
+  const panel = () => chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  if (conn !== "connected" || (model && !model.ready)) return panel();
+  const listening = !!(voice && voice.listening && !voice.waiting);
+  if (desktop) return send({ type: listening ? "voice.stop" : "voice.start" });
+  if (listening) {
+    send({ type: "voice.stop" });
+    postToTab(tab.id, { type: "pill.close" });
+    return;
+  }
+  if (!postToTab(tab.id, { type: "pill.open" })) return panel();
+  send({ type: "voice.start" });
+});
+
+// Right-click on the icon: the panel and the command bar, which the old popup linked to.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: "sk-panel", title: "Open Skyhand panel", contexts: ["action"] });
+    chrome.contextMenus.create({ id: "sk-palette", title: "Command bar (Alt+K)", contexts: ["action"] });
+  });
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === "sk-panel" && tab) chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  if (info.menuItemId === "sk-palette" && tab && !openPalette(tab.id)) chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
 });
 
 // Handle for the extension's DevTools console and automated checks.

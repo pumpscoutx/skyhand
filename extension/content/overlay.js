@@ -77,6 +77,19 @@
     </div>
     <div class="bar"><i></i></div>
   </div>
+  <div class="vp" data-show="false" data-mode="listening" data-open="false">
+    <div class="vp-orb" aria-hidden="true"><i class="vp-glow"></i><i class="vp-ring"></i><i class="vp-ring"></i><i class="vp-ring"></i><i class="vp-arc"></i><img class="vp-logo" src="${chrome.runtime.getURL("icons/orb.png")}" alt=""></div>
+    <div class="vp-pill">
+      <div class="vp-now">
+        <button class="vp-body" type="button" aria-label="Listening. Click to type instead"><span class="vp-text">Listening</span></button>
+        <button class="vp-stop" type="button" aria-label="Stop"><i></i></button>
+      </div>
+      <form class="vp-type" inert>
+        <input class="vp-input" type="text" spellcheck="false" autocomplete="off" placeholder="Ask Skyhand to do something…" aria-label="Tell Skyhand what to do">
+        <button class="vp-send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+      </form>
+    </div>
+  </div>
   <div class="toast"></div>
 </div>`;
   // A page whose Content-Security-Policy blocks extension images gets no logo, not a broken one.
@@ -104,6 +117,8 @@
         state = m;
         render();
       } else if (m.type === "palette.toggle") togglePalette();
+      else if (m.type === "pill.open") openPill();
+      else if (m.type === "pill.close") closePill();
       else if (m.type === "toast" && document.hasFocus()) toast(m.text);
     });
     port.onDisconnect.addListener(() => {
@@ -125,6 +140,7 @@
     renderPalette();
     renderHud();
     renderCursor();
+    renderPill();
   }
 
   function renderPalette() {
@@ -151,7 +167,9 @@
 
   function renderHud() {
     const t = state.task;
-    const show = mine() && dismissed !== t.id;
+    // Like the Windows app: while the listening pill is up it carries the progress,
+    // and the card only comes back to ask for an OK.
+    const show = mine() && dismissed !== t.id && !(pillView && !t.confirm);
     hud.dataset.show = String(!!show);
     if (!show) return stopTimer();
     hud.dataset.corner = hud.dataset.dodge || state.settings.hudCorner || "br";
@@ -396,6 +414,128 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (el.dataset.show = "false"), 2600);
   }
+
+  // ------------------------------------------------------- listening pill
+  // Opened by the toolbar icon (only without the Windows app, whose own widget is the pill).
+  // What it says follows the Windows widget (desktop/orb.py): listening, the words so far,
+  // the task's progress, then its result for a few seconds.
+  const vp = $(".vp"), vpText = $(".vp-text"), vpInput = $(".vp-input"), vpSend = $(".vp-send");
+  const DONE_MS = 4000, READY_MS = 30000;
+  let pillOn = false, pillAt = 0, typing = false, endedSeen = null, endedAt = 0, pillView = null, pillTimer = null;
+
+  function pillState() {
+    if (!pillOn || !state) return null;
+    const v = state.voice || {};
+    const t = state.task;
+    const listening = !!v.listening && !v.waiting;
+    if (t && t.tabId === myTab && !t.endedAt) {
+      const text = t.confirm ? "Needs your OK" : ["Starting", "Thinking"].includes(t.phase) && t.text ? t.text : t.phase || "Working";
+      return { mode: "working", text, stop: "task" };
+    }
+    if (t && t.tabId === myTab && t.endedAt) {
+      if (endedSeen !== t.id) { endedSeen = t.id; endedAt = Date.now(); }
+      if (Date.now() - endedAt < DONE_MS) {
+        const ok = t.status === "done";
+        return { mode: ok ? "done" : "failed", text: ok ? t.summary || "Done" : t.status === "stopped" ? "Stopped" : t.error ? `Couldn't finish: ${t.error}` : "Couldn't finish", stop: "close" };
+      }
+    }
+    if (v.error && !listening) return { mode: "error", text: v.error, stop: "close" };
+    if (listening) return { mode: "listening", text: v.text ? tail(v.text) : v.preparing ? v.hint || "Getting voice ready…" : "Listening", stop: "voice" };
+    if (typing) return { mode: "listening", text: "Listening", stop: "voice" };
+    if (Date.now() - pillAt < READY_MS && !v.final) return { mode: "listening", text: v.hint || "Getting ready…", stop: "voice" };
+    return null;
+  }
+  const tail = (s, n = 46) => {
+    s = String(s).split(/\s+/).join(" ");
+    return s.length <= n ? s : "…" + s.slice(-(n - 1)).replace(/^\S*\s/, "");
+  };
+
+  function renderPill() {
+    const view = pillState();
+    const was = !!pillView;
+    pillView = view;
+    if (!view) {
+      if (was || pillOn) closePill(true);
+      return;
+    }
+    vp.dataset.show = "true";
+    vp.dataset.mode = view.mode;
+    vpText.textContent = view.text;
+    vpText.dataset.strong = String(["Listening", "Needs your OK", "Done", "Stopped"].includes(view.text));
+    $(".vp-stop").setAttribute("aria-label", view.stop === "task" ? "Stop Skyhand" : view.stop === "voice" ? "Stop listening" : "Close");
+    $(".vp-body").setAttribute("aria-label", `${view.text}. Click to type instead`);
+    // The pill's resting width follows its words, like the app's (150px at least).
+    if (!typing) vp.style.setProperty("--vp-w", `${Math.max(150, Math.min(vpText.scrollWidth + 70, innerWidth - 32))}px`);
+    clearTimeout(pillTimer);
+    pillTimer = setTimeout(() => state && renderPill(), 500); // results and "Getting ready" time out
+    if (!was) renderHud();
+  }
+
+  function openPill() {
+    pillOn = true;
+    pillAt = Date.now();
+    endedSeen = state && state.task ? state.task.id : null; // an old result isn't news
+    state && render();
+  }
+
+  function closePill(fromRender) {
+    pillOn = false;
+    setTyping(false);
+    vp.dataset.show = "false";
+    clearTimeout(pillTimer);
+    pillView = null;
+    if (!fromRender && state) render();
+    else if (state && state.task) renderHud(); // the card comes back
+  }
+
+  function setTyping(on) {
+    typing = on;
+    vp.dataset.open = String(on);
+    $(".vp-type").inert = !on;
+    $(".vp-now").inert = on;
+    if (on) {
+      setTimeout(() => vpInput.focus(), 200);
+    } else {
+      vpInput.blur();
+      state && renderPill();
+    }
+  }
+
+  $(".vp-body").addEventListener("click", () => {
+    // Typing instead of talking: the microphone stops so the two can't both start a task.
+    if (state && state.voice && state.voice.listening) post({ type: "voice.stop" });
+    setTyping(true);
+  });
+  $(".vp-stop").addEventListener("click", () => {
+    const view = pillView || {};
+    if (view.stop === "task") return post({ type: "task.stop" });
+    if (view.stop === "voice") post({ type: "voice.stop" });
+    closePill();
+  });
+  const syncSend = () => (vpSend.disabled = !vpInput.value.trim());
+  vpInput.addEventListener("input", (e) => { e.stopPropagation(); syncSend(); });
+  vpInput.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setTyping(false);
+    }
+  });
+  for (const t of ["keyup", "keypress"]) vpInput.addEventListener(t, (e) => e.stopPropagation());
+  $(".vp-type").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (e.isComposing) return;
+    const text = vpInput.value.trim();
+    if (!text) return;
+    post({ type: "task.start", text, live: ((state && state.settings) || {}).mode !== "preview" });
+    vpInput.value = ""; // the draft is kept until it is sent
+    syncSend();
+    dismissed = null;
+    expanded = false;
+    setTyping(false);
+  });
+  // A click anywhere else folds the text box back into the pill (the draft stays).
+  document.addEventListener("pointerdown", (e) => { if (typing && !e.composedPath().includes(vp)) setTyping(false); }, true);
 
   connect();
 })();

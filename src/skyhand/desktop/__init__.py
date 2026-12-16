@@ -95,6 +95,8 @@ class DesktopApp:
         self.loop: asyncio.AbstractEventLoop | None = None
         self.listeners: list[Callable[[dict], None]] = []  # the shell's view of every state change
         self.voice = None  # VoiceSession while listening
+        self.voice_for = None  # an extension link that asked to listen: its words go to the browser
+        self._voice_for_live = False
         self.voice_state: dict = {"listening": False, "level": 0.0, "text": "", "final": False, "error": ""}
         self.warm_plan()
 
@@ -211,6 +213,7 @@ class DesktopApp:
         from .voice import VoiceSession
 
         self.loop = asyncio.get_running_loop()
+        self.voice_for = None  # asked here (shortcut, window, "Hey Sky"): the words are the app's
         wake = bool(self.prefs.get("wake_word", True))
         if not direct and not wake:
             return
@@ -226,6 +229,21 @@ class DesktopApp:
         self.voice.start()
         if self.prefs.get("speak_replies", True):
             self.speaker.warm()  # so the first spoken reply starts at once
+
+    def voice_start_for(self, link) -> None:
+        """The browser extension's mic button: the same session and widget, its words go to the browser."""
+        self.voice_start(direct=True)
+        self.voice_for = link
+        self._voice_for_live = bool(self.voice_state.get("listening")) and not self.voice_state.get("waiting")
+        link._voice_changed(self.voice_state)
+
+    async def voice_release(self, link) -> None:
+        """The extension stopped listening (or went away): back to "Hey Sky", or quiet."""
+        if self.voice_for is not link:
+            return
+        self.voice_for = None
+        link._voice_changed({**self.voice_state, "listening": False})
+        await self.voice_rest()
 
     def voice_wait_for_wake(self) -> None:
         """Listen in the background for "Hey Sky", when that's on and a model is ready."""
@@ -259,12 +277,24 @@ class DesktopApp:
     def _voice_changed(self, state: dict) -> None:
         self.voice_state = state
         self.broadcast()
+        link = self.voice_for
+        if link is not None:
+            heard = bool(state.get("listening")) and not state.get("waiting")
+            # Done once listening has started and stopped (or gone back to waiting for "Hey Sky"),
+            # or on an error; not while the microphone is still getting ready.
+            done = (self._voice_for_live and not heard) or (bool(state.get("error")) and not state.get("listening"))
+            self._voice_for_live = self._voice_for_live or heard
+            link._voice_changed({**state, "listening": False} if done else state)
+            if done:
+                self.voice_for = None
 
     def _busy(self) -> bool:
         return bool(self.runner and not self.runner.done())
 
     def _voice_intent(self, text: str) -> None:
         """The words so far are already a complete request: start now."""
+        if self.voice_for is not None:
+            return self.voice_for._voice_intent(text)
         if self._busy():
             return
         try:
@@ -289,6 +319,8 @@ class DesktopApp:
             self.broadcast()
 
     def _voice_partial(self, text: str) -> None:
+        if self.voice_for is not None:
+            return self.voice_for._voice_partial(text)
         started = self.hold.get("voice_started")
         if started:
             if len(text) > len(started) + 3:
@@ -304,6 +336,8 @@ class DesktopApp:
                 self._correct(full, final=False)
 
     def _voice_final(self, text: str) -> None:
+        if self.voice_for is not None:
+            return self.voice_for._voice_final(text)
         started = self.hold.pop("voice_started", None)
         if started is not None:
             # Never run the same request twice. If its task already ended, it acted on what it heard by then.

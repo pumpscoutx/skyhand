@@ -199,8 +199,11 @@ def conversation_notes(raw) -> list[str]:
 
 class ExtensionLink:
     ask_first = False  # approvals off unless the panel turns them on
-    def __init__(self, ws, cfg, port: int = 0):
+    def __init__(self, ws, cfg, port: int = 0, app=None):
         self.ws = ws
+        # The Windows app, when this brain is the app's: then the app owns the one
+        # microphone session and its voice widget, and the extension borrows them.
+        self.app = app
         self.cfg = cfg
         self.port = port
         self.loop = asyncio.get_running_loop()
@@ -241,7 +244,7 @@ class ExtensionLink:
         from . import models_api
 
         await self.send(type="hello.ok", protocol=PROTOCOL, version=__version__, provider=self.cfg.provider,
-                        model=models_api.current(self.cfg))
+                        model=models_api.current(self.cfg), desktop=self.app is not None)
         listener = self.emit_raw
         models_api.listeners.add(listener)
         try:
@@ -261,6 +264,8 @@ class ExtensionLink:
                 self.task.cancel()
             if self.voice:
                 await self.voice.stop()
+            if self.app is not None:
+                await self.app.voice_release(self)
 
     async def receive(self, msg: dict) -> None:
         kind = msg["type"]
@@ -292,6 +297,8 @@ class ExtensionLink:
         elif kind == "voice.start":
             self.voice_start()
         elif kind == "voice.stop":
+            if self.app is not None:
+                await self.app.voice_release(self)
             if self.voice:
                 await self.voice.stop()
             if self.brain is not None:
@@ -318,9 +325,13 @@ class ExtensionLink:
     def voice_start(self) -> None:
         from ..desktop.voice import VoiceSession
 
+        self.voice_started = None
+        if self.app is not None:
+            # One microphone: listen through the app's session (its widget shows it), words come here.
+            self.app.voice_start_for(self)
+            return
         if self.voice and self.voice.active:
             return
-        self.voice_started = None
         self.voice = VoiceSession(self.cfg, self._voice_changed, self._voice_intent, self._voice_final,
                                   on_partial=self._voice_partial)
         self.voice.start()

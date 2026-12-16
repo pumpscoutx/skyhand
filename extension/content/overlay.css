@@ -217,6 +217,73 @@ kbd { font: 500 11px/1 var(--font); color: var(--muted); padding: 3px 5px; borde
 }
 .toast[data-show="true"] { opacity: 1; transform: translate(-50%, 0); }
 
+/* ---------------------------------------------------------- listening pill
+   The Windows app's voice widget, on the page: the logo glowing in orange with
+   rings while it listens, and a white pill with one line and a stop button.
+   Click the pill to type instead. Colours are the widget's own (win_shell.Orb). */
+.vp { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 13px; pointer-events: none; font: 13px/1 var(--font); }
+.vp[data-show="true"] { display: flex; animation: vp-in 260ms var(--ease); }
+@keyframes vp-in { from { opacity: 0; transform: translate(-50%, -8px); } }
+.vp-orb { position: relative; width: 50px; height: 50px; margin-top: 12px; }
+.vp-logo { position: relative; display: block; width: 50px; height: 50px; border-radius: 50%; box-shadow: 0 0 0 1.2px #0b1018; }
+.vp-glow { position: absolute; inset: -14px; border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 122, 26, .38), rgba(255, 122, 26, 0)); animation: vp-breathe 2.8s ease-in-out infinite; }
+.vp[data-mode="failed"] .vp-glow, .vp[data-mode="error"] .vp-glow { background: radial-gradient(closest-side, rgba(255, 90, 74, .38), rgba(255, 90, 74, 0)); }
+@keyframes vp-breathe { 50% { transform: scale(1.12); opacity: .8; } }
+.vp-ring { position: absolute; inset: -2px; border-radius: 50%; border: 1.6px solid #ffb25c; opacity: 0; }
+.vp[data-mode="listening"] .vp-ring { animation: vp-ring 1.8s cubic-bezier(.2, .6, .4, 1) infinite; }
+.vp[data-mode="listening"] .vp-ring:nth-child(3) { animation-delay: .6s; }
+.vp[data-mode="listening"] .vp-ring:nth-child(4) { animation-delay: 1.2s; }
+@keyframes vp-ring { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.8); opacity: 0; } }
+.vp-arc { position: absolute; inset: -6px; border-radius: 50%; border: 2.4px solid rgba(255, 178, 92, .16); border-top-color: #ffb25c; opacity: 0; }
+.vp[data-mode="working"] .vp-arc { opacity: 1; animation: vp-spin 1.3s linear infinite; }
+.vp[data-mode="failed"] .vp-arc, .vp[data-mode="error"] .vp-arc { opacity: 1; border-color: rgba(255, 90, 74, .8); }
+@keyframes vp-spin { to { transform: rotate(360deg); } }
+
+.vp-pill {
+  position: relative; width: var(--vp-w, 150px); height: 36px; border-radius: 999px; overflow: hidden; pointer-events: auto;
+  background: rgba(255, 255, 255, .97); box-shadow: 0 0 0 1px rgba(0, 0, 0, .07), 0 6px 18px rgba(0, 0, 0, .18);
+  transition: width 540ms cubic-bezier(.22, 1.12, .36, 1), height 540ms cubic-bezier(.22, 1.12, .36, 1), box-shadow 320ms ease;
+}
+.vp[data-open="true"] .vp-pill { width: min(480px, calc(100vw - 32px)); height: 44px; }
+.vp[data-open="true"] .vp-pill:focus-within { box-shadow: 0 0 0 1px rgba(0, 0, 0, .07), 0 6px 18px rgba(0, 0, 0, .18), 0 0 0 4px rgba(251, 110, 31, .32); }
+/* the resting contents keep their size while the pill grows: nothing reflows */
+.vp-now { position: absolute; left: 50%; top: 0; width: var(--vp-w, 150px); height: 36px; margin-left: calc(var(--vp-w, 150px) / -2);
+  transition: opacity 240ms ease 170ms, transform 380ms cubic-bezier(.22, 1, .36, 1) 140ms, filter 240ms ease 140ms; }
+.vp[data-open="true"] .vp-now { opacity: 0; transform: translateX(-10px); filter: blur(3px); pointer-events: none;
+  transition: opacity 130ms ease, transform 240ms cubic-bezier(.22, 1, .36, 1), filter 180ms ease; }
+.vp-body { all: unset; box-sizing: border-box; position: absolute; inset: 0; display: flex; align-items: center; padding: 0 42px 0 16px; cursor: text; border-radius: 999px; }
+.vp-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 500 13px/1 var(--font); color: #1d2129; }
+.vp-text[data-strong="true"] { font-weight: 700; }
+.vp[data-mode="failed"] .vp-text, .vp[data-mode="error"] .vp-text { color: #c0392b; }
+.vp-stop { all: unset; position: absolute; right: 5px; top: 5px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #111317; cursor: pointer; transition: background 120ms ease; }
+.vp-stop:hover { background: #33373f; }
+.vp-stop i { width: 8.5px; height: 8.5px; border-radius: 1.6px; background: #fff; }
+
+.vp-type { position: absolute; left: 50%; top: 0; width: min(480px, calc(100vw - 32px)); height: 44px; margin: 0 0 0 calc(min(480px, calc(100vw - 32px)) / -2);
+  display: flex; align-items: center; opacity: 0; transform: translateX(10px); pointer-events: none;
+  transition: opacity 110ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1); }
+.vp[data-open="true"] .vp-type { opacity: 1; transform: none; pointer-events: auto; transition: opacity 260ms ease 150ms, transform 440ms cubic-bezier(.22, 1, .36, 1) 110ms; }
+.vp-input { all: unset; box-sizing: border-box; flex: 1; min-width: 0; height: 100%; padding: 0 10px 0 22px; font: 500 15px/1 var(--font); color: #1d2129; caret-color: #fb6e1f; }
+.vp-input::placeholder { color: #6b7280; }
+.vp-send { all: unset; box-sizing: border-box; flex: none; width: 30px; height: 30px; margin-right: 7px; border-radius: 50%; display: grid; place-items: center; cursor: pointer;
+  color: #fff; background: linear-gradient(180deg, #fb6e1f, #d3560f); box-shadow: 0 4px 12px rgba(251, 110, 31, .35);
+  transition: background 220ms ease, color 220ms ease, box-shadow 220ms ease, transform 160ms var(--ease); }
+.vp-send svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.vp-send:hover:not(:disabled) { transform: translateY(-1px) scale(1.05); }
+.vp-send:active:not(:disabled) { transform: scale(.93); }
+.vp-send:disabled { cursor: default; color: #8a92a0; background: #edeff3; box-shadow: none; }
+.vp-body:focus-visible, .vp-stop:focus-visible, .vp-send:focus-visible { outline: 2px solid #fb6e1f; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .vp-pill, .vp-now, .vp-type, .vp[data-open="true"] .vp-now, .vp[data-open="true"] .vp-type { transition: opacity 120ms ease !important; transform: none !important; filter: none !important; }
+  .vp-glow, .vp-ring, .vp-arc { animation: none !important; }
+}
+@media (forced-colors: active) {
+  .vp-pill { border: 1px solid CanvasText; background: Canvas; }
+  .vp-text, .vp-input { color: CanvasText; }
+  .vp-stop, .vp-send { border: 1px solid ButtonText; background: ButtonFace; color: ButtonText; }
+  .vp-stop i { background: ButtonText; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cursor, .hud, .palette, .bubble { transition-duration: 0s !important; }
   .orb, .bar i, .spin { animation: none !important; }

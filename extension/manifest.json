@@ -10,7 +10,8 @@
     "tabs",
     "storage",
     "sidePanel",
-    "nativeMessaging"
+    "nativeMessaging",
+    "contextMenus"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -30,8 +31,7 @@
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
-    },
-    "default_popup": "ui/popup.html"
+    }
   },
   "side_panel": {
     "default_path": "ui/panel.html"
@@ -61,7 +61,8 @@
     {
       "resources": [
         "content/overlay.css",
-        "icons/icon-64.png"
+        "icons/icon-64.png",
+        "icons/orb.png"
       ],
       "matches": [
         "http://*/*",

@@ -109,7 +109,7 @@ class Hub:
             from .extension import ExtensionLink
 
             try:
-                await ExtensionLink(ws, self.cfg, port=self.port).run()
+                await ExtensionLink(ws, self.cfg, port=self.port, app=self.app).run()
             except (ConnectionClosed, TimeoutError, ValueError, KeyError):
                 pass
             return
