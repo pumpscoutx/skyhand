@@ -460,10 +460,13 @@ function renderComposer() {
   const working = busy();
   const ready = state.conn === "connected" && !noModel();
   const hasContent = !!input.value.trim();
-  sendBtn.dataset.mode = working ? "stop" : "send";
-  sendBtn.setAttribute("aria-label", working ? "Stop" : "Send");
-  sendBtn.title = working ? "Stop Skyhand" : "Send (Enter)";
-  sendBtn.disabled = working ? false : !(ready && hasContent);
+  // While it works, words in the box are added to the task; an empty box offers Stop.
+  const stop = working && !hasContent;
+  sendBtn.dataset.mode = stop ? "stop" : "send";
+  sendBtn.setAttribute("aria-label", stop ? "Stop" : working ? "Add to the task" : "Send");
+  sendBtn.title = stop ? "Stop Skyhand" : working ? "Add to what Skyhand is doing (Enter)" : "Send (Enter)";
+  sendBtn.disabled = stop ? false : !(ready && hasContent);
+  input.placeholder = working ? "Add to the task, or change it..." : "Message Skyhand...";
   $(".sp-mode").hidden = state.settings.mode !== "preview";
   $(".sp-composer").dataset.busy = String(working);
 }
@@ -477,7 +480,7 @@ function autosize() {
 function send(text, live) {
   text = (text ?? input.value).trim();
   if (!text) return input.focus();
-  if (busy()) return toast("Skyhand is still working. Stop it first, or wait until it's done.");
+  if (busy() && files.length) return toast("Attach files with your next request, once Skyhand is done.");
   post({
     type: "task.start",
     text,
@@ -496,7 +499,7 @@ function send(text, live) {
 
 $(".sp-composer").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (busy()) post({ type: "task.stop" });
+  if (busy() && !input.value.trim()) post({ type: "task.stop" });
   else send();
 });
 input.addEventListener("input", () => {
@@ -506,7 +509,7 @@ input.addEventListener("input", () => {
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    if (!busy() && !sendBtn.disabled) send();
+    if (input.value.trim() && !sendBtn.disabled) send(); // while it works, this adds to the task
   }
 });
 

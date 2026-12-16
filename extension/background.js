@@ -192,6 +192,10 @@ async function onBrainMessage(msg) {
       broadcast();
       break;
     }
+    case "followup.late":
+      // The task ended just before the follow-up arrived: it becomes a new request.
+      if (!task || task.endedAt) startTask({ text: msg.text, tabId: await activeTabId() });
+      break;
     case "voice.intent":
       // The words so far are a complete request: start now, on the tab you are looking at.
       if (!task || task.endedAt) startTask({ text: msg.text, tabId: await activeTabId(), voice: true });
@@ -308,7 +312,15 @@ async function startTask({ text, tabId, live, attachments = [], voice: byVoice =
   if (!text) return toast("Say what you want done.");
   if (conn !== "connected") return toast(conn === "unpaired" ? "Connect Skyhand first: open Settings." : "Skyhand isn't running. Start the Skyhand app (or `skyhand serve`).");
   if (model && !model.ready) return toast(`Connect a model first: Settings → Model (${model.name} needs a key).`);
-  if (task && !task.endedAt) return toast("Skyhand is already working. Stop it first.");
+  if (task && !task.endedAt) {
+    // Already working: what you add joins the running task (like saying more), and
+    // the agent re-plans with it at once. No need to stop first.
+    task.steps.push({ kind: "note", label: `You added: “${text}”`, at: Date.now() });
+    task.phase = "Adding that";
+    broadcast();
+    send({ type: "task.followup", text });
+    return;
+  }
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !/^https?:/.test(tab.url || "")) return toast("Skyhand works on web pages (http or https). Open a site first.");
   const files = attachments.map(({ name, kind, thumb }) => ({ name, kind, thumb: thumb || "" }));
