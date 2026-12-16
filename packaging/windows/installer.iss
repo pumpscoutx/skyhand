@@ -43,6 +43,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\Skyhand.exe"; Description: "Open Skyhand"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+Type: files; Name: "{app}\.updating"
+
 [UninstallRun]
 Filename: "{app}\Skyhand.exe"; Parameters: "--cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "SkyhandCleanup"
 
@@ -50,7 +53,24 @@ Filename: "{app}\Skyhand.exe"; Parameters: "--cleanup"; Flags: runhidden waitunt
 // A running Skyhand, or the helper Chrome starts for the extension
 // (skyhand-native-host.exe), keeps its files locked: copying over them fails with
 // "access denied". Close both before installing or uninstalling. Restart Manager
-// (CloseApplications) can miss the helper, because Chrome owns it.
+// (CloseApplications) can miss the helper, because Chrome owns it. The extension
+// would start Skyhand again within a second or two, so first leave a marker the
+// helper honours (nativehost.updating): no starting Skyhand while it is there.
+procedure MarkUpdating();
+begin
+  ForceDirectories(ExpandConstant('{app}'));
+  SaveStringToFile(ExpandConstant('{app}\.updating'), 'installing', False);
+end;
+
+procedure UnmarkUpdating();
+begin
+  try
+    DeleteFile(ExpandConstant('{app}\.updating'));
+  except
+    // cancelled before the install folder was chosen: there is no marker
+  end;
+end;
+
 procedure CloseSkyhand();
 var
   Code: Integer;
@@ -62,12 +82,29 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  MarkUpdating();
   CloseSkyhand();
   Result := '';
 end;
 
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then UnmarkUpdating(); // before "Open Skyhand" on the last page
+end;
+
+procedure DeinitializeSetup();
+begin
+  UnmarkUpdating(); // also when the install was cancelled
+end;
+
+procedure DeinitializeUninstall();
+begin
+  UnmarkUpdating(); // a cancelled uninstall must not keep the extension from starting Skyhand
+end;
+
 function InitializeUninstall(): Boolean;
 begin
+  MarkUpdating();
   CloseSkyhand();
   Result := True;
 end;

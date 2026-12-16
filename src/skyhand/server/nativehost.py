@@ -94,12 +94,34 @@ def _start_brain(port: int) -> None:
                              stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True)
 
 
-def handle(msg: dict, port: int = DEFAULT_PORT, wait_s: float = 15.0, start=_start_brain) -> dict:
+UPDATE_MARKER = ".updating"  # the installer's, in the app folder, while it replaces the files
+UPDATE_STALE_S = 15 * 60  # a marker left by an installer that crashed stops counting
+
+
+def updating(folder: Path | None = None) -> bool:
+    """The installer is replacing Skyhand's files: starting the app now would lock
+    them again (the extension retries every second or two)."""
+    if folder is None:
+        from ..frozen import FROZEN, app_exe
+
+        if not FROZEN:
+            return False
+        folder = Path(app_exe()).parent
+    try:
+        return time.time() - (folder / UPDATE_MARKER).stat().st_mtime < UPDATE_STALE_S
+    except OSError:
+        return False
+
+
+def handle(msg: dict, port: int = DEFAULT_PORT, wait_s: float = 15.0, start=_start_brain,
+           is_updating=updating) -> dict:
     if not isinstance(msg, dict) or msg.get("type") != "connect":
         return {"type": "error", "error": "unknown request"}
     from .extension import pairing_token
 
     if not _listening(port):
+        if is_updating():
+            return {"type": "error", "error": "Skyhand is updating. It reconnects when the update finishes."}
         try:
             start(port)
         except OSError as exc:

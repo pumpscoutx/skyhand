@@ -331,3 +331,21 @@ def test_the_same_note_again_is_one_row_not_dozens():
     t.apply({"kind": "note", "text": "Paused while you use the computer"})
     assert [s["label"] for s in t.d["steps"]] == [
         "Paused while you use the computer", "You added: “music”", "Paused while you use the computer"]
+
+
+def test_the_extension_does_not_restart_skyhand_while_it_is_being_updated(tmp_path):
+    import os
+    import time
+
+    from skyhand.server import nativehost
+
+    assert not nativehost.updating(tmp_path)
+    marker = tmp_path / nativehost.UPDATE_MARKER
+    marker.write_text("installing")
+    assert nativehost.updating(tmp_path)
+    started = []
+    out = nativehost.handle({"type": "connect"}, port=1, start=started.append, is_updating=lambda: True)
+    assert out["type"] == "error" and "updating" in out["error"] and started == []
+    old = time.time() - nativehost.UPDATE_STALE_S - 5  # left by an installer that crashed
+    os.utime(marker, (old, old))
+    assert not nativehost.updating(tmp_path)
