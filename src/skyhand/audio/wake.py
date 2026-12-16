@@ -5,7 +5,8 @@ on-device recognizer and compared with the phrase here: nothing is sent to a
 model and nothing is shown. Only what comes after "Hey Sky" becomes a request.
 
 "Hey Sky" on its own wakes Skyhand for `FOLLOW_S`: the next thing you say is
-the request. The recognizer sometimes hears "sky" as "skye", "ski" or
+the request. After a request, what you add within `CONTINUE_S` (people pause
+mid-sentence) still reaches it. The recognizer sometimes hears "sky" as "skye", "ski" or
 "skype", and "hey" as "hi" or "a", so those count too.
 """
 from __future__ import annotations
@@ -14,33 +15,37 @@ import time
 from typing import Callable
 
 FOLLOW_S = 8.0  # "Hey Sky" alone: how long Skyhand waits for the request
+CONTINUE_S = 4.0  # after a request: a pause, then more of it, still counts (no second "Hey Sky")
 _GREETING = {"hey", "hay", "hi", "high", "hei", "heh", "a", "ok", "okay", "hello", "yo"}
 _NAME = {"sky", "skye", "skies", "ski", "skype", "skyhand", "skai"}
 _FILLER = {"um", "uh", "er", "erm", "so", "oh", "and", "well"}
 
 
-def _words(text: str) -> list[str]:
-    return "".join(c if c.isalnum() or c in " '" else " " for c in text.lower()).split()
+def _norm(token: str) -> str:
+    return "".join(c for c in token.lower() if c.isalnum() or c == "'")
 
 
 def split_wake(text: str) -> tuple[bool, str]:
-    """(said the wake phrase, the words after it)."""
-    words = _words(text)
-    i = 0
-    while i < len(words) and i < 2 and words[i] in _FILLER:
-        i += 1
-    rest: list[str] | None = None
-    if i + 1 < len(words) and words[i] in _GREETING and words[i + 1] in _NAME:
-        rest = words[i + 2:]
-    elif i < len(words) and words[i] == "skyhand":
-        rest = words[i + 1:]
-    if rest is None:
+    """(said the wake phrase, the words after it, as the recognizer wrote them)."""
+    tokens = text.split()
+    # (position in tokens, normalized word) for each real word: punctuation alone is skipped,
+    # and "non-stop" stays one word, so the cut lands exactly after the phrase.
+    words = [(i, _norm(tok)) for i, tok in enumerate(tokens) if _norm(tok)]
+    k = 0
+    while k < len(words) and k < 2 and words[k][1] in _FILLER:
+        k += 1
+    if k + 1 < len(words) and words[k][1] in _GREETING and words[k + 1][1] in _NAME:
+        k += 2
+    elif k < len(words) and words[k][1] == "skyhand":
+        k += 1
+    else:
         return False, ""
-    if rest[:1] == ["hand"]:  # "hey sky hand"
-        rest = rest[1:]
-    # Keep the request as the recognizer wrote it (case, punctuation), minus the phrase.
-    original = text.split()
-    return True, " ".join(original[len(original) - len(rest):]) if rest else ""
+    if k < len(words) and words[k][1] == "hand":  # "hey sky hand"
+        k += 1
+    if k >= len(words):
+        return True, ""
+    rest = " ".join(tokens[words[k][0]:]).lstrip(",.;:!?- ")
+    return True, rest
 
 
 class WakeGate:
@@ -85,5 +90,5 @@ class WakeGate:
         if not request.strip():
             self.follow_until = self.clock() + FOLLOW_S  # "Hey Sky" alone: listen for the request
             return None
-        self.follow_until = 0.0
+        self.follow_until = self.clock() + CONTINUE_S
         return request

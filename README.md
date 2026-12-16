@@ -3,10 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/download-0.2.1-fb6e1f?style=for-the-badge"></a>
+  <a href="https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/download-0.2.2-fb6e1f?style=for-the-badge"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white">
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-111111?style=for-the-badge&logo=apple&logoColor=white">
   <img alt="Chrome, Edge and Brave" src="https://img.shields.io/badge/Chrome%20%C2%B7%20Edge%20%C2%B7%20Brave-extension-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge"></a>
 </p>
 
 <p align="center">
@@ -39,18 +40,20 @@
 # Your computer, by voice or text
 
 **Skyhand watches your screen, clicks and types like a person, and finishes the job while you get on with yours.**
-Just say **"Hey Sky"** and what you want, the way you would ask a colleague: *"Hey Sky, book a table for four on
-Friday at 7:30"*, *"Hey Sky, buy the cheapest headphones with express delivery"*, *"Hey Sky, draw a house in
-Excalidraw"*. Skyhand starts while you are still talking, checks every step against the screen, and tells you when
+Just say **"Hey Sky"** and what you want, the way you would ask a colleague: *"Hey Sky, work out 15% of 2,340"*,
+*"Hey Sky, book the cheapest nonstop flight to Lisbon for two, window seats"*, *"Hey Sky, buy the cheapest headphones
+with express delivery"*. Skyhand starts while you are still talking, checks every step against the screen, and tells you when
 it's really done.
 
 ## See it work
 
 <p align="center">
-  <img src="docs/media/demo.gif" width="100%" alt="Skyhand checking out in a shop, booking a table and drawing a house in Excalidraw, in real time">
+  <img src="docs/media/demo.gif" width="100%" alt="Skyhand hears Hey Sky, works out 15% of 2,340 in Calculator, then books two window seats on a flight, in real time">
 </p>
-<p align="center"><sub>Real recordings on Windows, in real time and cut to the action. The orange pointer is Skyhand's.
-<a href="docs/media/demo.mp4">Download the MP4</a></sub></p>
+<p align="center"><sub>Two real runs on Windows, in real time. Each request is spoken (a computer voice played into Skyhand
+in place of the microphone); the widget at the top appears when Skyhand hears "Hey Sky". The flight site is a demo page
+that records what was booked: both runs were checked, and were right.
+<a href="docs/media/demo.mp4"><b>Watch the MP4 with sound</b></a></sub></p>
 
 ## Download
 
@@ -119,11 +122,11 @@ written and carries on from the screen.
 <table>
 <tr>
 <td width="50%"><img src="docs/media/widget.png" alt="The listening widget: listening, hearing your words, working, done"></td>
-<td width="50%"><img src="docs/media/cursor-card.png" alt="Skyhand's pointer clicking, with the progress card and Stop button"></td>
+<td width="50%"><img src="docs/media/cursor-card.png" alt="Skyhand choosing two window seats on a seat map, with the widget showing what it is doing"></td>
 </tr>
 <tr>
 <td align="center"><sub>Opening Skyhand starts listening. One line shows your words, then what it's doing, then the result.</sub></td>
-<td align="center"><sub>Skyhand's own pointer shows every click. The card shows each step, a timer and Stop.</sub></td>
+<td align="center"><sub>Picking window seats from a seat map. The widget always shows what Skyhand is doing, with Stop.</sub></td>
 </tr>
 </table>
 
@@ -163,7 +166,9 @@ Use a free Gemini API key from Google AI Studio instead.
 
 | Task (live, on the real desktop) | Result | Time |
 |---|---|---|
-| "What's 15% of 2,340" in Calculator | 351 | 6 s |
+| "Hey Sky, open the calculator and work out 15% of 2,340" (spoken) | 351 | 14 s from the first word |
+| "Hey Sky, book the cheapest nonstop flight to Lisbon on Friday for two… window seats…" (spoken) | right flight, seats, name and total, 4 of 4 runs | 29–54 s |
+| "What's 15% of 2,340" in Calculator (typed) | 351 | 6 s |
 | "Buy the cheapest headphones with express delivery…" | correct order, single submit | 7.4 s |
 | "Book a table for 4 on Friday at 7:30, window seat…" | every field right | 4–19 s, depending on the network |
 
@@ -176,6 +181,9 @@ Use a free Gemini API key from Google AI Studio instead.
 - **Model choice:** seven vision models were compared on the same check. Gemini 3.1 Flash Lite was both the fastest
   and the most accurate; a Claude Pro plan passes the same check too.
 - **Live tasks:** timed from the request to Skyhand's final step on a real Windows desktop.
+- **Spoken tasks:** the real app, listening for "Hey Sky", with a recorded request played in place of the microphone.
+  The flight booking used Gemini 3.5 Flash: right 4 of 4 times. Gemini 3.1 Flash Lite, quicker on short tasks, got
+  this long one fully right 0 of 4 times, so pick a stronger model for long, many-step tasks.
 </details>
 
 ## How it works
@@ -267,7 +275,12 @@ Command line, browser mode, the MCP server, every model option and the command g
 - [ ] The extension on the Chrome Web Store
 - [ ] Listening widget and window checks on the Mac
 
+## License
+
+Skyhand is open source under the [MIT License](LICENSE). It builds on open-source components listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 <p align="center">
   <img src="brand/icon-64.png" width="32" alt=""><br>
-  <sub><a href="https://pumpscoutx.github.io/skyhand-app/">Download</a> · <a href="docs/guide.md">Guide</a> · <a href="SECURITY.md">Security</a></sub>
+  <sub><a href="https://pumpscoutx.github.io/skyhand-app/">Download</a> · <a href="docs/guide.md">Guide</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT License</a></sub>
 </p>

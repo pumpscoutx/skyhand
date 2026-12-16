@@ -119,6 +119,31 @@ def test_final_after_task_ended_does_not_run_it_again(app):
     assert started == ["open notepad and write"]
 
 
+def test_more_words_after_a_pause_add_to_the_request(app):
+    """Run 4 of the live voice test: "book the cheapest nonstop flight ... for two people." [pause]
+    "Pick two window seats ..." The second sentence must reach the task while it's said, added to the first."""
+    a, started, brain = app
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        a._voice_intent("book the cheapest nonstop flight")
+        a._voice_partial("book the cheapest nonstop flight to Lisbon for two people")
+        a._voice_final("book the cheapest nonstop flight to Lisbon for two people.")
+        await asyncio.sleep(0.05)
+        a._voice_partial("Pick two window")
+        a._voice_partial("Pick two window seats and check out")
+        a._voice_final("Pick two window seats and check out as Ada.")
+        a.runner.cancel()
+
+    asyncio.run(run())
+    assert started == ["book the cheapest nonstop flight"]
+    first = "book the cheapest nonstop flight to Lisbon for two people."
+    texts = [u[0] for u in brain.updates]
+    assert f"{first} Pick two window seats and check out" in texts  # heard while still being said
+    assert brain.updates[-1] == (f"{first} Pick two window seats and check out as Ada.", True, True)
+    assert all(t.startswith("book the cheapest") for t in texts)  # never replaced by the second sentence alone
+
+
 def test_voice_setup_prefers_this_computer(monkeypatch):
     from skyhand.audio import local_stt
 

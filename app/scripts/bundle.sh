@@ -54,6 +54,10 @@ make_app() {
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
+  if [ "$name" = "Skyhand" ]; then
+    cp ../LICENSE "$app/Contents/Resources/LICENSE.txt"
+    cp ../THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+  fi
   if [ "$name" = "Skyhand" ] && [ "${SKYHAND_BRAIN:-1}" = "1" ]; then
     # The brain inside the app: every Mach-O signed first, inside out, then the app.
     cp -R "$BRAIN_SRC" "$app/Contents/Resources/brain"

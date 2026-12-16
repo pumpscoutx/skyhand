@@ -4,12 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skyhand"
-version = "0.2.1"
+version = "0.2.2"
 description = "Voice-and-screen computer-use agent for Windows, macOS and the browser: any model, or the Claude or ChatGPT plan you already have"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Skyhand contributors" }]
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 classifiers = [
+  "Operating System :: Microsoft :: Windows",
   "Operating System :: MacOS :: MacOS X",
   "Programming Language :: Python :: 3",
 ]

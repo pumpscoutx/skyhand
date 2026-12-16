@@ -3,7 +3,7 @@ never reaches a model or the screen, and the widget opens when Skyhand wakes."""
 import asyncio
 
 from skyhand.audio import VoicePipeline
-from skyhand.audio.wake import FOLLOW_S, WakeGate, split_wake
+from skyhand.audio.wake import CONTINUE_S, FOLLOW_S, WakeGate, split_wake
 from skyhand.desktop.orb import orb_view
 from test_voice_streaming import LOUD, QUIET, RATE, FirstStepDecider
 
@@ -16,6 +16,10 @@ def test_the_wake_phrase_and_how_the_recognizer_mishears_it():
     assert split_wake("um hey sky hand book a table") == (True, "book a table")
     assert split_wake("Skyhand open Spotify") == (True, "open Spotify")
     assert split_wake("hey sky") == (True, "")
+    # what the recognizer really wrote in a live run: the cut must not depend on hyphens or commas
+    assert split_wake("Hey Sky, book the cheapest non-stop flight to Lisbon") == (True, "book the cheapest non-stop flight to Lisbon")
+    assert split_wake("Hey, Sky, open the e-mail app") == (True, "open the e-mail app")
+    assert split_wake("Hey Sky ... open Notepad") == (True, "open Notepad")
     for talk in ("the sky is blue today", "hey there sky", "open notepad", "", "hey", "I said hey sky"):
         assert split_wake(talk)[0] is False, talk
 
@@ -31,8 +35,12 @@ def test_hey_sky_alone_waits_briefly_for_the_request():
     now[0] += 3
     gate.begin()
     assert gate.final("open the calculator") == "open the calculator"
+    now[0] += 1.5
     gate.begin()
-    assert gate.final("and what about lunch") is None  # the follow-up window was used up
+    assert gate.final("and then scientific mode") == "and then scientific mode"  # a pause mid-request
+    now[0] += CONTINUE_S + 1
+    gate.begin()
+    assert gate.final("and what about lunch") is None  # later talk needs "Hey Sky" again
     gate.final("hey sky")
     now[0] += FOLLOW_S + 1
     gate.begin()

@@ -477,7 +477,7 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Skyhand {
-    public static let version = "0.2.1"
+    public static let version = "0.2.2"
     public static let clientName = "Skyhand.app/0.2"
     /// Value put in kCGEventSourceUserData on every event Skyhand posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.

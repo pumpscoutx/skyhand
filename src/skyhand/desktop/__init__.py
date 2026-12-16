@@ -183,6 +183,8 @@ class DesktopApp:
         self.task = TaskState(text, live)
         self.hold.pop("brain", None)  # the last task's; this one's is set when it starts
         self.hold.pop("early_words", None)
+        self.hold.pop("voice_base", None)  # the last task's spoken request
+        self.hold.pop("voice_shown", None)
         self.broadcast()
 
         async def go():
@@ -288,23 +290,39 @@ class DesktopApp:
 
     def _voice_partial(self, text: str) -> None:
         started = self.hold.get("voice_started")
-        if started and len(text) > len(started) + 3:
-            self.hold["voice_started"] = text
-            self._correct(text, final=False)
+        if started:
+            if len(text) > len(started) + 3:
+                self.hold["voice_started"] = text
+                self._correct(text, final=False)
+            return
+        base = self.hold.get("voice_base")
+        if base and self._busy():
+            # More of the request after a pause: the task hears it as it's said, added to what came before.
+            full = f"{base} {text}"
+            if len(full) > len(self.hold.get("voice_shown") or base) + 3:
+                self.hold["voice_shown"] = full
+                self._correct(full, final=False)
 
     def _voice_final(self, text: str) -> None:
         started = self.hold.pop("voice_started", None)
         if started is not None:
             # Never run the same request twice. If its task already ended, it acted on what it heard by then.
             self._correct(text, final=True)
+            self.hold["voice_base"] = text
             return
         if self._busy():
-            self._correct(text, final=True)  # a follow-up while working
+            # A follow-up while working: it adds to the request, never replaces it.
+            base = self.hold.get("voice_base")
+            full = f"{base} {text}" if base else text
+            self._correct(full, final=True)
+            self.hold["voice_base"] = full
+            self.hold.pop("voice_shown", None)
             return
         try:
             self.start_task(text, self.prefs.get("mode") == "live", by_voice=True)
         except ValueError:
-            pass
+            return
+        self.hold["voice_base"] = text
 
     def stop_task(self, why: str = "stopped") -> None:
         self.speaker.stop()

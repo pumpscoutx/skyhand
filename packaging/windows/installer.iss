@@ -1,7 +1,7 @@
 ; Inno Setup script: a per-user installer (no admin prompt) for the Skyhand Windows app.
 ; Build: iscc installer.iss  (build.ps1 does this after PyInstaller). Output: dist\SkyhandSetup-<version>.exe
 #ifndef AppVersion
-#define AppVersion "0.2.1"
+#define AppVersion "0.2.2"
 #endif
 
 [Setup]
@@ -29,6 +29,8 @@ Name: "startup"; Description: "Start Skyhand when I sign in"; GroupDescription: 
 
 [Files]
 Source: "..\..\build\windows\dist\Skyhand\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Skyhand"; Filename: "{app}\Skyhand.exe"

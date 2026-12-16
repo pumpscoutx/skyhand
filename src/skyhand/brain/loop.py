@@ -908,7 +908,8 @@ class Brain:
                         continue
                     self._log("early_done", turn=turn, p=p)
                     result.status, result.verified_p = "done", p
-                    result.summary = f"verified complete by step_done (p={p:.2f}) without another planner turn"
+                    # What you see and hear: the screen already shows it's done (the score is in the log).
+                    result.summary = "Done"
                     turn -= 1  # that planner turn was abandoned before it acted
                     break
                 self._hold.set()

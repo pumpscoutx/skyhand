@@ -141,7 +141,7 @@ def test_early_step_done_ends_task_before_the_next_turn_acts():
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("t"))
     assert result.status == "done" and result.verified_p == 0.9 and result.turns == 1
-    assert "step_done" in result.summary
+    assert result.summary == "Done"  # what the user sees: no internal scores
     # The second turn streamed (overlapped) but its click was held, then dropped.
     assert len(provider.calls) == 2
     assert len(clicks(backend)) == 1
