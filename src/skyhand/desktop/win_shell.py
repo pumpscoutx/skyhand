@@ -497,8 +497,9 @@ ORB_FILE = Path(__file__).with_name("web") / "orb.png"  # the logo, cropped roun
 class Orb:
     """The voice widget at the top centre: the logo glowing in orange, rings
     that ripple with your voice, and a pill with one line of status and Stop.
-    Click the logo to stop or start listening; click the pill to type a request
-    (Enter sends, Escape cancels); right-click it for the window."""
+    Click the logo to open the Skyhand window; click the pill to type a request
+    (Enter sends, Escape cancels); Stop ends the task or listening. Right-click
+    also opens the window."""
 
     W = 440
 
@@ -779,20 +780,18 @@ class Orb:
     def click(self, x: int, y: int) -> None:
         name = self.hit(x, y)
         stop = (self.view or {}).get("stop")
-        listening = bool((self.snap.get("voice") or {}).get("listening"))
         if self.typing and name == "stop":
             return self.send()
-        if self.typing and name == "orb":
-            return self.stop_typing()
+        if name == "orb":
+            # The logo opens the full Skyhand window (history, settings, the whole task).
+            # Listening keeps going; Stop on the pill ends it.
+            self.stop_typing(give_back=False)
+            self.shell.show_window()
+            return
         if name == "stop" and stop == "task":
             self.shell.call_app(lambda app: app.stop_task("stopped from the voice widget"))
         elif name == "stop":
             self.close()
-        elif name == "orb":
-            if listening:
-                self.close()
-            else:
-                self.show()
         elif name == "pill":
             self.start_typing()  # right-click opens the window
 
