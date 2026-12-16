@@ -98,15 +98,33 @@ jobs:
           path: dist/SkyhandSetup-*.exe
 
   publish:
-    name: Draft release
+    name: Draft the release on the download repository
     needs: [macos, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/download-artifact@v4  # pin to a commit before the first public release
         with:
           path: out
-      - name: Draft a GitHub release with both downloads
+      - name: Stable names, the extension, checksums
+        # The app's updater reads SHA256SUMS.txt and SkyhandSetup.exe from the latest
+        # release (src/skyhand/desktop/update.py); "latest/download/..." links stay valid.
+        run: |
+          mkdir release
+          cp out/Skyhand-windows/SkyhandSetup-*.exe release/SkyhandSetup.exe
+          cp out/Skyhand-mac/Skyhand-*.dmg release/ 2>/dev/null || true
+          (cd extension && zip -qr ../release/Skyhand-extension.zip . -x "STORE.md")
+          (cd release && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Draft the release
+        # A draft is invisible to the updater: installed apps update only once a
+        # maintainer reviews the draft and clicks Publish.
+        # DOWNLOAD_REPO_TOKEN: a fine-grained token with "Contents: write" on the download repository.
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" out/*/* --draft --title "Skyhand $GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+          GH_TOKEN: ${{ secrets.DOWNLOAD_REPO_TOKEN }}
+          DOWNLOAD_REPO: ${{ vars.DOWNLOAD_REPO || 'pumpscoutx/skyhand-app' }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::DOWNLOAD_REPO_TOKEN is not set"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" release/* --draft --title "Skyhand ${GITHUB_REF_NAME#v}" \
+            --notes "Changes since the last release: https://github.com/${GITHUB_REPOSITORY}/compare/...${GITHUB_REF_NAME}" \
+            --repo "$DOWNLOAD_REPO"

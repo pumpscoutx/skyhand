@@ -538,3 +538,7 @@ body[data-task="running"] .task { margin-top: 0; }
   .composer:focus-within, .history-search:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 
+/* Settings -> Browser: three steps to load the extension */
+.ext-steps { margin: 0 0 var(--s-3); padding-left: var(--s-5); display: grid; gap: var(--s-2); font-size: var(--fs-13); color: var(--text-2); }
+.ext-steps b { color: var(--text-1); font-weight: var(--fw-medium); }
+.ext-steps .link { margin-left: var(--s-1); min-height: 0; }

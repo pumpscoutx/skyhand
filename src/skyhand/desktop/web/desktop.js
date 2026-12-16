@@ -399,6 +399,11 @@ function renderSettings() {
   $(".set-login").checked = !!p.start_at_login;
   $(".set-update").checked = p.auto_update !== false;
   renderUpdate();
+  const ext = state.extension || {};
+  $(".ext-group").hidden = !ext.bundled && !ext.ready;
+  $(".ext-setup").textContent = ext.ready ? "Show folder" : "Set up";
+  $(".ext-path").textContent = ext.path || "";
+  if (ext.ready) $(".ext-steps").hidden = false;
   $(".set-login").closest(".setting").hidden = state.platform !== "win32";
   document.querySelectorAll(".hotkey-field").forEach((hk) => {
     if (hk.dataset.recording !== "true") hk.textContent = (p[hk.dataset.pref] || "").split("+").map(pretty).join(" + ");
@@ -449,6 +454,18 @@ $(".set-login").addEventListener("change", (e) => setPrefs({ start_at_login: e.t
 $(".set-update").addEventListener("change", (e) => setPrefs({ auto_update: e.target.checked }));
 $(".update-check").addEventListener("click", () => post({ type: "update.check" }));
 $(".update-now").addEventListener("click", () => post({ type: "update.apply" }));
+$(".ext-setup").addEventListener("click", () => {
+  post({ type: "extension.setup" });
+  $(".ext-steps").hidden = false;
+});
+$(".ext-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText("chrome://extensions");
+    toast("Copied. Paste it in your browser's address bar.");
+  } catch {
+    toast("Type chrome://extensions in your browser's address bar.");
+  }
+});
 
 // Updates: what the updater is doing, in one line, and "Update now" once one is ready.
 function renderUpdate() {

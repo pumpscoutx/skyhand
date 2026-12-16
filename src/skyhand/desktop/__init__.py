@@ -111,6 +111,21 @@ class DesktopApp:
 
         if FROZEN and sys.platform == "win32":
             self.updater.start()
+        # An app update brings a newer extension: refresh the folder the browser loads it from.
+        threading.Thread(target=self._refresh_extension, daemon=True).start()
+
+    def _refresh_extension(self) -> None:
+        from . import extension_setup
+
+        try:
+            extension_setup.sync()
+        except OSError:
+            pass
+
+    def _extension_info(self) -> dict:
+        from . import extension_setup
+
+        return extension_setup.info()
 
     def _update_changed(self) -> None:
         if self.loop is not None:
@@ -159,7 +174,7 @@ class DesktopApp:
                 "model": models_api.current(self.cfg), "version": __version__, "platform": sys.platform,
                 "recent": list(dict.fromkeys(h["text"] for h in self.history))[:6],
                 "busy": bool(self.runner and not self.runner.done()), "voice": self.voice_state,
-                "update": self.updater.state}
+                "update": self.updater.state, "extension": self._extension_info()}
 
     def broadcast(self, msg: dict | None = None) -> None:
         msg = msg or self.snapshot()
@@ -544,6 +559,14 @@ class AppLink:
             asyncio.ensure_future(app.updater.check())
         elif kind == "update.apply":
             app.updater.install()
+        elif kind == "extension.setup":
+            from . import extension_setup
+
+            folder = await asyncio.to_thread(extension_setup.sync, True)
+            if folder is None:
+                raise ValueError("This copy of Skyhand doesn't include the browser extension.")
+            await asyncio.to_thread(extension_setup.reveal, folder)
+            app.broadcast()
         elif kind == "ping":
             await self.send(type="pong")
         else:

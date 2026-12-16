@@ -2,11 +2,22 @@
 
 The browser half of Skyhand: a command bar (Alt+K), a floating progress card, an on-page cursor, a side panel and a toolbar popup. Planning happens in the Skyhand brain on your computer; the extension shows what is going on and carries out the steps in your tab with `chrome.debugger`.
 
-## Install (developer mode)
+## Install
 
-1. Install Skyhand and run `skyhand setup`. It registers the small helper (`ai.skyhand.brain`) that lets this extension find Skyhand, and start it when it isn't running.
-2. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`), turn on **Developer mode**, click **Load unpacked**, pick this folder.
-3. Done. The extension connects by itself. If no model is connected yet, the panel opens on **Settings → Model**.
+Pick whichever suits you. All three load the same extension, with the same fixed id.
+
+**From the Skyhand app (easiest, stays up to date).** Settings → Browser → **Set up**. Skyhand puts the extension in
+`~/.skyhand/extension` and opens that folder. In `chrome://extensions` (or `edge://extensions`, `brave://extensions`)
+turn on **Developer mode**, click **Load unpacked** and choose it. Each app update refreshes that folder, so the
+extension updates with the app (the browser loads the new files when it restarts).
+
+**From a release.** Download `Skyhand-extension.zip` from the
+[latest release](https://github.com/pumpscoutx/skyhand-app/releases/latest), unzip it, then **Load unpacked** as above.
+
+**From source.** **Load unpacked** this `extension/` folder. Run `skyhand setup` once so the browser can find
+Skyhand (the Windows app does this by itself).
+
+The Chrome Web Store listing is on its way; [STORE.md](STORE.md) has the submission notes.
 
 No helper? Run `skyhand serve`, then paste its pairing code under **Settings → Connection → Advanced**.
 
