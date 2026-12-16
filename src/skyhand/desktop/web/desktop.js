@@ -11,22 +11,7 @@ const h = (tag, cls, text) => {
   if (text != null) el.textContent = text;
   return el;
 };
-// Step icons (Lucide): the same keys the step data uses.
-const ICON = {
-  click: icon("mouse-pointer-click"),
-  type: icon("text-cursor-input"),
-  key: icon("keyboard"),
-  scroll: icon("mouse"),
-  pointer: icon("mouse-pointer"),
-  drag: icon("move-horizontal"),
-  clock: icon("clock"),
-  say: icon("message-square"),
-  note: icon("info"),
-  dot: icon("dot"),
-  check: icon("check"),
-  x: icon("x"),
-  redo: icon("rotate-ccw"),
-};
+const ICON = { redo: icon("rotate-ccw") };
 const EXAMPLES = [
   "Open Notepad and write a short thank-you note",
   "Turn on dark mode in Windows settings",
@@ -240,21 +225,39 @@ function keycaps(el, combo) {
 
 const pretty = (k) => ({ ctrl: "Ctrl", shift: "Shift", alt: "Alt", win: "Win", space: "Space", enter: "Enter" })[k] || k.toUpperCase();
 
-function stepRow(s) {
-  const li = h("li", `step ${s.kind || "action"} ${s.status || ""}`);
-  const ic = h("span", "step-ic");
-  ic.innerHTML = ICON[s.kind === "say" ? "say" : s.kind === "note" ? "note" : s.icon] || ICON.dot;
-  li.append(ic, h("span", "step-label", s.label));
-  if ((s.kind || "action") === "action") {
-    // how long the step took, like a flight log: speed is the product
-    li.append(h("span", "step-ms", s.ms != null && s.status !== "running" ? (s.ms < 1000 ? `${s.ms} ms` : `${(s.ms / 1000).toFixed(1)} s`) : ""));
-    const st = h("span", "step-st");
-    st.innerHTML = s.status === "done" ? ICON.check : s.status === "error" ? ICON.x : '<i class="spin" aria-label="Working"></i>';
-    li.append(st);
-    if (s.error) li.append(h("div", "step-err", s.error));
-  }
+// One row per step: a status dot (done, working, error), the words, how long it took.
+// `count` > 1: that many identical steps in a row, shown once (the data is untouched).
+function stepRow(s, count = 1) {
+  const action = (s.kind || "action") === "action";
+  const status = action ? s.status || "" : "done";
+  const li = h("li", `step ${s.kind || "action"} ${status}`);
+  const dot = h("span", "step-dot");
+  dot.setAttribute("aria-label", status === "running" ? "Working" : status === "error" ? "Failed" : "Done");
+  dot.setAttribute("role", "img");
+  li.append(dot, h("span", "step-label", s.label));
+  if (count > 1) li.append(h("span", "step-count", `×${count}`));
+  // how long the step took, like a flight log: speed is the product
+  li.append(h("span", "step-ms", action && s.ms != null && s.status !== "running" ? (s.ms < 1000 ? `${s.ms} ms` : `${(s.ms / 1000).toFixed(1)} s`) : ""));
+  if (action && s.error) li.append(h("div", "step-err", s.error));
   return li;
 }
+
+// Consecutive identical steps ("Paused while you use the computer" x6) as one row each.
+function stepRows(steps) {
+  const rows = [];
+  for (let i = 0; i < steps.length; ) {
+    const s = steps[i];
+    let j = i + 1;
+    const same = (o) => o.label === s.label && (o.kind || "action") === (s.kind || "action") && o.status === s.status && !o.error && !s.error;
+    while (j < steps.length && same(steps[j])) j++;
+    rows.push(stepRow(steps[j - 1], j - i));
+    i = j;
+  }
+  return rows;
+}
+
+let stepsOpen = false;
+let stepsFor = null; // the task the disclosure belongs to: a new task starts collapsed
 
 function renderTask() {
   const t = state.task;
@@ -268,11 +271,24 @@ function renderTask() {
   card.dataset.preview = String(!t.live);
   $(".task-phase").textContent = t.phase || "Working";
   $(".task-text").textContent = t.text;
+  $(".task-text").title = t.text;
   const list = $(".task .timeline");
-  list.replaceChildren(...t.steps.slice(-80).map(stepRow));
+  list.replaceChildren(...stepRows(t.steps.slice(-80)));
+  // Finished: the answer first, the steps behind "Steps (N)". Working: only the current step.
   const sum = $(".task-summary");
   sum.textContent = t.endedAt ? t.summary || t.error || (t.status === "stopped" ? "Stopped." : "") : "";
   sum.hidden = !sum.textContent;
+  if (stepsFor !== t.startedAt) {
+    stepsFor = t.startedAt;
+    stepsOpen = false;
+  }
+  const toggle = $(".steps-toggle");
+  toggle.hidden = !t.endedAt || !t.steps.length;
+  toggle.setAttribute("aria-expanded", String(stepsOpen && !toggle.hidden));
+  $(".steps-count").textContent = `Steps (${t.steps.length})`;
+  const now = [...t.steps].reverse().find((s) => s.status === "running") || t.steps[t.steps.length - 1];
+  $(".task-now").hidden = !!t.endedAt || !now;
+  $(".task-now-text").textContent = now ? now.label : "";
   const c = t.confirm;
   const box = $(".task .confirm");
   box.hidden = !c;
@@ -352,7 +368,7 @@ function renderHistory() {
       const more = h("div", "hist-more");
       if (item.summary || item.error) more.append(h("p", "hist-summary", item.summary || item.error));
       const ol = h("ol", "timeline");
-      ol.append(...item.steps.map(stepRow));
+      ol.append(...stepRows(item.steps));
       const again = h("button", "btn secondary");
       again.innerHTML = ICON.redo;
       again.append(h("span", "", "Run again"));
@@ -500,6 +516,12 @@ $(".prompt").addEventListener("keydown", (e) => {
 });
 $(".run").addEventListener("click", () => start());
 $(".task .stop").addEventListener("click", () => post({ type: "task.stop" }));
+$(".steps-toggle").addEventListener("click", (e) => {
+  stepsOpen = !stepsOpen;
+  e.currentTarget.setAttribute("aria-expanded", String(stepsOpen));
+});
+// A hairline under the header once the page scrolls under it.
+$("main").addEventListener("scroll", (e) => ($(".bar").dataset.scrolled = String(e.currentTarget.scrollTop > 2)), { passive: true });
 $(".task .again").addEventListener("click", () => state.task && start(state.task.text, state.task.live));
 $(".task .allow").addEventListener("click", () => state.task.confirm && post({ type: "confirm.reply", id: state.task.confirm.id, ok: true }));
 $(".task .deny").addEventListener("click", () => state.task.confirm && post({ type: "confirm.reply", id: state.task.confirm.id, ok: false }));

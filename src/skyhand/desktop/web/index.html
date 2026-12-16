@@ -10,22 +10,24 @@
   <link rel="stylesheet" href="desktop.css">
 </head>
 <body class="desktop">
-  <header class="top">
-    <div class="brand"><img class="mark" src="mark.png" alt=""><span class="name">Skyhand</span></div>
-    <button class="chip" type="button" data-state="connecting" aria-label="Model: open model settings">
-      <span class="chip-text">Starting</span>
-      <i aria-hidden="true"></i>
-    </button>
-  </header>
-
-  <nav class="tabs" role="tablist" aria-label="Skyhand">
-    <span class="tab-indicator" aria-hidden="true"></span>
-    <button data-tab="run" role="tab" id="tab-run" aria-controls="view-run">Ask</button>
-    <button data-tab="history" role="tab" id="tab-history" aria-controls="view-history">History</button>
-    <button data-tab="settings" role="tab" id="tab-settings" aria-controls="view-settings">Settings</button>
-  </nav>
-
   <main>
+    <div class="bar">
+      <header class="top">
+        <div class="brand"><img class="mark" src="mark.png" alt=""><span class="name">Skyhand</span></div>
+        <button class="chip" type="button" data-state="connecting" aria-label="Model: open model settings">
+          <span class="chip-text">Starting</span>
+          <i aria-hidden="true"></i>
+        </button>
+      </header>
+
+      <nav class="tabs" role="tablist" aria-label="Skyhand">
+        <span class="tab-indicator" aria-hidden="true"></span>
+        <button data-tab="run" role="tab" id="tab-run" aria-controls="view-run">Ask</button>
+        <button data-tab="history" role="tab" id="tab-history" aria-controls="view-history">History</button>
+        <button data-tab="settings" role="tab" id="tab-settings" aria-controls="view-settings">Settings</button>
+      </nav>
+    </div>
+
     <section data-view="run" id="view-run" role="tabpanel" aria-labelledby="tab-run">
       <div class="composer">
         <label class="sr-only" for="prompt">What should Skyhand do on your computer?</label>
@@ -41,9 +43,9 @@
         </div>
       </div>
       <div class="voice" hidden aria-live="polite">
-        <span class="voice-dot" aria-hidden="true"></span>
+        <span class="voice-dot" aria-hidden="true"><i></i><i></i><i></i></span>
         <p class="voice-text"></p>
-        <button class="voice-done btn secondary small" type="button">Done</button>
+        <button class="voice-done btn ghost small" type="button">Finish</button>
       </div>
       <p class="notice" hidden role="status"></p>
 
@@ -52,11 +54,11 @@
         <div class="examples"></div>
       </div>
 
-      <article class="task card" hidden aria-live="polite">
+      <article class="task card" hidden>
         <div class="task-progress" aria-hidden="true"></div>
         <div class="task-head">
           <span class="orb" aria-hidden="true"><i></i></span>
-          <div class="task-titles"><div class="task-phase"></div><div class="task-text"></div></div>
+          <div class="task-titles"><div class="task-phase" aria-live="polite"></div><div class="task-text"></div></div>
           <span class="task-time"></span>
         </div>
         <div class="confirm" hidden role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
@@ -66,8 +68,10 @@
           <div class="confirm-timer" aria-hidden="true"></div>
           <div class="confirm-actions"><button class="btn secondary deny">Skip</button><button class="btn primary allow">Allow</button></div>
         </div>
-        <ol class="timeline" aria-label="Steps"></ol>
-        <p class="task-summary" hidden></p>
+        <div class="task-summary" hidden></div>
+        <div class="task-now" hidden><i class="spin" aria-hidden="true"></i><span class="task-now-text"></span></div>
+        <button class="steps-toggle" type="button" aria-expanded="false" aria-controls="task-steps" hidden><span class="steps-count">Steps</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div class="steps-wrap" id="task-steps"><div class="steps-inner"><ol class="timeline" aria-label="Steps"></ol></div></div>
         <div class="task-foot">
           <span class="stop-hint"><kbd>Esc</kbd><kbd>Esc</kbd></span>
           <button class="btn danger stop"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="18" height="18" x="3" y="3" rx="2"/></svg><span>Stop</span></button>
