@@ -3,8 +3,12 @@
 // so pages cannot style or read it. Page-derived text is only ever set with
 // textContent.
 (() => {
-  if (window.__skyhandOverlay || window.top !== window) return;
-  window.__skyhandOverlay = true;
+  if (window.top !== window) return;
+  // A copy left from before the extension was reloaded can no longer reach it: replace it.
+  const prev = window.__skyhandOverlay;
+  if (prev && typeof prev.alive === "function" && prev.alive()) return;
+  if (prev && typeof prev.remove === "function") prev.remove();
+  window.__skyhandOverlay = { alive: () => { try { return !!chrome.runtime.id; } catch { return false; } }, remove: () => host.remove() };
 
   const ICON = {
     spark: '<svg viewBox="0 0 24 24"><path d="M5.5 3.2l13 7.4-5.6 1.5 3.3 6.2-2.6 1.4-3.3-6.3-4.6 4.1z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
@@ -123,7 +127,7 @@
     });
     port.onDisconnect.addListener(() => {
       port = null;
-      setTimeout(connect, 800);
+      if (window.__skyhandOverlay.alive()) setTimeout(connect, 800);
     });
   }
   const post = (m) => port && port.postMessage(m);
@@ -428,6 +432,12 @@
     const v = state.voice || {};
     const t = state.task;
     const listening = !!v.listening && !v.waiting;
+    const fresh = Date.now() - pillAt < 6000;
+    if (state.conn !== "connected" && !listening) {
+      if (!fresh) return null;
+      return { mode: "error", stop: "close", text: state.conn === "connecting" ? "Connecting to Skyhand…" : state.conn === "unpaired" ? "Not paired yet: right-click the icon, Open panel" : "Skyhand isn't running. Start the app" };
+    }
+    if (state.model && !state.model.ready && !listening && fresh) return { mode: "error", stop: "close", text: "Connect a model first: right-click the icon, Open panel" };
     if (t && t.tabId === myTab && !t.endedAt) {
       const text = t.confirm ? "Needs your OK" : ["Starting", "Thinking"].includes(t.phase) && t.text ? t.text : t.phase || "Working";
       return { mode: "working", text, stop: "task" };

@@ -11,7 +11,8 @@
     "storage",
     "sidePanel",
     "nativeMessaging",
-    "contextMenus"
+    "contextMenus",
+    "scripting"
   ],
   "host_permissions": [
     "<all_urls>"

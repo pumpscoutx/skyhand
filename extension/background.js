@@ -567,19 +567,45 @@ function postToTab(tabId, msg) {
   return ok;
 }
 
-chrome.action.onClicked.addListener((tab) => {
-  // Decide before any await: the side panel only opens inside the click.
-  const panel = () => chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-  if (conn !== "connected" || (model && !model.ready)) return panel();
+// Tabs open before the extension was installed or reloaded have no live page
+// script: put one there now instead of waiting for the tab to reload.
+async function ensureOverlay(tabId) {
+  const has = () => [...ports].some((p) => p.kind === "overlay" && p.tabId === tabId);
+  if (has()) return true;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content/overlay.js"] });
+  } catch {
+    return false;
+  }
+  for (let i = 0; i < 40 && !has(); i++) await new Promise((r) => setTimeout(r, 25));
+  return has();
+}
+
+async function togglePill(tab) {
+  await ready;
   const listening = !!(voice && voice.listening && !voice.waiting);
-  if (desktop) return send({ type: listening ? "voice.stop" : "voice.start" });
+  const usable = conn === "connected" && !(model && !model.ready);
+  // With the Windows app, its own widget is the pill, on any page.
+  if (desktop && usable) return send({ type: listening ? "voice.stop" : "voice.start" });
   if (listening) {
     send({ type: "voice.stop" });
     postToTab(tab.id, { type: "pill.close" });
     return;
   }
-  if (!postToTab(tab.id, { type: "pill.open" })) return panel();
-  send({ type: "voice.start" });
+  if (!/^https?:/.test(tab.url || "") || !(await ensureOverlay(tab.id))) return false;
+  postToTab(tab.id, { type: "pill.open" }); // not connected yet: the pill says why
+  if (usable) send({ type: "voice.start" });
+  return true;
+}
+
+chrome.action.onClicked.addListener((tab) => {
+  // Pages Skyhand can't draw on (chrome://, the Web Store, PDFs): the side panel,
+  // opened right away because it only opens inside the click.
+  if (!/^https?:/.test(tab.url || "") && !(desktop && conn === "connected")) {
+    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+    return;
+  }
+  togglePill(tab);
 });
 
 // Right-click on the icon: the panel and the command bar, which the old popup linked to.
@@ -600,6 +626,7 @@ globalThis.skyhand = {
   stopTask,
   snapshot,
   openPalette,
+  togglePill: async (tabId) => togglePill(await chrome.tabs.get(tabId)),
   configure: (values) => onUiMessage({ type: "settings.set", values }, null),
   answer: (ok) => task && task.confirm && onUiMessage({ type: "confirm.reply", id: task.confirm.id, ok }, null),
   // Tests open the side panel as a tab; this points its tasks at a page tab instead.
