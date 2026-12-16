@@ -42,7 +42,7 @@ MAX_HISTORY = 60
 DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
                  "listen_on_open": True, "ask_first": False, "speak_replies": True,
-                 "wake_word": True}
+                 "wake_word": True, "auto_update": True}
 
 
 def _data(name: str) -> Path:
@@ -98,7 +98,23 @@ class DesktopApp:
         self.voice_for = None  # an extension link that asked to listen: its words go to the browser
         self._voice_for_live = False
         self.voice_state: dict = {"listening": False, "level": 0.0, "text": "", "final": False, "error": ""}
+        from .. import __version__
+        from .update import Updater
+
+        self.updater = Updater(__version__, _data("updates"), on_change=self._update_changed,
+                               enabled=lambda: bool(self.prefs.get("auto_update", True)), busy=self._busy)
         self.warm_plan()
+
+    def start_updates(self) -> None:
+        """(on the app's loop) Check for updates: only the installed app updates itself."""
+        from ..frozen import FROZEN
+
+        if FROZEN and sys.platform == "win32":
+            self.updater.start()
+
+    def _update_changed(self) -> None:
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(self.broadcast)
 
     def warm_plan(self) -> None:
         """With a linked Claude plan, start its program now so the first task answers fast."""
@@ -142,7 +158,8 @@ class DesktopApp:
         return {"type": "state", "task": self.task.d if self.task else None, "prefs": self.prefs,
                 "model": models_api.current(self.cfg), "version": __version__, "platform": sys.platform,
                 "recent": list(dict.fromkeys(h["text"] for h in self.history))[:6],
-                "busy": bool(self.runner and not self.runner.done()), "voice": self.voice_state}
+                "busy": bool(self.runner and not self.runner.done()), "voice": self.voice_state,
+                "update": self.updater.state}
 
     def broadcast(self, msg: dict | None = None) -> None:
         msg = msg or self.snapshot()
@@ -523,6 +540,10 @@ class AppLink:
             url = str(msg["url"])
             if url.startswith(("https://", "http://localhost", "http://127.0.0.1")):
                 webbrowser.open(url)
+        elif kind == "update.check":
+            asyncio.ensure_future(app.updater.check())
+        elif kind == "update.apply":
+            app.updater.install()
         elif kind == "ping":
             await self.send(type="pong")
         else:

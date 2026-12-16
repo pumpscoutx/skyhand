@@ -397,6 +397,8 @@ function renderSettings() {
   $(".set-ask").checked = !!p.ask_first;
   $(".set-speak").checked = p.speak_replies !== false;
   $(".set-login").checked = !!p.start_at_login;
+  $(".set-update").checked = p.auto_update !== false;
+  renderUpdate();
   $(".set-login").closest(".setting").hidden = state.platform !== "win32";
   document.querySelectorAll(".hotkey-field").forEach((hk) => {
     if (hk.dataset.recording !== "true") hk.textContent = (p[hk.dataset.pref] || "").split("+").map(pretty).join(" + ");
@@ -444,6 +446,26 @@ $(".set-wake").addEventListener("change", (e) => setPrefs({ wake_word: e.target.
 $(".set-ask").addEventListener("change", (e) => setPrefs({ ask_first: e.target.checked }));
 $(".set-speak").addEventListener("change", (e) => setPrefs({ speak_replies: e.target.checked }));
 $(".set-login").addEventListener("change", (e) => setPrefs({ start_at_login: e.target.checked }));
+$(".set-update").addEventListener("change", (e) => setPrefs({ auto_update: e.target.checked }));
+$(".update-check").addEventListener("click", () => post({ type: "update.check" }));
+$(".update-now").addEventListener("click", () => post({ type: "update.apply" }));
+
+// Updates: what the updater is doing, in one line, and "Update now" once one is ready.
+function renderUpdate() {
+  const u = state.update || {};
+  const line = {
+    checking: "Checking for a new version…",
+    downloading: `Downloading Skyhand ${u.version}…`,
+    ready: `Skyhand ${u.version} is ready. It installs when Skyhand next starts, or now.`,
+    installing: `Installing Skyhand ${u.version}. Skyhand restarts by itself.`,
+    current: `You have the latest version (${state.version}).`,
+    error: `Couldn't update: ${u.error || "unknown error"}`,
+  }[u.status] || "New versions download in the background and install when Skyhand next starts.";
+  $(".update-line").textContent = u.error && u.status !== "error" ? `${line} ${u.error}` : line;
+  $(".update-now").hidden = u.status !== "ready";
+  $(".update-now").disabled = !!state.busy;
+  $(".update-check").hidden = ["checking", "downloading", "installing", "ready"].includes(u.status);
+}
 $(".clear").addEventListener("click", () => post({ type: "history.clear" }));
 
 // Shortcut recorder: click, press the keys, done.

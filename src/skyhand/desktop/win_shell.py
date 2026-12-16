@@ -1615,6 +1615,7 @@ class Shell:
                 app.port = hub.port
                 self.app = app
                 self.ready.set()
+                app.start_updates()  # check for a newer version in the background
 
             await serve("127.0.0.1", self.port, self.cfg, app=app, ready=ready)
 

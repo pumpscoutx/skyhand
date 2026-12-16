@@ -42,6 +42,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\Skyhand.exe"; Description: "Open Skyhand"; Flags: nowait postinstall skipifsilent
+; An automatic update runs silently (desktop/update.py): start Skyhand again afterwards, in the tray.
+Filename: "{app}\Skyhand.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent
 
 [UninstallDelete]
 Type: files; Name: "{app}\.updating"
