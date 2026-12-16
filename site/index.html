@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyhand: say it, Skyhand does it</title>
+<meta name="description" content="Say “Hey Sky” and what you want. Skyhand reads your screen, clicks and types like a person, checks its own work, and tells you when it’s really done. Free and open source.">
+<meta name="theme-color" content="#0a0f16">
+<meta property="og:title" content="Skyhand: say it, Skyhand does it">
+<meta property="og:description" content="A voice-first agent for your computer. Reads the screen by name, acts while the model is still writing, checks its own work.">
+<meta property="og:image" content="https://pumpscoutx.github.io/skyhand/media/icon-clear.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:creator" content="@naolgr">
+<link rel="icon" href="media/favicon.png">
+<style>
+:root {
+  --bg: #0a0f16; --bg-2: #0d141e; --surface: #111a26; --surface-2: #16212f;
+  --line: rgba(160, 182, 212, .12); --line-2: rgba(160, 182, 212, .22);
+  --text: #eef2f7; --text-2: #a9b5c6; --text-3: #8190a4;
+  --accent: #fb6e1f; --accent-2: #ff8a45; --accent-ink: #1c0c02; --accent-soft: rgba(251, 110, 31, .12);
+  --ok: #5ee08f;
+  --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --r-sm: 8px; --r: 14px; --r-lg: 22px;
+  --wrap: 1180px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+* { box-sizing: border-box; }
+html { color-scheme: dark; scroll-behavior: smooth; scroll-padding-top: 84px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+img, video { max-width: 100%; display: block; }
+a { color: inherit; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 3px; border-radius: 6px; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 24px; }
+.mono { font-family: var(--mono); }
+.skip { position: absolute; left: 16px; top: -60px; z-index: 100; background: var(--accent); color: var(--accent-ink); padding: 10px 14px; border-radius: var(--r-sm); font-weight: 600; text-decoration: none; }
+.skip:focus { top: 12px; }
+kbd { font: 600 12px/1 var(--mono); padding: 4px 7px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line-2); border-bottom-width: 2px; color: var(--text); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- nav */
+.nav { position: sticky; top: 0; z-index: 50; border-bottom: 1px solid transparent; transition: background .25s, border-color .25s; }
+.nav.solid { background: rgba(10, 15, 22, .94); border-color: var(--line); }
+.nav .wrap { display: flex; align-items: center; gap: 28px; height: 68px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 700 18px/1 var(--display); letter-spacing: -.01em; }
+.brand img { width: 30px; height: 30px; }
+.nav ul { display: flex; gap: 4px; margin: 0 0 0 auto; padding: 0; list-style: none; }
+.nav ul a { display: block; padding: 8px 12px; border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; font-size: 14.5px; }
+.nav ul a:hover { color: var(--text); background: var(--surface); }
+.nav-icons { display: flex; gap: 6px; }
+.icon-btn { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-sm); color: var(--text-2); }
+.icon-btn:hover { color: var(--text); background: var(--surface); }
+.icon-btn svg { width: 18px; height: 18px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 22px; border-radius: 12px; font: 600 15.5px/1 var(--sans); text-decoration: none; cursor: pointer; border: 0; transition: transform .2s var(--ease), background .2s, box-shadow .2s; }
+.btn svg { width: 18px; height: 18px; flex: none; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); box-shadow: 0 1px 0 rgba(255,255,255,.25) inset, 0 10px 30px -10px rgba(251, 110, 31, .7); }
+.btn.primary:hover { background: var(--accent-2); transform: translateY(-1px); }
+.btn.quiet { background: var(--surface); color: var(--text); border: 1px solid var(--line-2); }
+.btn.quiet:hover { background: var(--surface-2); }
+.btn.sm { min-height: 40px; padding: 0 16px; font-size: 14px; border-radius: 10px; }
+
+/* --------------------------------------------------------------- hero */
+.hero { position: relative; padding: 64px 0 40px; isolation: isolate; overflow-x: clip; }
+.hero::before { content: ""; position: absolute; inset: -68px 0 0; z-index: -2;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 56px 56px; -webkit-mask-image: radial-gradient(ellipse 70% 60% at 60% 30%, #000 20%, transparent 75%); mask-image: radial-gradient(ellipse 70% 60% at 60% 30%, #000 20%, transparent 75%); opacity: .55; }
+.hero::after { content: ""; position: absolute; z-index: -1; width: 720px; height: 520px; right: -120px; top: -60px;
+  background: radial-gradient(closest-side, rgba(251, 110, 31, .18), transparent); }
+.hero-grid { display: grid; grid-template-columns: 1.02fr 1fr; gap: 56px; align-items: center; }
+.hero-grid > *, .speed > *, .privacy > *, .faq > * { min-width: 0; }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px 6px 6px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 13.5px; color: var(--text-2); text-decoration: none; background: rgba(17, 26, 38, .7); }
+.eyebrow b { background: var(--accent-soft); color: var(--accent-2); padding: 3px 9px; border-radius: 999px; font: 600 12px/1.3 var(--mono); }
+.eyebrow:hover { border-color: var(--accent); }
+h1 { font: 750 clamp(42px, 5.4vw, 72px)/.98 var(--display); letter-spacing: -.035em; margin: 22px 0 22px; }
+h1 .accent { color: var(--accent); }
+@media (min-width: 721px) { h1 .accent { white-space: nowrap; } }
+.lead { font-size: clamp(17px, 1.6vw, 19.5px); color: var(--text-2); max-width: 34em; margin: 0 0 32px; }
+.lead strong { color: var(--text); font-weight: 600; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 20px 0 0; padding: 0; list-style: none; color: var(--text-3); font-size: 13.5px; }
+.meta li { display: flex; align-items: center; gap: 7px; }
+.meta li::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .8; }
+
+/* the live console: a run, as Skyhand writes it */
+.console { position: relative; border-radius: var(--r-lg); background: linear-gradient(180deg, var(--surface) 0%, var(--bg-2) 100%); border: 1px solid var(--line-2);
+  box-shadow: 0 40px 100px -30px rgba(0, 0, 0, .8), 0 0 0 1px rgba(255,255,255,.02) inset; overflow: hidden; }
+.console-top { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.pill { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 8px 14px 8px 8px; border-radius: 999px; background: #070b10; border: 1px solid var(--line-2); }
+.pill img { width: 26px; height: 26px; flex: none; }
+.wave { display: flex; align-items: center; gap: 3px; height: 22px; flex: none; }
+.wave i { width: 3px; height: 30%; border-radius: 2px; background: var(--accent); opacity: .9; transition: height .12s; }
+.heard { flex: 1; min-width: 0; font-size: 14.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heard .caret { display: inline-block; width: 2px; height: 1.05em; vertical-align: -2px; margin-left: 2px; background: var(--accent); animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.console-body { padding: 14px 0 6px; min-height: 304px; font: 13.5px/1.75 var(--mono); }
+.row { display: grid; grid-template-columns: 62px 1fr; gap: 6px; padding: 1px 18px; opacity: 0; transform: translateY(4px); transition: opacity .25s var(--ease), transform .25s var(--ease); }
+.row.in { opacity: 1; transform: none; }
+.row .t { color: var(--text-3); text-align: right; padding-right: 10px; }
+.row .c { color: var(--text); white-space: pre-wrap; word-break: break-word; }
+.row .k { color: var(--accent-2); }
+.row .s { color: #f5d4a8; }
+.row .n { color: var(--text-3); }
+.row.el .c { color: var(--text-2); }
+.row.el .tag { display: inline-block; min-width: 3.2em; color: #8fb4ff; }
+.console-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-3); }
+.check { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); transition: color .3s; }
+.check svg { width: 16px; height: 16px; }
+.check.ok { color: var(--ok); }
+.dots { display: flex; gap: 6px; }
+.dots button { width: 8px; height: 8px; padding: 0; border-radius: 50%; border: 0; background: var(--line-2); cursor: pointer; }
+.dots button[aria-current="true"] { background: var(--accent); }
+.dots button::before { content: ""; display: block; margin: -10px; width: 28px; height: 28px; }
+.console-note { margin: 12px 4px 0; font-size: 12.5px; color: var(--text-3); text-align: right; }
+
+/* ------------------------------------------------------------ proof */
+.proof { display: grid; grid-template-columns: repeat(4, 1fr); margin: 56px 0 0; border: 1px solid var(--line); border-radius: var(--r); background: rgba(13, 20, 30, .6); }
+.proof div { padding: 22px 24px; }
+.proof div + div { border-left: 1px solid var(--line); }
+.proof b { display: block; font: 700 30px/1.1 var(--display); letter-spacing: -.02em; }
+.proof b span { color: var(--accent); }
+.proof p { margin: 6px 0 0; font-size: 14px; color: var(--text-2); }
+
+/* ---------------------------------------------------------- sections */
+section { padding: 112px 0 0; }
+.kicker { font: 600 12.5px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent-2); margin: 0 0 16px; }
+h2 { font: 720 clamp(32px, 4vw, 50px)/1.05 var(--display); letter-spacing: -.03em; margin: 0 0 18px; max-width: 16em; }
+.sub { color: var(--text-2); font-size: 18px; max-width: 38em; margin: 0; }
+.head { margin-bottom: 48px; }
+
+/* demo */
+.window { border-radius: var(--r-lg); border: 1px solid var(--line-2); background: #05080c; overflow: hidden; box-shadow: 0 50px 120px -40px rgba(0, 0, 0, .85); }
+.window-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.window-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--line-2); }
+.window-bar span { margin-left: 10px; font: 12.5px/1 var(--mono); color: var(--text-3); }
+.window img { width: 100%; height: auto; }
+.caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 16px 4px 0; font-size: 14px; color: var(--text-3); }
+
+/* the loop */
+.loop { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--bg-2); }
+.stage { position: relative; padding: 28px 26px 30px; }
+.stage + .stage { border-left: 1px solid var(--line); }
+.stage .num { font: 600 12.5px/1 var(--mono); color: var(--text-3); letter-spacing: .1em; }
+.stage h3 { font: 700 24px/1.2 var(--display); letter-spacing: -.02em; margin: 14px 0 10px; }
+.stage p { margin: 0 0 18px; color: var(--text-2); font-size: 15px; }
+.stage code { display: block; padding: 12px 14px; border-radius: var(--r-sm); background: #070b10; border: 1px solid var(--line); font: 12.5px/1.7 var(--mono); color: var(--text-2); white-space: pre; overflow-x: auto; }
+.stage code .k { color: var(--accent-2); }
+.stage code .s { color: #f5d4a8; }
+.stage code .g { color: var(--ok); }
+.stage code .b { color: #8fb4ff; }
+.stage::after { content: ""; position: absolute; top: 34px; right: -6px; width: 11px; height: 11px; border-top: 1px solid var(--line-2); border-right: 1px solid var(--line-2); transform: rotate(45deg); background: var(--bg-2); z-index: 1; }
+.stage:last-child::after { display: none; }
+.loop-foot { margin: 18px 4px 0; color: var(--text-3); font-size: 14px; }
+
+/* features */
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.feature { background: var(--bg); padding: 30px 28px; transition: background .25s; }
+.feature:hover { background: var(--bg-2); }
+.feature svg { width: 22px; height: 22px; color: var(--accent); }
+.feature h3 { font: 650 18px/1.3 var(--display); margin: 16px 0 8px; letter-spacing: -.01em; }
+.feature p { margin: 0; color: var(--text-2); font-size: 15px; }
+
+/* speed */
+.speed { display: grid; grid-template-columns: 1fr 1.25fr; gap: 56px; align-items: start; }
+.bars { display: grid; gap: 18px; margin: 0; padding: 26px 26px 22px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); list-style: none; }
+.bar-head { display: flex; justify-content: space-between; gap: 16px; font-size: 14.5px; margin-bottom: 8px; }
+.bar-head span:first-child { color: var(--text); }
+.bar-head span:last-child { font-family: var(--mono); color: var(--text-2); white-space: nowrap; }
+.track { position: relative; height: 8px; border-radius: 999px; background: rgba(160, 182, 212, .08); }
+.fill { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left; transform: scaleX(0); transition: transform 1.1s var(--ease); }
+.fill.range { background: repeating-linear-gradient(90deg, var(--accent) 0 6px, rgba(251,110,31,.55) 6px 9px); }
+.bars.in .fill { transform: scaleX(1); }
+.bar-note { font-size: 13px; color: var(--text-3); margin-top: 6px; }
+.scale { display: flex; justify-content: space-between; font: 12px/1 var(--mono); color: var(--text-3); padding-top: 4px; }
+.speed .sub + .sub { margin-top: 16px; }
+details.method { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 18px; }
+details.method summary { cursor: pointer; color: var(--text); font-weight: 600; font-size: 15px; }
+details.method ul { color: var(--text-2); font-size: 14.5px; padding-left: 18px; margin: 12px 0 0; }
+details.method li + li { margin-top: 6px; }
+
+/* models */
+.models { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.model { padding: 22px 20px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg-2); }
+.model small { display: block; font: 600 11.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); margin-bottom: 12px; }
+.model b { display: block; font: 650 17px/1.25 var(--display); margin-bottom: 6px; }
+.model p { margin: 0; font-size: 14px; color: var(--text-2); }
+.model.hi { border-color: rgba(251, 110, 31, .45); background: linear-gradient(180deg, rgba(251,110,31,.08), var(--bg-2) 70%); }
+
+/* privacy */
+.privacy { display: grid; grid-template-columns: 1fr 1.1fr; gap: 56px; align-items: start; }
+.rules { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.rules li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; padding: 18px 0; border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 15.5px; }
+.rules li svg { width: 20px; height: 20px; color: var(--accent); margin-top: 2px; }
+.rules b { color: var(--text); font-weight: 600; }
+
+/* get it */
+.get { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 16px; }
+.plat { display: flex; flex-direction: column; padding: 30px 28px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-2); }
+.plat.main { border-color: rgba(251, 110, 31, .4); background: radial-gradient(120% 90% at 0% 0%, rgba(251,110,31,.13), transparent 60%), var(--bg-2); }
+.plat svg.logo { width: 28px; height: 28px; color: var(--text); }
+.plat h3 { font: 700 22px/1.2 var(--display); letter-spacing: -.02em; margin: 18px 0 8px; }
+.plat p { margin: 0 0 20px; color: var(--text-2); font-size: 15px; }
+.plat ol { margin: 0 0 22px; padding-left: 20px; color: var(--text-2); font-size: 14.5px; }
+.plat ol li + li { margin-top: 6px; }
+.plat ol b { color: var(--text); font-weight: 600; }
+.plat .spacer { flex: 1; }
+.plat .fine { font-size: 13px; color: var(--text-3); margin: 14px 0 0; }
+.soon { display: inline-block; font: 600 11.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 6px 9px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--text-3); align-self: flex-start; }
+.update { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; margin-top: 16px; padding: 20px 24px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg-2); color: var(--text-2); font-size: 15px; }
+.update svg { width: 22px; height: 22px; color: var(--ok); }
+.update b { color: var(--text); }
+
+/* faq */
+.faq { display: grid; grid-template-columns: 1fr 1.6fr; gap: 56px; }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq details:first-child { border-top: 1px solid var(--line); }
+.faq summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 20px 0; cursor: pointer; font: 600 16.5px/1.4 var(--sans); }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: ""; flex: none; width: 10px; height: 10px; border-right: 1.5px solid var(--text-3); border-bottom: 1.5px solid var(--text-3); transform: rotate(45deg) translate(-3px, -3px); transition: transform .2s var(--ease); }
+.faq details[open] summary::after { transform: rotate(-135deg); }
+.faq details p { margin: 0 0 20px; color: var(--text-2); font-size: 15.5px; max-width: 42em; }
+
+/* closing */
+.closing { position: relative; margin: 120px 0 0; padding: 72px 40px; text-align: center; border: 1px solid var(--line); border-radius: 28px; overflow: hidden; isolation: isolate;
+  background: radial-gradient(60% 120% at 50% 0%, rgba(251, 110, 31, .2), transparent 70%), var(--bg-2); }
+.closing img { width: 76px; height: 76px; margin: 0 auto 22px; }
+.closing h2 { margin: 0 auto 14px; max-width: 14em; }
+.closing .sub { margin: 0 auto 30px; }
+.closing .cta { justify-content: center; }
+
+footer { padding: 56px 0 48px; color: var(--text-3); font-size: 14px; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; padding-top: 28px; border-top: 1px solid var(--line); }
+.foot nav { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.foot a { text-decoration: none; color: var(--text-2); }
+.foot a:hover { color: var(--text); }
+.x-link { display: inline-flex; align-items: center; gap: 8px; }
+.x-link svg { width: 14px; height: 14px; }
+
+/* reveal */
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.reveal.in { opacity: 1; transform: none; }
+
+@media (max-width: 1080px) {
+  .hero-grid, .speed, .privacy, .faq { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .loop { grid-template-columns: 1fr 1fr; }
+  .stage:nth-child(3) { border-left: 0; }
+  .stage:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .stage:nth-child(2)::after { display: none; }
+  .models { grid-template-columns: repeat(3, 1fr); }
+  .get { grid-template-columns: 1fr 1fr; }
+  .plat.main { grid-column: 1 / -1; }
+  .nav ul { display: none; }
+  .nav-icons { margin-left: auto; }
+}
+@media (max-width: 720px) {
+  .hero { padding-top: 36px; }
+  .proof { grid-template-columns: 1fr 1fr; }
+  .proof div:nth-child(3) { border-left: 0; }
+  .proof div:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .loop, .features, .get { grid-template-columns: 1fr; }
+  .stage + .stage { border-left: 0; border-top: 1px solid var(--line); }
+  .stage::after { display: none; }
+  .models { grid-template-columns: 1fr 1fr; }
+  section { padding-top: 84px; }
+  .closing { padding: 52px 22px; }
+  .nav .btn.sm span { display: none; }
+  .console-body { min-height: 330px; font-size: 12.5px; }
+  .row { grid-template-columns: 50px 1fr; padding: 1px 12px; }
+  .cta .btn { flex: 1 1 100%; }
+  .nav .wrap { gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
+  .reveal, .row { opacity: 1; transform: none; }
+  .fill { transform: scaleX(1); }
+}
+@media (forced-colors: active) {
+  .btn, .plat, .console, .proof { border: 1px solid CanvasText; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Skyhand, back to top"><img src="media/icon-clear.png" alt="" width="30" height="30">Skyhand</a>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="#demo">Demo</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#speed">Speed</a></li>
+        <li><a href="#privacy">Privacy</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ul>
+    </nav>
+    <div class="nav-icons">
+      <a class="icon-btn" href="https://x.com/naolgr" aria-label="Skyhand’s maker on X: @naolgr" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg></a>
+      <a class="icon-btn" href="https://github.com/pumpscoutx/skyhand" aria-label="Source code on GitHub" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.58 9.58 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg></a>
+    </div>
+    <a class="btn primary sm" href="#get"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3v11.17l3.59-3.58L17 12l-6 6-6-6 1.41-1.41L11 14.17V3h1ZM5 19h14v2H5z"/></svg><span>Download</span></a>
+  </div>
+</header>
+
+<main id="main">
+  <div class="hero" id="top">
+    <div class="wrap">
+      <div class="hero-grid">
+        <div>
+          <a class="eyebrow" href="#new"><b>0.3</b> Reads the screen by name · updates itself</a>
+          <h1>Say it.<br><span class="accent">Skyhand does it.</span></h1>
+          <p class="lead">Say <strong>“Hey Sky”</strong> and what you want. Skyhand reads your screen, clicks and types like a person,
+            checks its own work, and tells you when it’s <strong>really</strong> done, while you get on with yours.</p>
+          <div class="cta">
+            <a class="btn primary" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+              Download for Windows</a>
+            <a class="btn quiet" href="#demo">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z"/></svg>
+              Watch it work</a>
+          </div>
+          <ul class="meta">
+            <li>Free and open source</li>
+            <li>Windows 10 and 11</li>
+            <li>No admin prompt</li>
+            <li>Use your Claude or ChatGPT plan</li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="console" role="group" aria-roledescription="animation" aria-label="Example runs: what Skyhand hears, and the commands it writes">
+            <div class="console-top">
+              <div class="pill">
+                <img src="media/icon-clear.png" alt="" width="26" height="26">
+                <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                <div class="heard" aria-live="off"><span class="heard-text">Hey Sky, how many folders are on my desktop?</span><span class="caret" aria-hidden="true"></span></div>
+              </div>
+            </div>
+            <div class="console-body" aria-hidden="true"></div>
+            <div class="console-foot">
+              <span class="check"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5 10 17l9-10"/></svg><span class="check-text">Checked against a fresh screenshot</span></span>
+              <div class="dots" role="group" aria-label="Choose an example"></div>
+            </div>
+          </div>
+          <p class="console-note">Illustrative runs in Skyhand’s real command language.</p>
+        </div>
+      </div>
+
+      <div class="proof reveal" aria-label="In numbers">
+        <div><b>6<span> s</span></b><p>a typed Calculator task, start to answer</p></div>
+        <div><b>4<span>/</span>4</b><p>spoken flight bookings exactly right</p></div>
+        <div><b>0</b><p>telemetry. Timing logs stay on your computer</p></div>
+        <div><b>MIT</b><p>open source, built in the open</p></div>
+      </div>
+    </div>
+  </div>
+
+  <section id="demo">
+    <div class="wrap">
+      <div class="head reveal">
+        <p class="kicker">Demo</p>
+        <h2>Two real runs, in real time.</h2>
+        <p class="sub">Each request is spoken. The pill at the top appears when Skyhand hears “Hey Sky”, then shows what it is doing, then the result.</p>
+      </div>
+      <figure class="reveal" style="margin:0">
+        <div class="window">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>skyhand · windows 11</span></div>
+          <img src="media/demo.gif" width="960" height="508" loading="lazy" alt="Skyhand hears Hey Sky, works out 15% of 2,340 in Calculator, then books two window seats on a flight, in real time">
+        </div>
+        <figcaption class="caption"><span>Calculator: 15% of 2,340. Then a flight for two, window seats. Checked by the page itself: both right.</span><a href="media/demo.mp4">Watch with sound →</a></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="head reveal">
+        <p class="kicker">How it works</p>
+        <h2>A closed loop, built so every stage starts early.</h2>
+        <p class="sub">See, decide, act, check. Each stage begins before the one before it has finished, which is where the speed comes from.</p>
+      </div>
+      <div class="loop reveal">
+        <div class="stage">
+          <span class="num">01</span><h3>See</h3>
+          <p>Only frames that changed are kept. Each turn pairs the screenshot with a numbered list of what’s on screen, by name.</p>
+          <code><span class="b">#3</span>  File folder <span class="s">"Projects"</span>
+<span class="b">#4</span>  File folder <span class="s">"Taxes 2026"</span>
+<span class="b">#9</span>  Button      <span class="s">"Save"</span></code>
+        </div>
+        <div class="stage">
+          <span class="num">02</span><h3>Decide</h3>
+          <p>One model writes plain commands. Quick yes-or-no questions go to a second, faster model.</p>
+          <code><span class="k">press</span> #9
+<span class="k">type</span> <span class="s">"2340*15%"</span>
+<span class="k">press</span> enter</code>
+        </div>
+        <div class="stage">
+          <span class="num">03</span><h3>Act</h3>
+          <p>Each line runs the moment it’s complete, after a check: right window in front? allowed? stop pressed?</p>
+          <code>gate   <span class="g">ok</span>  window
+gate   <span class="g">ok</span>  policy
+input  <span class="g">sent</span></code>
+        </div>
+        <div class="stage">
+          <span class="num">04</span><h3>Check</h3>
+          <p>“Done” is confirmed on a fresh screenshot by a second model. Not shown on screen means not done.</p>
+          <code><span class="k">done</span> <span class="s">"15% of 2,340 is 351"</span>
+verify <span class="g">✓ confirmed</span></code>
+        </div>
+      </div>
+      <p class="loop-foot">The element list comes from UI Automation on Windows, Accessibility on the Mac, and the page itself in the browser extension.</p>
+    </div>
+  </section>
+
+  <section id="new">
+    <div class="wrap">
+      <div class="head reveal">
+        <p class="kicker">What makes it different</p>
+        <h2>Built to act, not to chat.</h2>
+      </div>
+      <div class="features reveal">
+        <div class="feature">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/><path d="m20.2 18.2 1.8 1.8"/></svg>
+          <h3>Reads the screen by name</h3>
+          <p>Asked how many folders are on your desktop, it counts them from the list, not from pixels. In the browser, it reads the page’s words.</p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10"/><rect x="8" y="3" width="8" height="12" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+          <h3>Keep talking while it works</h3>
+          <p>Say or type more mid-task: “…and play the first one.” Your words join the running task, and the plan changes at once.</p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="m16 8 5 5M21 8l-5 5"/></svg>
+          <h3>Knows when you’re not talking to it</h3>
+          <p>A phone call, someone beside you, reading aloud: ignored. The bar is higher still while a task is running.</p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+          <h3>Acts while the model is still writing</h3>
+          <p>The first click happens while the second command is still being written. No waiting for a whole plan.</p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m9 10.5 2 2 4-4"/></svg>
+          <h3>Keys only go where it looked</h3>
+          <p>Every screenshot records which window was in front. If something else jumps in front, the keystroke is refused.</p>
+        </div>
+        <div class="feature">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+          <h3>Updates itself, safely</h3>
+          <p>New versions download in the background, are checked against their published SHA-256, and install at the next start.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="speed">
+    <div class="wrap">
+      <div class="speed">
+        <div class="reveal">
+          <p class="kicker">Speed</p>
+          <h2>Seconds, not minutes.</h2>
+          <p class="sub">Measured live on a real Windows desktop, from the request to Skyhand’s last step.</p>
+          <p class="sub">Long, many-step tasks want a stronger model; short ones fly on the fastest.</p>
+          <details class="method">
+            <summary>How these numbers are measured</summary>
+            <ul>
+              <li>The release check runs Skyhand’s real prompt on small task pages that record what was submitted: a run passes only if the order or booking is exactly right.</li>
+              <li>Spoken tasks use the real app listening for “Hey Sky”, with a recorded request in place of the microphone.</li>
+              <li>The flight booking used Gemini 3.5 Flash and was right 4 of 4 times.</li>
+            </ul>
+          </details>
+        </div>
+        <ul class="bars reveal" aria-label="Time per task, in seconds">
+          <li><div class="bar-head"><span>“What’s 15% of 2,340” in Calculator, typed</span><span>6 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:11.1%"></div></div></li>
+          <li><div class="bar-head"><span>Buy the cheapest headphones, express delivery</span><span>7.4 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:13.7%"></div></div></li>
+          <li><div class="bar-head"><span>Book a table for 4, Friday 7:30, window seat</span><span>4–19 s</span></div>
+            <div class="track"><div class="fill range" style="left:7.4%;width:27.8%"></div></div>
+            <div class="bar-note">depends on the network</div></li>
+          <li><div class="bar-head"><span>“Hey Sky, work out 15% of 2,340”, spoken</span><span>14 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:25.9%"></div></div>
+            <div class="bar-note">from the first word</div></li>
+          <li><div class="bar-head"><span>“Hey Sky, book the cheapest nonstop flight to Lisbon for two, window seats”</span><span>29–54 s</span></div>
+            <div class="track"><div class="fill range" style="left:53.7%;width:46.3%"></div></div>
+            <div class="bar-note">flight, seats, name and total right in 4 of 4 runs</div></li>
+          <li aria-hidden="true"><div class="scale"><span>0 s</span><span>15</span><span>30</span><span>45</span><span>54 s</span></div></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="models">
+    <div class="wrap">
+      <div class="head reveal">
+        <p class="kicker">Bring your own model</p>
+        <h2>Use the plan you already pay for.</h2>
+        <p class="sub">No API key needed. Skyhand opens the maker’s own sign-in; your sign-in stays with the official app and Skyhand never sees it.</p>
+      </div>
+      <div class="models reveal">
+        <div class="model hi"><small>Plan</small><b>Claude Pro or Max</b><p>Connect in one click.</p></div>
+        <div class="model hi"><small>Plan</small><b>ChatGPT Plus or Pro</b><p>Connect in one click.</p></div>
+        <div class="model"><small>Account</small><b>OpenRouter</b><p>Sign in for hundreds of models.</p></div>
+        <div class="model"><small>Key</small><b>OpenAI, Anthropic, Gemini</b><p>Paste a key. Gemini has a free tier.</p></div>
+        <div class="model"><small>Local</small><b>Ollama, LM Studio</b><p>Private, on your GPU.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="privacy">
+    <div class="wrap">
+      <div class="privacy">
+        <div class="reveal">
+          <p class="kicker">Privacy and control</p>
+          <h2>Your computer. Your call.</h2>
+          <p class="sub">“Hey Sky” is recognised on your computer. Until you say it, nothing you say leaves it or appears on screen.</p>
+        </div>
+        <ul class="rules reveal">
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+            <span><b>Only what the task needs leaves your computer:</b> screenshots, your request and, in the browser, up to 2,000 characters of visible page text, sent only to the model you connected.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-2.9 4.1M6.6 6.6C4.4 8 2.8 10.2 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+            <span><b>No telemetry.</b> Timing logs stay on your computer.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>
+            <span><b>You’re in charge.</b> Press <kbd>Esc</kbd> twice to stop at any moment. Touch the mouse or keyboard and it pauses.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span><b>Hard limits.</b> Destructive shell commands are refused, and Skyhand never goes off on its own to buy, book or send. Want a prompt before risky steps? One switch in Settings.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2M17 6l2 2M15 8l2 2"/></svg>
+            <span><b>Keys stay locked away</b> in Windows Credential Manager or the macOS Keychain, never in files or logs.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="get">
+    <div class="wrap">
+      <div class="head reveal">
+        <p class="kicker">Get Skyhand</p>
+        <h2>Up and running in a minute.</h2>
+      </div>
+      <div class="get reveal">
+        <div class="plat main">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+          <h3>Windows 10 and 11</h3>
+          <ol>
+            <li>Run <b>SkyhandSetup.exe</b>. It installs for you alone, no admin prompt.</li>
+            <li>Connect a model: your Claude or ChatGPT plan, OpenRouter, or a key.</li>
+            <li>Say <b>“Hey Sky”</b>, or click the pill and type.</li>
+          </ol>
+          <div class="spacer"></div>
+          <div class="cta">
+            <a class="btn primary" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3v11.17l3.59-3.58L17 12l-6 6-6-6 1.41-1.41L11 14.17V3h1ZM5 19h14v2H5z"/></svg>
+              Download for Windows</a>
+          </div>
+          <p class="fine">About 39 MB · x64 · <a href="https://github.com/pumpscoutx/skyhand/releases/latest">Release notes and SHA-256 checksums</a></p>
+        </div>
+        <div class="plat">
+          <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.4M8.97 13.75 4.77 6.5M15.03 13.75 10.8 21"/></svg>
+          <h3>Chrome, Edge, Brave</h3>
+          <p>The listening pill on every tab, a command bar on <kbd>Alt</kbd>+<kbd>K</kbd>, and a side panel. Pick a way in:</p>
+          <ol>
+            <li><b>From the app:</b> Settings → Browser → Set up. Updates with the app.</li>
+            <li><b>From a release:</b> unzip <a href="https://github.com/pumpscoutx/skyhand/releases/latest/download/Skyhand-extension.zip">Skyhand-extension.zip</a>, then Load unpacked.</li>
+            <li><b>Web Store:</b> on its way.</li>
+          </ol>
+        </div>
+        <div class="plat">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2.1 1.1-3.3-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.2 1.1.1 2.3-.6 3-1.5z"/></svg>
+          <h3>macOS 14+</h3>
+          <p>Apple silicon, with Background mode: Skyhand works inside an app without moving your pointer.</p>
+          <div class="spacer"></div>
+          <span class="soon">Coming soon</span>
+        </div>
+      </div>
+      <div class="update reveal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span><b>Install once, stay current.</b> Skyhand checks for new versions in the background, verifies each download against its published checksum, and updates at its next start, never mid-task. Settings → Update automatically.</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap">
+      <div class="faq">
+        <div class="reveal">
+          <p class="kicker">FAQ</p>
+          <h2>Questions, answered.</h2>
+          <p class="sub">Something else? Ask on <a href="https://x.com/naolgr">X, @naolgr</a>.</p>
+        </div>
+        <div class="reveal">
+          <details><summary>Windows says “Windows protected your PC”</summary>
+            <p>Skyhand is new and not yet code-signed, so SmartScreen asks first. Click <b>More info</b>, then <b>Run anyway</b>. Every release lists its SHA-256 checksums so you can check the file.</p></details>
+          <details><summary>Do I need an API key?</summary>
+            <p>No. Connect your Claude Pro/Max or ChatGPT Plus/Pro plan through the maker’s official app, sign in with OpenRouter, or run a local model.</p></details>
+          <details><summary>Will it take over my mouse?</summary>
+            <p>On Windows it uses the real mouse and keyboard, like a person, and pauses the moment you touch them. In the browser it works inside your tab without moving your pointer.</p></details>
+          <details><summary>What about CAPTCHAs and “are you human?” checks?</summary>
+            <p>Skyhand never tries to solve or get around them. It stops and hands control to you.</p></details>
+          <details><summary>How do updates work?</summary>
+            <p>New versions download in the background and are verified against the release’s published SHA-256 before anything runs. They install the next time Skyhand starts, or right away from Settings → Update now. Turn it off in Settings.</p></details>
+          <details><summary>Can I turn off “Hey Sky”?</summary>
+            <p>Yes: Settings → Wake on “Hey Sky”. You can still click the pill to type, or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> to talk.</p></details>
+          <details><summary>How do I uninstall it?</summary>
+            <p>Settings → Apps → Installed apps → Skyhand → Uninstall. It removes everything it added.</p></details>
+        </div>
+      </div>
+
+      <div class="closing reveal">
+        <img src="media/icon-clear.png" alt="" width="76" height="76">
+        <h2>Stop clicking. Start saying.</h2>
+        <p class="sub">Free, open source, and yours in a minute.</p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+            Download for Windows</a>
+          <a class="btn quiet" href="https://x.com/naolgr">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg>
+            Follow @naolgr</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <a class="brand" href="#top"><img src="media/icon-clear.png" alt="" width="26" height="26" style="width:26px;height:26px">Skyhand</a>
+      <nav aria-label="Footer">
+        <a href="https://github.com/pumpscoutx/skyhand/releases/latest">Releases</a>
+        <a href="https://github.com/pumpscoutx/skyhand">Source</a>
+        <a href="LICENSE">MIT License</a>
+        <a class="x-link" href="https://x.com/naolgr"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg>Contact @naolgr</a>
+      </nav>
+      <span>Skyhand 0.3.1</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Nav gets a solid background once the page scrolls.
+  const nav = document.getElementById("nav");
+  const onScroll = () => nav.classList.toggle("solid", scrollY > 8);
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  // Sections fade in once; the speed bars grow when they come into view.
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+  }, { rootMargin: "0px 0px -10% 0px" });
+  document.querySelectorAll(".reveal, .bars").forEach((el) => (reduce ? el.classList.add("in") : io.observe(el)));
+
+  // ------------------------------------------------------------- the console
+  // Each run: what Skyhand hears, then the lines it writes (kind, text, seconds).
+  const RUNS = [
+    { heard: "Hey Sky, how many folders are on my desktop?", done: "Checked against the element list", lines: [
+      ["n", "# desktop: 49 items, read by name", 0.31],
+      ["el", ["#3", "File folder", "Projects"], 0.31], ["el", ["#4", "File folder", "Taxes 2026"], 0.31],
+      ["el", ["#7", "Shortcut", "Spotify"], 0.31], ["el", ["#8", "File folder", "Photos"], 0.31],
+      ["n", "# … 45 more", 0.32],
+      ["cmd", ["say", "\"You have 12 folders on your desktop.\""], 1.08],
+      ["cmd", ["done", "\"Counted 12 folders\""], 1.12] ] },
+    { heard: "Hey Sky, work out 15% of 2,340", done: "Checked against a fresh screenshot", lines: [
+      ["cmd", ["press", "win"], 0.84], ["cmd", ["type", "\"calculator\""], 0.97], ["cmd", ["press", "enter"], 1.05],
+      ["n", "# Calculator is open", 2.6],
+      ["cmd", ["type", "\"2340*15%\""], 3.41], ["cmd", ["press", "enter"], 3.52],
+      ["cmd", ["done", "\"15% of 2,340 is 351\""], 3.6] ] },
+    { heard: "Book a table for 4 on Friday at 7:30, window seat", done: "Checked against a fresh screenshot", lines: [
+      ["cmd", ["press", "#6   (Party size)"], 0.92], ["cmd", ["type", "\"4\""], 0.98], ["cmd", ["press", "tab"], 1.01],
+      ["cmd", ["type", "\"Fri\""], 1.06], ["cmd", ["press", "tab"], 1.09], ["cmd", ["type", "\"19:3\""], 1.14],
+      ["cmd", ["press", "#12  (Window seat)"], 1.2], ["cmd", ["press", "#15  (Book table)"], 1.27],
+      ["cmd", ["done", "\"Table for 4, Fri 7:30 pm, window\""], 1.31] ] },
+  ];
+  const body = document.querySelector(".console-body");
+  const heard = document.querySelector(".heard-text");
+  const caret = document.querySelector(".heard .caret");
+  const check = document.querySelector(".check");
+  const checkText = document.querySelector(".check-text");
+  const bars = [...document.querySelectorAll(".wave i")];
+  const dots = document.querySelector(".dots");
+  let run = 0, timers = [], waveTimer = 0, paused = false, idle = false;
+
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  function rowHTML([kind, text, t]) {
+    let c;
+    if (kind === "n") c = `<span class="n">${esc(text)}</span>`;
+    else if (kind === "el") c = `<span class="tag">${esc(text[0])}</span>${esc(text[1].padEnd(12))}<span class="s">"${esc(text[2])}"</span>`;
+    else {
+      const [k, rest] = text;
+      c = `<span class="k">${k}</span> ` + esc(rest).replace(/(&quot;|")(.*?)("|&quot;)/, '<span class="s">"$2"</span>');
+    }
+    return `<div class="row${kind === "el" ? " el" : ""}"><span class="t">${t.toFixed(2)}s</span><span class="c">${c}</span></div>`;
+  }
+  function wave(on) {
+    clearInterval(waveTimer);
+    if (!on || reduce) { bars.forEach((b, i) => (b.style.height = [30, 55, 80, 55, 30][i] + "%")); return; }
+    waveTimer = setInterval(() => bars.forEach((b) => (b.style.height = 20 + Math.random() * 80 + "%")), 110);
+  }
+  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+  function clear() { timers.forEach(clearTimeout); timers = []; }
+
+  function play(i) {
+    clear();
+    idle = false;
+    run = i;
+    const r = RUNS[i];
+    [...dots.children].forEach((d, j) => d.setAttribute("aria-current", String(j === i)));
+    body.innerHTML = r.lines.map(rowHTML).join("");
+    const rows = [...body.children];
+    check.classList.remove("ok");
+    checkText.textContent = "Working…";
+    if (reduce) {
+      heard.textContent = r.heard; caret.style.display = "none";
+      rows.forEach((row) => row.classList.add("in"));
+      check.classList.add("ok"); checkText.textContent = r.done; wave(false);
+      return;
+    }
+    caret.style.display = "";
+    heard.textContent = "";
+    wave(true);
+    let n = 0;
+    const typeNext = () => {
+      heard.textContent = r.heard.slice(0, ++n);
+      if (n < r.heard.length) later(typeNext, 34 + Math.random() * 30);
+      else later(stream, 380);
+    };
+    const stream = () => {
+      wave(false);
+      caret.style.display = "none";
+      rows.forEach((row, j) => later(() => row.classList.add("in"), j * 230));
+      later(() => { check.classList.add("ok"); checkText.textContent = r.done; }, rows.length * 230 + 350);
+      later(() => (paused ? (idle = true) : play((run + 1) % RUNS.length)), rows.length * 230 + 3600);
+    };
+    later(typeNext, 400);
+  }
+
+  RUNS.forEach((r, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("aria-label", `Example ${i + 1}: ${r.heard}`);
+    b.addEventListener("click", () => play(i));
+    dots.appendChild(b);
+  });
+  // Pause the loop while the console is off screen or the tab is hidden.
+  const consoleEl = document.querySelector(".console");
+  new IntersectionObserver(([e]) => {
+    paused = !e.isIntersecting;
+    if (!paused && idle) play((run + 1) % RUNS.length);
+  }).observe(consoleEl);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { clear(); wave(false); } else play(run); });
+  play(0);
+})();
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <b>Français</b> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -19,7 +19,7 @@ Dites simplement <b>« Hey Sky »</b> et ce que vous voulez. L'écoute de cette 
 
 | Plateforme | Télécharger | Premier lancement |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Installation par utilisateur, sans demande d'administrateur. S'ouvre en écoute. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe) | Installation par utilisateur, sans demande d'administrateur. S'ouvre en écoute. |
 | **macOS 14+** (Apple silicon) | Bientôt | Glissez-le dans Applications, puis autorisez l'Enregistrement de l'écran et l'Accessibilité. |
 | **Chrome · Edge · Brave** | — | S'installe avec l'app. Appuyez sur <kbd>Alt</kbd>+<kbd>K</kbd> sur n'importe quelle page. |
 

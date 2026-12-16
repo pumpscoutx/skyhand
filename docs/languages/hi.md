@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <b>हिन्दी</b> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -19,7 +19,7 @@
 
 | प्लेटफ़ॉर्म | डाउनलोड करें | पहली बार खोलना |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | हर यूज़र के लिए इंस्टॉल, एडमिन की ज़रूरत नहीं। खुलते ही सुनना शुरू। |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe) | हर यूज़र के लिए इंस्टॉल, एडमिन की ज़रूरत नहीं। खुलते ही सुनना शुरू। |
 | **macOS 14+** (Apple silicon) | जल्द आ रहा है | Applications में खींचें, फिर Screen Recording और Accessibility की अनुमति दें। |
 | **Chrome · Edge · Brave** | — | ऐप के साथ इंस्टॉल होता है। किसी भी पेज पर <kbd>Alt</kbd>+<kbd>K</kbd> दबाएँ। |
 

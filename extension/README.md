@@ -12,7 +12,7 @@ turn on **Developer mode**, click **Load unpacked** and choose it. Each app upda
 extension updates with the app (the browser loads the new files when it restarts).
 
 **From a release.** Download `Skyhand-extension.zip` from the
-[latest release](https://github.com/pumpscoutx/skyhand-app/releases/latest), unzip it, then **Load unpacked** as above.
+[latest release](https://github.com/pumpscoutx/skyhand/releases/latest), unzip it, then **Load unpacked** as above.
 
 **From source.** **Load unpacked** this `extension/` folder. Run `skyhand setup` once so the browser can find
 Skyhand (the Windows app does this by itself).

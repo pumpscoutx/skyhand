@@ -98,7 +98,7 @@ jobs:
           path: dist/SkyhandSetup-*.exe
 
   publish:
-    name: Draft the release on the download repository
+    name: Draft the release
     needs: [macos, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -119,12 +119,8 @@ jobs:
       - name: Draft the release
         # A draft is invisible to the updater: installed apps update only once a
         # maintainer reviews the draft and clicks Publish.
-        # DOWNLOAD_REPO_TOKEN: a fine-grained token with "Contents: write" on the download repository.
         env:
-          GH_TOKEN: ${{ secrets.DOWNLOAD_REPO_TOKEN }}
-          DOWNLOAD_REPO: ${{ vars.DOWNLOAD_REPO || 'pumpscoutx/skyhand-app' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          test -n "$GH_TOKEN" || { echo "::error::DOWNLOAD_REPO_TOKEN is not set"; exit 1; }
           gh release create "$GITHUB_REF_NAME" release/* --draft --title "Skyhand ${GITHUB_REF_NAME#v}" \
-            --notes "Changes since the last release: https://github.com/${GITHUB_REPOSITORY}/compare/...${GITHUB_REF_NAME}" \
-            --repo "$DOWNLOAD_REPO"
+            --generate-notes --repo "$GITHUB_REPOSITORY"

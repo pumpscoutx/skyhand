@@ -1,9 +1,9 @@
 <p align="center">
-  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="docs/media/banner.png" width="100%" alt="Skyhand: say it, Skyhand does it"></a>
+  <a href="https://pumpscoutx.github.io/skyhand/"><img src="docs/media/banner.png" width="100%" alt="Skyhand: say it, Skyhand does it"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe"><img alt="Download for Windows" src="https://img.shields.io/github/v/release/pumpscoutx/skyhand-app?label=download&color=fb6e1f&style=for-the-badge"></a>
+  <a href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe"><img alt="Download for Windows" src="https://img.shields.io/github/v/release/pumpscoutx/skyhand?label=download&color=fb6e1f&style=for-the-badge"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white">
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-111111?style=for-the-badge&logo=apple&logoColor=white">
   <img alt="Chrome, Edge and Brave" src="https://img.shields.io/badge/Chrome%20%C2%B7%20Edge%20%C2%B7%20Brave-extension-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white">
@@ -65,7 +65,7 @@ that records what was booked: both runs were checked, and were right.
 
 | Platform | Get it | First launch |
 |---|---|---|
-| **Windows 10 / 11** (x64) | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Per-user install, no admin prompt. Puts Skyhand on your desktop and starts listening for "Hey Sky". |
+| **Windows 10 / 11** (x64) | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe) | Per-user install, no admin prompt. Puts Skyhand on your desktop and starts listening for "Hey Sky". |
 | **macOS 14+** (Apple silicon) | Coming soon | Drag to Applications, then allow Screen Recording and Accessibility. |
 | **Chrome · Edge · Brave** | From the app: Settings → Browser → **Set up** ([other ways](extension/README.md#install)) | Click the Skyhand icon for the listening pill, or press <kbd>Alt</kbd>+<kbd>K</kbd>. |
 
@@ -329,5 +329,5 @@ Skyhand is open source under the [MIT License](LICENSE). It builds on open-sourc
 
 <p align="center">
   <img src="brand/icon-clear-64.png" width="32" alt=""><br>
-  <sub><a href="https://pumpscoutx.github.io/skyhand-app/">Download</a> · <a href="docs/guide.md">Guide</a> · <a href="https://x.com/naolgr">X</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT License</a></sub>
+  <sub><a href="https://pumpscoutx.github.io/skyhand/">Download</a> · <a href="docs/guide.md">Guide</a> · <a href="https://x.com/naolgr">X</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT License</a></sub>
 </p>

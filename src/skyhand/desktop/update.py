@@ -1,6 +1,6 @@
 """Automatic updates for the installed Windows app.
 
-Releases are published on GitHub (the public download repository) with two
+Releases are published on GitHub (pumpscoutx/skyhand) with two
 files the updater relies on:
 
   SkyhandSetup.exe   the installer (a stable name: "latest" always points at it)
@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-REPO = "pumpscoutx/skyhand-app"
+REPO = "pumpscoutx/skyhand"
 INSTALLER = "SkyhandSetup.exe"
 SUMS = "SHA256SUMS.txt"
 FIRST_CHECK_S = 20  # after start: let Skyhand settle first

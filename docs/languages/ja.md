@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <b>日本語</b> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -19,7 +19,7 @@
 
 | プラットフォーム | ダウンロード | 初回起動 |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | ユーザーごとのインストールで、管理者権限は不要。起動するとすぐ聞き取りを開始します。 |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe) | ユーザーごとのインストールで、管理者権限は不要。起動するとすぐ聞き取りを開始します。 |
 | **macOS 14+** (Apple silicon) | 近日公開 | アプリケーションにドラッグし、画面収録とアクセシビリティを許可します。 |
 | **Chrome · Edge · Brave** | — | アプリと一緒にインストールされます。どのページでも <kbd>Alt</kbd>+<kbd>K</kbd> を押します。 |
 
