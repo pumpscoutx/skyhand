@@ -139,7 +139,14 @@ class TaskState:
             t["says"].append(ev.get("text", ""))
             t["steps"].append({"kind": "say", "label": ev.get("text", ""), "at": now})
         elif kind == "note":
-            t["steps"].append({"kind": "note", "label": ev.get("text", ""), "at": now})
+            label = ev.get("text", "")
+            last = t["steps"][-1] if t["steps"] else None
+            if last and last.get("kind") == "note" and last.get("label") == label:
+                # The same note again (every mouse move while you use the computer says
+                # "Paused..."): one row, not dozens.
+                last["at"] = now
+                return False
+            t["steps"].append({"kind": "note", "label": label, "at": now})
         elif kind == "log":
             self.log.append(str(ev.get("text", "")))
             del self.log[:-400]

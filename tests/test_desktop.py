@@ -319,3 +319,15 @@ def test_desktop_preview_task_runs_end_to_end(home, monkeypatch):
     assert task["live"] is False  # the demo model never acts
     assert [s["label"] for s in task["steps"] if s["kind"] == "action"][:3] == ["Point", "Click", "Type “hello from Skyhand”"]
     assert hist and hist[0]["text"] == "say hello"
+
+
+def test_the_same_note_again_is_one_row_not_dozens():
+    from skyhand.desktop.steps import TaskState
+
+    t = TaskState("open youtube", True)
+    for _ in range(30):  # every mouse move while you use the computer
+        t.apply({"kind": "note", "text": "Paused while you use the computer"})
+    t.apply({"kind": "note", "text": "You added: “music”"})
+    t.apply({"kind": "note", "text": "Paused while you use the computer"})
+    assert [s["label"] for s in t.d["steps"]] == [
+        "Paused while you use the computer", "You added: “music”", "Paused while you use the computer"]
