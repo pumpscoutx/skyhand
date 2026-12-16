@@ -21,9 +21,9 @@
 
   <nav class="tabs" role="tablist" aria-label="Skyhand">
     <span class="tab-indicator" aria-hidden="true"></span>
-    <button data-tab="run" role="tab" id="tab-run" aria-controls="view-run"><span data-icon="sparkles"></span><span>Ask</span></button>
-    <button data-tab="history" role="tab" id="tab-history" aria-controls="view-history"><span data-icon="history"></span><span>History</span></button>
-    <button data-tab="settings" role="tab" id="tab-settings" aria-controls="view-settings"><span data-icon="settings"></span><span>Settings</span></button>
+    <button data-tab="run" role="tab" id="tab-run" aria-controls="view-run"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg><span>Ask</span></button>
+    <button data-tab="history" role="tab" id="tab-history" aria-controls="view-history"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><span>History</span></button>
+    <button data-tab="settings" role="tab" id="tab-settings" aria-controls="view-settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span>Settings</span></button>
   </nav>
 
   <main>
@@ -35,7 +35,7 @@
           <span class="composer-hint"><kbd>Shift</kbd><kbd>Enter</kbd><span>new line</span></span>
           <span class="listening-label"><span class="listening-dot" aria-hidden="true"></span>Listening…</span>
           <button class="mic" type="button" aria-pressed="false" title="Talk to Skyhand" aria-label="Talk to Skyhand">
-            <span data-icon="mic"></span>
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
             <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           </button>
           <button class="btn primary run"><span class="run-spinner" aria-hidden="true"></span><span class="run-label">Run</span><kbd class="run-kbd" aria-hidden="true">Enter</kbd></button>
@@ -61,7 +61,7 @@
           <span class="task-time"></span>
         </div>
         <div class="confirm" hidden role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
-          <div class="confirm-head"><span data-icon="shield-alert"></span><span id="confirm-title">Allow this step?</span></div>
+          <div class="confirm-head"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg><span id="confirm-title">Allow this step?</span></div>
           <div class="confirm-text" id="confirm-text"></div>
           <div class="confirm-reason"></div>
           <div class="confirm-timer" aria-hidden="true"></div>
@@ -71,16 +71,16 @@
         <p class="task-summary" hidden></p>
         <div class="task-foot">
           <span class="stop-hint"><kbd>Esc</kbd><kbd>Esc</kbd></span>
-          <button class="btn danger stop"><span data-icon="square"></span><span>Stop</span></button>
+          <button class="btn danger stop"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="18" height="18" x="3" y="3" rx="2"/></svg><span>Stop</span></button>
         </div>
-        <div class="task-actions"><button class="btn secondary again"><span data-icon="rotate-ccw"></span><span>Run again</span></button></div>
+        <div class="task-actions"><button class="btn secondary again"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg><span>Run again</span></button></div>
       </article>
     </section>
 
     <section data-view="history" id="view-history" role="tabpanel" aria-labelledby="tab-history" hidden>
       <div class="section-head"><h2>History</h2><button class="link clear" hidden>Clear all</button></div>
       <div class="history-search" hidden>
-        <span data-icon="search"></span>
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input class="history-q" type="search" placeholder="Search history" aria-label="Search history" spellcheck="false">
       </div>
       <div class="history-empty">
@@ -102,7 +102,7 @@
       <div class="models-root"></div>
 
       <div class="card group">
-        <h3 class="group-title"><span data-icon="settings-2"></span>Behaviour</h3>
+        <h3 class="group-title"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>Behaviour</h3>
         <div class="setting setting-stack"><div><b id="lbl-mode">Mode</b>
             <span class="muted mode-desc"><span data-for="live">Skyhand clicks and types for you.</span><span data-for="preview">Skyhand shows the plan and clicks nothing.</span></span></div>
           <div class="seg set-mode" role="radiogroup" aria-labelledby="lbl-mode"><button data-mode="live" role="radio">Act</button><button data-mode="preview" role="radio">Preview</button></div></div>
@@ -113,14 +113,14 @@
       </div>
 
       <div class="card group">
-        <h3 class="group-title"><span data-icon="shield-check"></span>Safety</h3>
+        <h3 class="group-title"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>Safety</h3>
         <div class="setting"><div><b id="lbl-ask">Ask before risky steps</b><span class="muted">Skyhand pauses for your OK before a step its safety check flags.</span></div>
           <label class="switch"><input type="checkbox" class="set-ask" role="switch" aria-labelledby="lbl-ask" aria-describedby="safety-note"><i></i></label></div>
-        <p class="safety-note" id="safety-note"><span data-icon="triangle-alert"></span><span>Skyhand will act without asking first.</span></p>
+        <p class="safety-note" id="safety-note"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Skyhand will act without asking first.</span></p>
       </div>
 
       <div class="card group">
-        <h3 class="group-title"><span data-icon="audio-lines"></span>Voice</h3>
+        <h3 class="group-title"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>Voice</h3>
         <div class="setting"><div><b id="lbl-wake">Wake on “Hey Sky”</b><span class="muted">Say “Hey Sky” and what to do, any time. Listening for it happens on this computer: nothing is sent until you say it.</span></div>
           <label class="switch"><input type="checkbox" class="set-wake" role="switch" aria-labelledby="lbl-wake"><i></i></label></div>
         <div class="setting"><div><b id="lbl-listen">Listen when Skyhand opens</b><span class="muted">Opening Skyhand starts listening. It stops after a minute of quiet.</span></div>
@@ -130,7 +130,7 @@
       </div>
 
       <div class="card group">
-        <h3 class="group-title"><span data-icon="monitor"></span>Appearance</h3>
+        <h3 class="group-title"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>Appearance</h3>
         <div class="setting setting-stack"><div><b id="lbl-theme">Theme</b><span class="muted">Auto follows Windows.</span></div>
           <div class="seg set-theme theme-tiles" role="radiogroup" aria-labelledby="lbl-theme">
             <button data-theme="auto" role="radio"><span class="tile-art auto" aria-hidden="true"><i></i><i></i></span><span>Auto</span></button>
@@ -140,7 +140,7 @@
       </div>
 
       <div class="card group">
-        <h3 class="group-title"><span data-icon="keyboard"></span>System</h3>
+        <h3 class="group-title"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg>System</h3>
         <div class="setting"><div><b id="lbl-login">Start with Windows</b><span class="muted">Skyhand waits in the tray, ready for your shortcut.</span></div>
           <label class="switch"><input type="checkbox" class="set-login" role="switch" aria-labelledby="lbl-login"><i></i></label></div>
         <div class="setting"><div><b id="lbl-hk-open">Open Skyhand</b><span class="muted">Click, then press the new shortcut.</span></div>

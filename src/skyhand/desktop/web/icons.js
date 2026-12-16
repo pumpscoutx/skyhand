@@ -45,10 +45,3 @@ const P = {
 /** An icon as an SVG string. `cls` adds classes after "i". */
 export const icon = (name, cls = "") =>
   `<svg class="i${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${P[name] || P.dot}</svg>`;
-
-/** Fill every <i data-icon="name"> placeholder under root with its SVG. */
-export function hydrateIcons(root = document) {
-  root.querySelectorAll("[data-icon]").forEach((el) => {
-    el.outerHTML = icon(el.dataset.icon, el.className);
-  });
-}

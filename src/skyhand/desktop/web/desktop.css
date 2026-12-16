@@ -206,6 +206,7 @@ main > section:not([hidden]) { animation: page-in var(--t-page) var(--ease); }
 
 /* ========================================================= suggestions */
 .empty { margin-top: var(--s-6); }
+.empty:has(.examples:empty) .eyebrow { visibility: hidden; }
 .eyebrow { margin: 0 var(--s-1) var(--s-2); font: var(--fw-semibold) var(--fs-12)/1.2 var(--font); letter-spacing: 0; color: var(--text-3); }
 .examples { display: flex; flex-direction: column; gap: var(--s-2); }
 .example {

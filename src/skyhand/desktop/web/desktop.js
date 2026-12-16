@@ -2,7 +2,7 @@
 // Same look and step words as the extension (app.css, format.js, models.js are shared copies).
 import { duration } from "./format.js";
 import { mountModels } from "./models.js";
-import { icon, hydrateIcons } from "./icons.js";
+import { icon } from "./icons.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const h = (tag, cls, text) => {
@@ -35,8 +35,7 @@ const EXAMPLES = [
 ];
 const EXAMPLE_ICONS = ["notebook-pen", "moon", "folder-open", "cloud-sun"];
 
-// Paint before the first state arrives: icons in, and the system theme so there is no flash.
-hydrateIcons();
+// Paint in the system theme before the first state arrives, so there is no flash.
 document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 
 // The token comes in the URL fragment (never sent to a server); drop it from the address bar.
