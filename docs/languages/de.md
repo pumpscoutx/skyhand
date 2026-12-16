@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <b>Deutsch</b> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # Dein Computer, per Sprache oder Text
 
 **Skyhand sieht deinen Bildschirm, klickt und tippt wie ein Mensch und erledigt die Aufgabe, während du dich um anderes kümmerst.**
+
+Sag einfach <b>„Hey Sky“</b> und was du willst. Darauf gehört wird auf deinem Computer.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | Plattform | Herunterladen | Erster Start |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Installation pro Benutzer, ohne Administratorabfrage. Startet zuhörend. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | In „Programme“ ziehen, dann Bildschirmaufnahme und Bedienungshilfen erlauben. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Installation pro Benutzer, ohne Administratorabfrage. Startet zuhörend. |
+| **macOS 14+** (Apple silicon) | Bald verfügbar | In „Programme“ ziehen, dann Bildschirmaufnahme und Bedienungshilfen erlauben. |
 | **Chrome · Edge · Brave** | — | Wird mit der App installiert. Drücke <kbd>Alt</kbd>+<kbd>K</kbd> auf jeder Seite. |
 
 > [!TIP]

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <b>Italiano</b> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # Il tuo computer, a voce o per iscritto
 
 **Skyhand guarda lo schermo, clicca e scrive come una persona e porta a termine il lavoro mentre tu pensi ad altro.**
+
+Basta dire <b>«Hey Sky»</b> e cosa vuoi. L'ascolto di questa frase avviene sul tuo computer.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | Piattaforma | Scarica | Primo avvio |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Installazione per utente, senza richiesta di amministratore. Si apre in ascolto. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Trascinalo in Applicazioni, poi consenti Registrazione schermo e Accessibilità. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Installazione per utente, senza richiesta di amministratore. Si apre in ascolto. |
+| **macOS 14+** (Apple silicon) | Presto disponibile | Trascinalo in Applicazioni, poi consenti Registrazione schermo e Accessibilità. |
 | **Chrome · Edge · Brave** | — | Si installa con l'app. Premi <kbd>Alt</kbd>+<kbd>K</kbd> su qualsiasi pagina. |
 
 > [!TIP]

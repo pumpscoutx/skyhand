@@ -3,7 +3,8 @@
 The widget sits at the top centre of the screen: the Skyhand logo glowing in
 orange, and a small pill underneath with one line of status and a stop button.
 Opening Skyhand shows it and starts listening; it keeps listening, one request
-after another, until you stop it or stay quiet for `IDLE_S`.
+after another, until you stop it or stay quiet for `IDLE_S`. Then, with "Hey Sky"
+on, it hides and waits for "Hey Sky", which brings it back.
 """
 from __future__ import annotations
 
@@ -43,6 +44,7 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
     t = snapshot.get("task") or None
     running = bool(t and not t.get("endedAt"))
     listening = bool(v.get("listening"))
+    waiting = listening and bool(v.get("waiting"))  # only for "Hey Sky": nothing to show
     if running:
         if t.get("confirm"):
             text = "Needs your OK"
@@ -62,7 +64,7 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
         return {"mode": "done" if ok else "failed", "text": _clip(text), "stop": "voice" if listening else "close"}
     if v.get("error") and not listening:
         return {"mode": "error", "text": _clip(v["error"]), "stop": "close"}
-    if not listening:
+    if not listening or waiting:
         if opened_at is not None and now - opened_at < STARTING_S:
             return {"mode": "listening", "text": v.get("hint") or "Getting ready…", "stop": "voice"}
         return None

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <b>हिन्दी</b> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # आपका कंप्यूटर, आवाज़ या टेक्स्ट से
 
 **Skyhand आपकी स्क्रीन देखता है, इंसान की तरह क्लिक और टाइप करता है, और जब तक आप अपना काम करते हैं, वह काम पूरा कर देता है।**
+
+बस <b>“Hey Sky”</b> कहें और बताएँ कि क्या करना है। यह वाक्य आपके कंप्यूटर पर ही सुना जाता है।
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | प्लेटफ़ॉर्म | डाउनलोड करें | पहली बार खोलना |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | हर यूज़र के लिए इंस्टॉल, एडमिन की ज़रूरत नहीं। खुलते ही सुनना शुरू। |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Applications में खींचें, फिर Screen Recording और Accessibility की अनुमति दें। |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | हर यूज़र के लिए इंस्टॉल, एडमिन की ज़रूरत नहीं। खुलते ही सुनना शुरू। |
+| **macOS 14+** (Apple silicon) | जल्द आ रहा है | Applications में खींचें, फिर Screen Recording और Accessibility की अनुमति दें। |
 | **Chrome · Edge · Brave** | — | ऐप के साथ इंस्टॉल होता है। किसी भी पेज पर <kbd>Alt</kbd>+<kbd>K</kbd> दबाएँ। |
 
 > [!TIP]

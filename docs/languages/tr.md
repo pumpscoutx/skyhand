@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <b>Türkçe</b> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # Bilgisayarın, sesle ya da yazıyla
 
 **Skyhand ekranına bakar, bir insan gibi tıklar ve yazar; sen başka işlerle uğraşırken işi bitirir.**
+
+Sadece <b>“Hey Sky”</b> de ve ne istediğini söyle. Bu ifadeyi dinleme işi bilgisayarında yapılır.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | Platform | İndir | İlk açılış |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Kullanıcı başına kurulum, yönetici izni istemez. Dinleyerek açılır. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Uygulamalar'a sürükle, sonra Ekran Kaydı ve Erişilebilirlik izinlerini ver. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Kullanıcı başına kurulum, yönetici izni istemez. Dinleyerek açılır. |
+| **macOS 14+** (Apple silicon) | Yakında | Uygulamalar'a sürükle, sonra Ekran Kaydı ve Erişilebilirlik izinlerini ver. |
 | **Chrome · Edge · Brave** | — | Uygulamayla birlikte kurulur. Herhangi bir sayfada <kbd>Alt</kbd>+<kbd>K</kbd>'ye bas. |
 
 > [!TIP]

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # 用語音或文字操控你的電腦
 
 **Skyhand 看著你的螢幕，像人一樣點擊和輸入，在你忙別的事時把工作完成。**
+
+只要說 <b>「Hey Sky」</b>，再說出你想做的事。喚醒詞在你的電腦上本機辨識。
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | 平台 | 下載 | 首次啟動 |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | 依使用者安裝，不需系統管理員權限。開啟即開始聆聽。 |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | 拖到「應用程式」，然後允許「螢幕錄製」與「輔助使用」。 |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | 依使用者安裝，不需系統管理員權限。開啟即開始聆聽。 |
+| **macOS 14+** (Apple silicon) | 即將推出 | 拖到「應用程式」，然後允許「螢幕錄製」與「輔助使用」。 |
 | **Chrome · Edge · Brave** | — | 隨應用程式一起安裝。在任何頁面按 <kbd>Alt</kbd>+<kbd>K</kbd>。 |
 
 > [!TIP]

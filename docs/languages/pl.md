@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <b>Polski</b> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # Twój komputer, głosem albo tekstem
 
 **Skyhand patrzy na ekran, klika i pisze jak człowiek, i kończy zadanie, gdy ty zajmujesz się czymś innym.**
+
+Wystarczy powiedzieć <b>„Hey Sky”</b> i czego chcesz. Nasłuchiwanie tej frazy odbywa się na twoim komputerze.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | Platforma | Pobierz | Pierwsze uruchomienie |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Instalacja dla użytkownika, bez pytania o administratora. Uruchamia się w trybie słuchania. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Przeciągnij do Aplikacji, potem zezwól na Nagrywanie ekranu i Dostępność. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Instalacja dla użytkownika, bez pytania o administratora. Uruchamia się w trybie słuchania. |
+| **macOS 14+** (Apple silicon) | Wkrótce | Przeciągnij do Aplikacji, potem zezwól na Nagrywanie ekranu i Dostępność. |
 | **Chrome · Edge · Brave** | — | Instaluje się razem z aplikacją. Naciśnij <kbd>Alt</kbd>+<kbd>K</kbd> na dowolnej stronie. |
 
 > [!TIP]

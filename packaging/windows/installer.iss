@@ -1,7 +1,7 @@
 ; Inno Setup script: a per-user installer (no admin prompt) for the Skyhand Windows app.
 ; Build: iscc installer.iss  (build.ps1 does this after PyInstaller). Output: dist\SkyhandSetup-<version>.exe
 #ifndef AppVersion
-#define AppVersion "0.2.0"
+#define AppVersion "0.2.1"
 #endif
 
 [Setup]
@@ -26,14 +26,13 @@ CloseApplications=yes
 
 [Tasks]
 Name: "startup"; Description: "Start Skyhand when I sign in"; GroupDescription: "Start-up:"
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
 Source: "..\..\build\windows\dist\Skyhand\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Skyhand"; Filename: "{app}\Skyhand.exe"
-Name: "{userdesktop}\Skyhand"; Filename: "{app}\Skyhand.exe"; Tasks: desktopicon
+Name: "{userdesktop}\Skyhand"; Filename: "{app}\Skyhand.exe"; Comment: "Say ""Hey Sky"" and what to do"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Skyhand"; \

@@ -279,6 +279,7 @@ function renderSettings() {
   $(".set-hud").checked = !!p.hud;
   $(".set-cursor").checked = p.cursor !== false;
   $(".set-listen").checked = p.listen_on_open !== false;
+  $(".set-wake").checked = p.wake_word !== false;
   $(".set-ask").checked = !!p.ask_first;
   $(".set-speak").checked = p.speak_replies !== false;
   $(".set-login").checked = !!p.start_at_login;
@@ -294,6 +295,7 @@ document.querySelectorAll(".set-theme button").forEach((b) => b.addEventListener
 $(".set-hud").addEventListener("change", (e) => setPrefs({ hud: e.target.checked }));
 $(".set-cursor").addEventListener("change", (e) => setPrefs({ cursor: e.target.checked }));
 $(".set-listen").addEventListener("change", (e) => setPrefs({ listen_on_open: e.target.checked }));
+$(".set-wake").addEventListener("change", (e) => setPrefs({ wake_word: e.target.checked }));
 $(".set-ask").addEventListener("change", (e) => setPrefs({ ask_first: e.target.checked }));
 $(".set-speak").addEventListener("change", (e) => setPrefs({ speak_replies: e.target.checked }));
 $(".set-login").addEventListener("change", (e) => setPrefs({ start_at_login: e.target.checked }));

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <b>Bahasa Indonesia</b> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # Komputer Anda, lewat suara atau teks
 
 **Skyhand melihat layar Anda, mengeklik dan mengetik seperti manusia, dan menyelesaikan pekerjaan sementara Anda mengerjakan hal lain.**
+
+Cukup ucapkan <b>“Hey Sky”</b> lalu apa yang Anda mau. Frasa ini didengarkan di komputer Anda.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | Platform | Unduh | Pertama kali dibuka |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Instalasi per pengguna, tanpa izin admin. Langsung mendengarkan. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Seret ke Aplikasi, lalu izinkan Perekaman Layar dan Aksesibilitas. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Instalasi per pengguna, tanpa izin admin. Langsung mendengarkan. |
+| **macOS 14+** (Apple silicon) | Segera hadir | Seret ke Aplikasi, lalu izinkan Perekaman Layar dan Aksesibilitas. |
 | **Chrome · Edge · Brave** | — | Terpasang bersama aplikasi. Tekan <kbd>Alt</kbd>+<kbd>K</kbd> di halaman mana pun. |
 
 > [!TIP]

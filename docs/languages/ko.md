@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <b>한국어</b> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # 목소리나 글로 움직이는 내 컴퓨터
 
 **Skyhand는 화면을 보고 사람처럼 클릭하고 입력하며, 당신이 다른 일을 하는 동안 작업을 끝냅니다.**
+
+<b>“Hey Sky”</b>라고 말하고 원하는 것을 말하세요. 이 호출어는 컴퓨터에서 직접 인식됩니다.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | 플랫폼 | 다운로드 | 첫 실행 |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | 사용자별 설치, 관리자 권한 불필요. 실행하면 바로 듣기 시작합니다. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | 응용 프로그램으로 끌어다 놓고 화면 기록과 손쉬운 사용을 허용하세요. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | 사용자별 설치, 관리자 권한 불필요. 실행하면 바로 듣기 시작합니다. |
+| **macOS 14+** (Apple silicon) | 출시 예정 | 응용 프로그램으로 끌어다 놓고 화면 기록과 손쉬운 사용을 허용하세요. |
 | **Chrome · Edge · Brave** | — | 앱과 함께 설치됩니다. 아무 페이지에서나 <kbd>Alt</kbd>+<kbd>K</kbd>를 누르세요. |
 
 > [!TIP]

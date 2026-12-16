@@ -1,9 +1,9 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="docs/media/banner.png" width="100%" alt="Skyhand: say it, Skyhand does it"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="docs/media/banner.png" width="100%" alt="Skyhand: say it, Skyhand does it"></a>
 </p>
 
 <p align="center">
-  <a href="https://getskyhand.com/download"><img alt="Download" src="https://img.shields.io/badge/download-0.2.0-fb6e1f?style=for-the-badge"></a>
+  <a href="https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/download-0.2.1-fb6e1f?style=for-the-badge"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white">
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-111111?style=for-the-badge&logo=apple&logoColor=white">
   <img alt="Chrome, Edge and Brave" src="https://img.shields.io/badge/Chrome%20%C2%B7%20Edge%20%C2%B7%20Brave-extension-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white">
@@ -39,9 +39,10 @@
 # Your computer, by voice or text
 
 **Skyhand watches your screen, clicks and types like a person, and finishes the job while you get on with yours.**
-Ask for something the way you would ask a colleague: *"book a table for four on Friday at 7:30"*, *"buy the
-cheapest headphones with express delivery"*, *"draw a house in Excalidraw"*. Skyhand starts while you are still
-talking, checks every step against the screen, and tells you when it's really done.
+Just say **"Hey Sky"** and what you want, the way you would ask a colleague: *"Hey Sky, book a table for four on
+Friday at 7:30"*, *"Hey Sky, buy the cheapest headphones with express delivery"*, *"Hey Sky, draw a house in
+Excalidraw"*. Skyhand starts while you are still talking, checks every step against the screen, and tells you when
+it's really done.
 
 ## See it work
 
@@ -55,8 +56,8 @@ talking, checks every step against the screen, and tells you when it's really do
 
 | Platform | Get it | First launch |
 |---|---|---|
-| **Windows 10 / 11** (x64) | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Per-user install, no admin prompt. Opens listening. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Drag to Applications, then allow Screen Recording and Accessibility. |
+| **Windows 10 / 11** (x64) | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Per-user install, no admin prompt. Puts Skyhand on your desktop and starts listening for "Hey Sky". |
+| **macOS 14+** (Apple silicon) | Coming soon | Drag to Applications, then allow Screen Recording and Accessibility. |
 | **Chrome · Edge · Brave** | Installs with the app | Press <kbd>Alt</kbd>+<kbd>K</kbd> on any page. |
 
 > [!TIP]
@@ -68,9 +69,9 @@ talking, checks every step against the screen, and tells you when it's really do
 <tr>
 <td width="50%" valign="top">
 
-**Starts before you finish talking**<br>
-Speech is recognised on your device as you speak. As soon as what you have said is a complete request, Skyhand
-starts, and the rest of your sentence reaches the running task.
+**Just say "Hey Sky"**<br>
+Skyhand listens for its name on your computer: nothing you say before "Hey Sky" is sent anywhere or shown. It
+starts as soon as your request is clear, while you're still talking.
 
 </td>
 <td width="50%" valign="top">
@@ -194,7 +195,7 @@ flowchart LR
 | | Windows | macOS | Browser extension |
 |---|:---:|:---:|:---:|
 | Voice, recognised on device | ✓ | ✓ | ✓ (through the app) |
-| Opens listening, spoken replies | ✓ | soon | — |
+| "Hey Sky", opens listening, spoken replies | ✓ | soon | — |
 | Keys only go where it looked | ✓ | soon | per tab |
 | Works without moving your pointer | — | ✓ (Background mode) | ✓ |
 | Claude and ChatGPT plans | ✓ | ✓ | ✓ |
@@ -204,6 +205,8 @@ flowchart LR
 
 - **What leaves your computer:** screenshots and the words of your request, sent only to the model you connected.
   With the on-device speech the apps include, your voice itself stays on the computer.
+- **"Hey Sky" is checked on your computer.** Until you say it, nothing you say leaves the computer or appears on
+  screen. Settings → Wake on "Hey Sky" turns it off.
 - **No telemetry.** Timing logs stay on your computer.
 - **You stay in charge:** press <kbd>Esc</kbd> twice to stop at any time. On Windows, touching the mouse or keyboard
   pauses it.
@@ -257,12 +260,14 @@ Command line, browser mode, the MCP server, every model option and the command g
 - [x] Windows app with installer, listening widget and spoken replies
 - [x] Mac app with the brain bundled inside
 - [x] Claude and ChatGPT plans
-- [ ] Skyhand subscription at getskyhand.com, models included
+- [x] "Hey Sky" wake phrase, recognised on device
+- [ ] Mac download
+- [ ] Skyhand subscription, models included
 - [ ] Signed and notarized downloads
 - [ ] The extension on the Chrome Web Store
 - [ ] Listening widget and window checks on the Mac
 
 <p align="center">
   <img src="brand/icon-64.png" width="32" alt=""><br>
-  <sub><a href="https://getskyhand.com">getskyhand.com</a> · <a href="docs/guide.md">Guide</a> · <a href="SECURITY.md">Security</a></sub>
+  <sub><a href="https://pumpscoutx.github.io/skyhand-app/">Download</a> · <a href="docs/guide.md">Guide</a> · <a href="SECURITY.md">Security</a></sub>
 </p>

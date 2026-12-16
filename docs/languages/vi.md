@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <a href="pt-BR.md">Português</a> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <b>Tiếng Việt</b> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # Máy tính của bạn, bằng giọng nói hoặc văn bản
 
 **Skyhand nhìn màn hình, nhấp chuột và gõ phím như một người thật, rồi hoàn thành công việc trong khi bạn làm việc khác.**
+
+Chỉ cần nói <b>“Hey Sky”</b> và điều bạn muốn. Việc nghe cụm từ này diễn ra ngay trên máy tính của bạn.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | Nền tảng | Tải về | Lần mở đầu tiên |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Cài cho từng người dùng, không cần quyền quản trị. Mở ra là nghe ngay. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Kéo vào Ứng dụng, rồi cho phép Ghi màn hình và Trợ năng. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Cài cho từng người dùng, không cần quyền quản trị. Mở ra là nghe ngay. |
+| **macOS 14+** (Apple silicon) | Sắp ra mắt | Kéo vào Ứng dụng, rồi cho phép Ghi màn hình và Trợ năng. |
 | **Chrome · Edge · Brave** | — | Được cài cùng ứng dụng. Nhấn <kbd>Alt</kbd>+<kbd>K</kbd> trên bất kỳ trang nào. |
 
 > [!TIP]

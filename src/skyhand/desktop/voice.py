@@ -148,7 +148,14 @@ class VoiceSession:
 
     def __init__(self, cfg: Config, on_change: Callable[[dict], None],
                  on_intent: Callable[[str], None], on_final: Callable[[str], None], chunks=None,
-                 on_partial: Callable[[str], None] | None = None, muted: Callable[[], bool] | None = None):
+                 on_partial: Callable[[str], None] | None = None, muted: Callable[[], bool] | None = None,
+                 wake: bool = False, direct: bool = True):
+        from ..audio.wake import WakeGate
+
+        # wake: also listen for "Hey Sky" in the background. direct: everything said is a request
+        # (Skyhand was opened or the talk key pressed); otherwise only words after "Hey Sky" are.
+        self.wake = wake
+        self.gate = WakeGate(direct=direct or not wake, on_wake=self._woke) if wake else None
         self.muted = muted  # () -> True while Skyhand speaks: the mic hears silence then
         self.cfg = cfg
         self.on_change = on_change
@@ -157,9 +164,25 @@ class VoiceSession:
         self.chunks = chunks  # an async iterator of (pcm, rate); the microphone when None
         self.on_partial_text = on_partial
         self.state = {"listening": False, "preparing": False, "level": 0.0, "text": "", "final": False, "error": "",
-                      "hint": "", "stt": ""}
+                      "hint": "", "stt": "", "waiting": self._waiting()}
         self.task: asyncio.Task | None = None
         self._last_push = 0.0
+
+    def _waiting(self) -> bool:
+        """Listening for "Hey Sky" only: nothing heard is shown or used."""
+        g = self.gate
+        if g is None or g.direct:
+            return False
+        return not (g._awake or g.clock() < g.follow_until)
+
+    def _woke(self) -> None:
+        self._push(waiting=False, text="", final=False)
+
+    def set_direct(self, direct: bool) -> None:
+        """direct: take everything said as a request; otherwise wait for "Hey Sky"."""
+        if self.gate is not None:
+            self.gate.direct = direct
+        self._push(waiting=self._waiting(), text="" if not direct else self.state["text"])
 
     def _push(self, **changes) -> None:
         self.state.update(changes)
@@ -215,6 +238,11 @@ class VoiceSession:
         recording = Recording(source)
         try:
             stt_spec, decider_spec = voice_setup(self.cfg)
+            if self.gate is not None and not stt_spec.startswith("local:"):
+                # Listening for "Hey Sky" in the background is only done on this computer.
+                if not self.gate.direct:
+                    raise ValueError("“Hey Sky” needs the on-device voice model.")
+                self.gate = None
             if stt_spec.startswith("local:"):
                 await self._get_model()
             # Record from now on: what you say while the speech model loads (a few
@@ -242,7 +270,7 @@ class VoiceSession:
             self.on_final(text)
 
         pipe = VoicePipeline(stt, decider, partial_every_s=PARTIAL_EVERY_S, min_words_for_intent=MIN_WORDS,
-                             on_intent=on_intent, on_final=on_final, on_partial=on_partial)
+                             on_intent=on_intent, on_final=on_final, on_partial=on_partial, gate=self.gate)
         # Open the connections now, so the first words you say don't wait for a handshake.
         from ..providers._http import prewarm
 
@@ -266,12 +294,15 @@ class VoiceSession:
                         silent_s += len(pcm) / 2 / rate
                         if silent_s > MUTED_AFTER_S and not self.state["hint"]:
                             self._push(hint=MIC_OFF)
-                if now - self._last_push > 0.08:  # ~12 updates a second is plenty for a meter
+                waiting = self._waiting()
+                if waiting != self.state["waiting"]:
+                    self._push(waiting=waiting, text="" if waiting else self.state["text"], level=0.0)
+                if not waiting and now - self._last_push > 0.08:  # ~12 updates a second is plenty for a meter
                     self._last_push = now
                     self._push(level=round(level(pcm), 3))
                 yield pcm, rate
 
-        self._push(listening=True, text="", final=False, error="", hint="", stt=stt.name)
+        self._push(listening=True, text="", final=False, error="", hint="", stt=stt.name, waiting=self._waiting())
         try:
             await pipe.run(metered())
         except asyncio.CancelledError:

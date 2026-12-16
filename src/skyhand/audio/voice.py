@@ -20,6 +20,7 @@ from ..decide import base as dq
 from ..decide.base import Decider
 from .stt import STT
 from .vad import EnergyVAD
+from .wake import WakeGate
 
 INTENT_COMPLETE = dq.Question(
     name="intent_complete",
@@ -109,6 +110,15 @@ class VoicePipeline:
     on_intent: Callable[[str], Awaitable[None] | None] | None = None
     on_final: Callable[[str], Awaitable[None] | None] | None = None
     on_partial: Callable[[str], Awaitable[None] | None] | None = None  # the words so far, for display
+    gate: WakeGate | None = None  # "Hey Sky": which words are a request (None: all of them)
+
+    def _begin(self) -> None:
+        if self.gate is not None:
+            self.gate.begin()
+
+    def _request(self, words: str) -> str | None:
+        """The request in the words so far: None or empty while there isn't one yet."""
+        return words if self.gate is None else self.gate.words(words)
 
     async def _addressed(self, text: str, partial: bool = False) -> tuple[float | None, float]:
         """P(addressed to agent). For partials, batch `intent_complete` in the
@@ -157,6 +167,7 @@ class VoicePipeline:
                 return
             stt_ms = (time.perf_counter() - t0) * 1000
             self._last_partial = (text, len(pcm))
+            text = self._request(text) or ""
             ev = VoiceEvent("partial", text, time.monotonic() - start, stt_ms=stt_ms)
             self.events.append(ev)
             if text:
@@ -198,6 +209,7 @@ class VoicePipeline:
                     if ev.kind == "start":
                         last_partial = time.monotonic()
                         self._fired = False
+                        self._begin()
                     elif ev.kind == "speech":
                         if time.monotonic() - last_partial >= self.partial_every_s and (pending is None or pending.done()):
                             last_partial = time.monotonic()
@@ -230,8 +242,15 @@ class VoicePipeline:
     async def _finish_text(self, text: str, start: float, stt_ms: float = 0.0) -> None:
         if not text:
             return
+        woken = self.gate is not None and not self.gate.direct
+        if self.gate is not None:
+            heard = text
+            text = self.gate.final(text) or ""
+            if not text:
+                self.events.append(VoiceEvent("ignored", heard if not woken else "", time.monotonic() - start))
+                return
         fired = self._fired
-        p, dms = (1.0, 0.0) if fired else await self._addressed(text)
+        p, dms = (1.0, 0.0) if (fired or woken) else await self._addressed(text)
         kind = "final" if (p is None or p >= 0.5) else "ignored"
         self.events.append(VoiceEvent(kind, text, time.monotonic() - start, p, stt_ms, dms))
         if kind == "final":
@@ -247,7 +266,8 @@ class VoicePipeline:
         start = time.monotonic()
         vad: EnergyVAD | None = None
         fed = 0
-        text = ""
+        text = ""  # the request so far
+        raw = ""  # everything heard in this utterance
         checked = ""
         checking: asyncio.Task | None = None
         self._fired = False
@@ -275,8 +295,9 @@ class VoicePipeline:
                 for ev in vad.feed(pcm):
                     if ev.kind == "start":
                         await stt.start()
-                        fed, text, checked = 0, "", ""
+                        fed, text, raw, checked = 0, "", "", ""
                         self._fired = False
+                        self._begin()
                         continue
                     new, fed = ev.pcm[fed:], len(ev.pcm)
                     if ev.kind == "speech":
@@ -284,8 +305,12 @@ class VoicePipeline:
                             continue
                         t0 = time.perf_counter()
                         words = await stt.feed(new, rate)
-                        if words and words != text:
-                            text = words
+                        if words and words != raw:
+                            raw = words
+                            request = self._request(words)
+                            if not request or request == text:
+                                continue
+                            text = request
                             self.events.append(VoiceEvent("partial", text, time.monotonic() - start,
                                                           stt_ms=(time.perf_counter() - t0) * 1000))
                             await self._emit(self.on_partial, text)
@@ -299,14 +324,14 @@ class VoicePipeline:
                         t0 = time.perf_counter()
                         final = await stt.finish(rate)
                         await settle_check()
-                        await self._finish_text(final or text, start, (time.perf_counter() - t0) * 1000)
+                        await self._finish_text(final or raw, start, (time.perf_counter() - t0) * 1000)
                         self._fired = False
-                        fed, text = 0, ""
+                        fed, text, raw = 0, "", ""
             if vad is not None:
                 for ev in vad.flush():
                     final = await stt.finish(vad.rate)
                     await settle_check()
-                    await self._finish_text(final or text, start)
+                    await self._finish_text(final or raw, start)
             return self.events
         finally:
             if checking is not None and not checking.done():

@@ -508,6 +508,7 @@ class Orb:
         self.quiet_since = time.monotonic()
         self._heard = None
         self.opened_at: float | None = None
+        self._active = False  # listening for requests (not only for "Hey Sky")
         self.pos = None  # top-left on screen, device pixels
 
     def create(self, hinst, proc) -> None:
@@ -536,8 +537,10 @@ class Orb:
         if heard != self._heard:
             self._heard = heard
             self.quiet_since = time.monotonic()
-        if v.get("listening"):
-            self.open = True  # however listening started (hotkey, tray), the widget shows it
+        active = bool(v.get("listening")) and not v.get("waiting")
+        if active and not self._active:
+            self.open = True  # however listening started ("Hey Sky", hotkey, tray), the widget shows it
+        self._active = active
         if v.get("listening") or v.get("error"):
             self.opened_at = None  # started (or failed): no more "Getting ready"
         self.view = orb_view(snap, time.monotonic(), self.ended_at, self.opened_at) if self.open else None
@@ -564,9 +567,10 @@ class Orb:
         self.update(self.snap)  # on screen now, not when the microphone is ready
 
     def close(self) -> None:
+        """Hide the widget. With "Hey Sky" on, Skyhand goes back to waiting for it."""
         self.open = False
         self.opened_at = None
-        self.shell.call_app(lambda app: asyncio.ensure_future(app.voice_stop()))
+        self.shell.call_app(lambda app: asyncio.ensure_future(app.voice_rest()))
         self.hide()
 
     def hide(self) -> None:
@@ -1253,7 +1257,8 @@ class Shell:
         login = start_at_login_enabled()
         m = user32.CreatePopupMenu()
         user32.AppendMenuW(m, MF_STRING | MF_DEFAULT, 1, f"Open Skyhand\t{self.hotkey.title()}")
-        listening = bool(self._last_state and (self._last_state.get("voice") or {}).get("listening"))
+        v = (self._last_state or {}).get("voice") or {}
+        listening = bool(v.get("listening")) and not v.get("waiting")
         user32.AppendMenuW(m, MF_STRING, 5, ("Stop listening" if listening else "Talk to Skyhand") + f"\t{self.voice_hotkey.title()}")
         user32.AppendMenuW(m, MF_STRING | (0 if busy else MF_GRAYED), 2, "Stop the task\tEsc Esc")
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
@@ -1464,8 +1469,13 @@ class Shell:
             self._register_hotkey("ctrl+alt+v", VOICE_HOTKEY_ID)
         self._on_state(self.app.snapshot())
         ready = self.app.snapshot()["model"]["ready"]
+        wake = ready and self.app.prefs.get("wake_word", True)
+        if wake:
+            self.call_app(lambda app: app.voice_wait_for_wake())
         if not self.background or not ready:
             self._opened()
+        elif wake:
+            self._tray(NIM_MODIFY, "Skyhand", "Say \u201cHey Sky\u201d and what to do.", "Skyhand is listening")
         else:
             self._tray(NIM_MODIFY, "Skyhand", f"Press {self.hotkey.title()} to type, or {self.voice_hotkey.title()} to talk.", "Skyhand is ready")
 

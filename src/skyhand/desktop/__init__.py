@@ -41,7 +41,8 @@ CONFIRM_TIMEOUT_S = 30
 MAX_HISTORY = 60
 DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
-                 "listen_on_open": True, "ask_first": False, "speak_replies": True}
+                 "listen_on_open": True, "ask_first": False, "speak_replies": True,
+                 "wake_word": True}
 
 
 def _data(name: str) -> Path:
@@ -199,18 +200,45 @@ class DesktopApp:
         self.runner = asyncio.create_task(go())
 
     # -------------------------------------------------------------- voice
-    def voice_start(self) -> None:
-        """Listen until stopped. The task starts as soon as the request is clear."""
+    def voice_start(self, direct: bool = True) -> None:
+        """Listen until stopped. The task starts as soon as the request is clear.
+
+        direct: everything you say is a request (you opened Skyhand or pressed the talk key).
+        Otherwise Skyhand waits for "Hey Sky" (the wake_word setting) and shows nothing until then.
+        """
         from .voice import VoiceSession
 
         self.loop = asyncio.get_running_loop()
-        if self.voice and self.voice.active:
+        wake = bool(self.prefs.get("wake_word", True))
+        if not direct and not wake:
             return
+        if self.voice and self.voice.active:
+            if direct or self.voice.wake:
+                self.voice.set_direct(direct)
+                return
+            # listening without "Hey Sky": a fresh session below adds it
+            asyncio.ensure_future(self.voice.stop())
         self.voice = VoiceSession(self.cfg, self._voice_changed, self._voice_intent, self._voice_final,
-                                  on_partial=self._voice_partial, muted=lambda: self.speaker.speaking)
+                                  on_partial=self._voice_partial, muted=lambda: self.speaker.speaking,
+                                  wake=wake, direct=direct)
         self.voice.start()
         if self.prefs.get("speak_replies", True):
             self.speaker.warm()  # so the first spoken reply starts at once
+
+    def voice_wait_for_wake(self) -> None:
+        """Listen in the background for "Hey Sky", when that's on and a model is ready."""
+        if self.prefs.get("wake_word", True) and self.snapshot()["model"]["ready"]:
+            self.voice_start(direct=False)
+
+    async def voice_rest(self) -> None:
+        """The widget closed: back to waiting for "Hey Sky", or stop listening when that's off."""
+        if self.voice and self.voice.active and self.voice.wake and self.prefs.get("wake_word", True):
+            self.voice.set_direct(False)
+            brain = self.hold.get("brain")
+            if brain is not None:
+                brain.speech_over()
+            return
+        await self.voice_stop()
 
     async def voice_stop(self) -> None:
         self.speaker.stop()
@@ -321,6 +349,11 @@ class DesktopApp:
             clean.pop("theme")
         old = dict(self.prefs)
         self.prefs.update(clean)
+        if "wake_word" in clean and clean["wake_word"] != old.get("wake_word", True):
+            if clean["wake_word"]:
+                self.voice_wait_for_wake()
+            elif self.voice and self.voice.active and self.voice.wake:
+                asyncio.ensure_future(self.voice_stop())  # the microphone goes off
         if self.shell:
             if clean.get("start_at_login") is not None and clean["start_at_login"] != old["start_at_login"]:
                 try:
@@ -396,6 +429,7 @@ class AppLink:
             await self.send(**reply, rid=msg.get("rid"))
             if reply["type"] == "models.saved":
                 app.warm_plan()
+                app.voice_wait_for_wake()
                 app.broadcast()
         elif kind == "task.start":
             app.start_task(str(msg["text"]), bool(msg.get("live", app.prefs["mode"] == "live")))

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://getskyhand.com"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
+  <a href="https://pumpscoutx.github.io/skyhand-app/"><img src="../media/banner.png" width="100%" alt="Skyhand"></a>
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="es.md">Español</a> · <a href="fr.md">Français</a> · <a href="de.md">Deutsch</a> · <b>Português</b> · <a href="it.md">Italiano</a> · <a href="nl.md">Nederlands</a> · <a href="pl.md">Polski</a> · <a href="ru.md">Русский</a> · <a href="uk.md">Українська</a> · <a href="tr.md">Türkçe</a> · <a href="ar.md">العربية</a> · <a href="hi.md">हिन्दी</a> · <a href="id.md">Bahasa Indonesia</a> · <a href="vi.md">Tiếng Việt</a> · <a href="zh-CN.md">简体中文</a> · <a href="zh-TW.md">繁體中文</a> · <a href="ja.md">日本語</a> · <a href="ko.md">한국어</a> · <a href="sw.md">Kiswahili</a></sub></p>
@@ -7,6 +7,8 @@
 # Seu computador, por voz ou texto
 
 **O Skyhand vê sua tela, clica e digita como uma pessoa e termina a tarefa enquanto você cuida do resto.**
+
+É só dizer <b>“Hey Sky”</b> e o que você quer. A escuta dessa frase acontece no seu computador.
 
 <p align="center">
   <img src="../media/demo.gif" width="100%" alt="Skyhand">
@@ -17,8 +19,8 @@
 
 | Plataforma | Baixar | Primeira abertura |
 |---|---|---|
-| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://getskyhand.com/download) | Instalação por usuário, sem pedir administrador. Abre ouvindo. |
-| **macOS 14+** (Apple silicon) | [**Skyhand.dmg**](https://getskyhand.com/download) | Arraste para Aplicativos e permita Gravação de Tela e Acessibilidade. |
+| **Windows 10 / 11** | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Instalação por usuário, sem pedir administrador. Abre ouvindo. |
+| **macOS 14+** (Apple silicon) | Em breve | Arraste para Aplicativos e permita Gravação de Tela e Acessibilidade. |
 | **Chrome · Edge · Brave** | — | Instalada junto com o app. Pressione <kbd>Alt</kbd>+<kbd>K</kbd> em qualquer página. |
 
 > [!TIP]
