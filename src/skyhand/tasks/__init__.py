@@ -39,13 +39,17 @@ class Task:
 
 
 class TaskStore:
-    def __init__(self, path: str | Path = ":memory:", session: str = ""):
+    def __init__(self, path: str | Path = ":memory:", session: str = "", fresh: bool = False):
+        """fresh: this run sees only the tasks it creates. The shared file keeps every
+        run's history, but a task an earlier run left unfinished must never become
+        this run's "active" task (it would be planned and judged instead of the request)."""
         if str(path) != ":memory:":
             # Private like the brain's control socket, which shares this folder.
             Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
         self.db.executescript(SCHEMA)
         self.session = session
+        self.since = time.time() - 0.001 if fresh else 0.0
 
     def close(self) -> None:
         self.db.close()
@@ -67,7 +71,8 @@ class TaskStore:
         return Task(cur.lastrowid, title, status)
 
     def _deactivate(self) -> None:
-        self.db.execute("UPDATE tasks SET status='queued', updated=? WHERE status='active'", (time.time(),))
+        self.db.execute("UPDATE tasks SET status='queued', updated=? WHERE status='active' AND created>=?",
+                        (time.time(), self.since))
 
     def activate(self, task_id: int) -> Task | None:
         if self.get(task_id) is None:
@@ -87,18 +92,20 @@ class TaskStore:
         return self.get(task_id)
 
     def get(self, task_id: int) -> Task | None:
-        r = self.db.execute("SELECT id, title, status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        r = self.db.execute("SELECT id, title, status FROM tasks WHERE id=? AND created>=?", (task_id, self.since)).fetchone()
         return self._row(r) if r else None
 
     def active(self) -> Task | None:
-        r = self.db.execute("SELECT id, title, status FROM tasks WHERE status='active' ORDER BY updated DESC").fetchone()
+        r = self.db.execute("SELECT id, title, status FROM tasks WHERE status='active' AND created>=? ORDER BY updated DESC",
+                            (self.since,)).fetchone()
         return self._row(r) if r else None
 
     def list(self, status: str | None = None) -> list[Task]:
         if status:
-            rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status=? ORDER BY id", (status,))
+            rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status=? AND created>=? ORDER BY id",
+                                   (status, self.since))
         else:
-            rows = self.db.execute("SELECT id, title, status FROM tasks ORDER BY id")
+            rows = self.db.execute("SELECT id, title, status FROM tasks WHERE created>=? ORDER BY id", (self.since,))
         return [self._row(r) for r in rows]
 
     def note(self, text: str, task_id: int | None = None) -> None:
@@ -110,7 +117,7 @@ class TaskStore:
 
     def notes(self, task_id: int | None = None, limit: int = 10) -> list[str]:
         if task_id is None:
-            rows = self.db.execute("SELECT text FROM notes ORDER BY id DESC LIMIT ?", (limit,))
+            rows = self.db.execute("SELECT text FROM notes WHERE created>=? ORDER BY id DESC LIMIT ?", (self.since, limit))
         else:
             rows = self.db.execute("SELECT text FROM notes WHERE task_id=? ORDER BY id DESC LIMIT ?", (task_id, limit))
         return [r[0] for r in rows][::-1]

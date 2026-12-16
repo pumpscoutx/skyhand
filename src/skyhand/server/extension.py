@@ -434,7 +434,7 @@ class ExtensionLink:
                               mode=cfg.risk_check if ask else "off", confirm=self.confirm, live=live, ask=ask)
             brain = Brain(
                 provider=provider, decider=decider, ring=capturer.ring, executor=executor, gate=gate, clock=clock,
-                telemetry=tele, tasks=TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id),
+                telemetry=tele, tasks=TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id, fresh=True),
                 killswitch=self.killswitch, printer=self._printer, elements=store,
                 config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                                    frames_per_turn=cfg.frames_per_turn,

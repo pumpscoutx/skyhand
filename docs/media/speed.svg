@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" font-family="Segoe UI, -apple-system, Helvetica, Arial, sans-serif">
+  <rect width="820" height="300" rx="16" fill="#0d151f"/>
+  <text x="32" y="46" fill="#eef0f3" font-size="20" font-weight="600">Median time from request to finished task</text>
+  <text x="32" y="72" fill="#8b96a5" font-size="14">Skyhand release check · Gemini 3.1 Flash Lite · 16 of 17 runs correct · lower is better</text>
+  <g font-size="15">
+    <text x="32" y="124" fill="#c9d1db">Mark the right order as shipped</text>
+    <rect x="300" y="108" width="141" height="22" rx="6" fill="#fb6e1f"><animate attributeName="width" from="0" to="141" dur="0.8s" fill="freeze"/></rect>
+    <text x="452" y="125" fill="#eef0f3" font-weight="600">2.3 s</text>
+
+    <text x="32" y="174" fill="#c9d1db">Book a table, 6 fields</text>
+    <rect x="300" y="158" width="195" height="22" rx="6" fill="#fb6e1f"><animate attributeName="width" from="0" to="195" dur="0.8s" fill="freeze"/></rect>
+    <text x="506" y="175" fill="#eef0f3" font-weight="600">3.2 s</text>
+
+    <text x="32" y="224" fill="#c9d1db">Pick the cheapest item and check out</text>
+    <rect x="300" y="208" width="360" height="22" rx="6" fill="#fb6e1f"><animate attributeName="width" from="0" to="360" dur="0.8s" fill="freeze"/></rect>
+    <text x="671" y="225" fill="#eef0f3" font-weight="600">5.9 s</text>
+  </g>
+  <line x1="300" y1="248" x2="788" y2="248" stroke="#253142"/>
+  <g fill="#6b7686" font-size="12">
+    <text x="296" y="268">0</text><text x="413" y="268">2 s</text><text x="535" y="268">4 s</text><text x="657" y="268">6 s</text><text x="779" y="268">8 s</text>
+  </g>
+</svg>

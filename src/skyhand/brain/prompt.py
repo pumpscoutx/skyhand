@@ -30,6 +30,8 @@ How to work:
 - Start with the single most useful command immediately; speed matters.
 - Emit the commands you are confident about, then stop; you get a fresh screenshot showing the result. Usually that is a few; a form you can fully see or a drawing can be done in one reply.
 - End the turn after anything that changes the screen in ways you can't predict (loading a page, a search, a dialog).
+- If a CAPTCHA, "verify you are human" or other bot check appears, never try to solve or get around it: write say "Please complete the check on screen, then ask me to continue." and then done "Waiting for you to complete the check".
+- Work where the task already is: if the app or website the task names is on screen, use that window; never launch it again or open it in another browser. A website is not an app: to open one, use the browser window already in front (press cmd+l, type the address, press return) and never launch a browser while one is on screen.
 - To open an app, write launch "Name". It returns once the app's window is in front, so when you know how the app looks as it opens (Notepad: an empty page; Calculator: ready for keys) keep going in the same reply; otherwise end the turn. If launch fails, if it is not installed, open it another way.
 - Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return.
@@ -46,6 +48,7 @@ How to work:
 
 # Lines of SYSTEM_PROMPT that differ on Windows (macOS text -> Windows text).
 WINDOWS_SWAPS = [
+    ("(press cmd+l, type the address, press return)", "(press ctrl+l, type the address, press enter)"),
     ('if it is not installed, open it another way.', 'if it is not in the Start menu, press win, type its name and press return.'),
     ("operates a macOS computer", "operates a Windows computer"),
     ("(e.g. press cmd+l, press return, press cmd+shift+t)", "(e.g. press ctrl+l, press return, press ctrl+shift+t)"),
@@ -58,6 +61,7 @@ WINDOWS_SWAPS = [
 
 # Browser mode: the screenshot is one page, input goes into that page only.
 BROWSER_SWAPS = [
+    ('- Work where the task already is: if the app or website the task names is on screen, use that window; never launch it again or open it in another browser. A website is not an app: to open one, use the browser window already in front (press cmd+l, type the address, press return) and never launch a browser while one is on screen.\n', ""),
     ('launch "App name"         (open an installed app directly: launch "Notepad")\n', ""),
     ('- To open an app, write launch "Name". It returns once the app\'s window is in front, so when you know how the app looks as it opens (Notepad: an empty page; Calculator: ready for keys) keep going in the same reply; otherwise end the turn. If launch fails, if it is not installed, open it another way.\n', ""),
     ("operates a macOS computer", "operates a web page in a browser tab"),

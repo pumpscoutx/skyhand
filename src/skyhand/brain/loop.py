@@ -34,6 +34,22 @@ from .prompt import build_context, system_prompt
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 
 
+def _transient(exc: BaseException) -> bool:
+    """A network hiccup worth one more try, not a real refusal (bad key, no credit)."""
+    try:
+        import httpx
+
+        if isinstance(exc, (httpx.TransportError, httpx.TimeoutException)):
+            return True
+    except ImportError:
+        pass
+    if isinstance(exc, (ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return True
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(s in text for s in ("readerror", "remoteprotocolerror", "connecterror", "timed out", "overloaded",
+                                   "server disconnected", " 502", " 503", " 504", "error 502", "error 503", "error 504"))
+
+
 @dataclass
 class BrainConfig:
     max_turns: int = 6
@@ -566,7 +582,7 @@ class Brain:
         replan_task = None
         if self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        stream = self._resilient_stream(messages, images)
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -784,6 +800,30 @@ class Brain:
             return  # skipped (you took over), refused or failed: the model decides
         self.feedback.append(f'Already done before this turn: opened {name} ({cmd.raw}). '
                              "Continue from the screenshot; don't open it again.")
+
+    async def _resilient_stream(self, messages, images, attempts: int = 3):
+        """The model's reply, surviving a dropped connection: a reply that fails before
+        its first word is asked for again; one that fails part way ends the turn (the
+        commands already written stand) and the next turn continues from the screen."""
+        for attempt in range(attempts):
+            got = False
+            try:
+                async for chunk in self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens):
+                    got = True
+                    yield chunk
+                return
+            except Exception as exc:
+                if not _transient(exc) or self.killswitch.stopped:
+                    raise
+                self._log("provider_retry", error=f"{type(exc).__name__}: {str(exc)[:200]}", partial=got)
+                if got:
+                    self.feedback.append("the connection to the model dropped part way through your reply; "
+                                         "continue from what the screen shows now")
+                    return
+                if attempt == attempts - 1:
+                    raise
+                self.print(f"model connection dropped ({type(exc).__name__}); asking again")
+                await asyncio.sleep(0.25 * (attempt + 1))
 
     async def run(self, task: str) -> RunResult:
         task = getattr(self, "_fuller", None) or task

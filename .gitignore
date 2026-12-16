@@ -20,3 +20,4 @@ evals/results.jsonl
 
 # Stray recordings at the top level (test audio lives in tests/)
 /*.wav
+/Microsoft/

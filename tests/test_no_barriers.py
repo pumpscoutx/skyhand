@@ -44,3 +44,11 @@ def test_a_wait_ends_as_soon_as_the_screen_settles():
     took = asyncio.run(run())
     assert took < 3.0  # not the 5 s asked for
     assert any(c.startswith("wait 5000 (ok,") for c in brain.confirmed)
+
+
+def test_bot_checks_are_handed_to_the_user_on_every_surface():
+    from skyhand.brain.prompt import system_prompt
+
+    for kw in ({"windows": True}, {"windows": False}, {"windows": True, "browser": True}):
+        p = system_prompt(**kw)
+        assert "never try to solve or get around it" in p and "complete the check" in p
