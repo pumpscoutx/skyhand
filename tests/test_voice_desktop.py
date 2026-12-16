@@ -70,7 +70,10 @@ def app(tmp_path, monkeypatch):
 
         async def work():
             a.hold["brain"] = brain
-            await asyncio.sleep(3.0)  # still working when the sentence ends
+            # still working when the sentence ends, however slow the machine
+            while a.voice is not None and not (a.voice.task and a.voice.task.done()):
+                await asyncio.sleep(0.02)
+            await asyncio.sleep(0.2)
             a.hold.pop("brain", None)
 
         a.runner = asyncio.ensure_future(work())
