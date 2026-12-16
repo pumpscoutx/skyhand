@@ -3,8 +3,14 @@ from __future__ import annotations
 
 import asyncio
 
-from skyhand.act.uia_win import Element, desktop_kinds, table_payload
+import pytest
+
 from skyhand.elements import parse_table
+
+try:  # off Windows, ctypes may lack wintypes or WINFUNCTYPE
+    from skyhand.act.uia_win import Element, desktop_kinds, table_payload
+except (ImportError, ValueError, AttributeError):
+    pytest.skip("Windows UI Automation module needs Windows ctypes", allow_module_level=True)
 
 
 def test_rects_are_scaled_to_the_screenshot_and_actionable_items_come_first():

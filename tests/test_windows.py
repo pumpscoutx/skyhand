@@ -20,7 +20,7 @@ try:  # ctypes.wintypes may not import off Windows on every Python
     from skyhand.act.interrupt_win import classify_key, classify_mouse
     from skyhand.act.win32 import normalize_abs, utf16_units
     WIN_IMPORTS = True
-except (ImportError, ValueError):
+except (ImportError, ValueError, AttributeError):
     WIN_IMPORTS = False
 needs_win_modules = pytest.mark.skipif(not WIN_IMPORTS, reason="ctypes.wintypes unavailable here")
 from skyhand.brain.prompt import SYSTEM_PROMPT, WINDOWS_SWAPS, system_prompt
