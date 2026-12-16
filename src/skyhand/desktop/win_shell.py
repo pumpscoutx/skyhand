@@ -297,7 +297,7 @@ def _inside(px: float, py: float, poly) -> bool:
     return hit
 
 
-ICON_FILE = Path(__file__).with_name("web") / "skyhand.ico"  # the Skyhand logo (brand/skyhand.ico)
+ICON_FILE = Path(__file__).with_name("web") / "skyhand.ico"  # the Skyhand logo (brand/skyhand-clear.ico: no dark tile)
 
 
 def load_icon(size: int = 32) -> int:

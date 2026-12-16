@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 
 ROOT = Path(SPECPATH).parents[1]
 SRC = ROOT / "src"
-ICON = str(ROOT / "brand" / "skyhand.ico")
+ICON = str(ROOT / "brand" / "skyhand-clear.ico")  # the hand on transparency (no dark tile)
 
 datas = [(str(SRC / "skyhand" / "desktop" / "web"), "skyhand/desktop/web")]
 datas += collect_data_files("sounddevice") + collect_data_files("_sounddevice_data")
