@@ -34,16 +34,18 @@ class WordCountDecider:
 
 
 def speech(seconds: float, rate=16000):
+    """Audio at the pace a microphone delivers it: the pipeline paces its partials by
+    wall time, so audio faster than real time made the test depend on machine speed."""
     loud = (b"\x00\x30" * int(rate * 0.02))
     quiet = b"\x00\x00" * int(rate * 0.02)
 
     async def gen():
-        for _ in range(int(seconds / 0.02)):
-            yield loud, rate
-            await asyncio.sleep(0.004)
-        for _ in range(60):
-            yield quiet, rate
-            await asyncio.sleep(0.004)
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        chunks = [loud] * int(seconds / 0.02) + [quiet] * 60
+        for i, pcm in enumerate(chunks):
+            yield pcm, rate
+            await asyncio.sleep(max(0.0, t0 + (i + 1) * 0.02 - loop.time()))
 
     return gen()
 

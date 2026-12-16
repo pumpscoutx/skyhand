@@ -131,6 +131,7 @@ class Recording:
         if self.task is not None and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+            self.q.put_nowait(None)  # a reader waiting for audio ends instead of waiting forever
 
 
 def level(pcm: bytes) -> float:
