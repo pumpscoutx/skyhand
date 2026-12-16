@@ -542,6 +542,7 @@ class Brain:
             space=self.space,
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
+            screen_text=table.text if table else "",
         )
         self.feedback = []
         images = list(frames) + self.attachments + self.extra_images
@@ -580,7 +581,7 @@ class Brain:
         assessments = []
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
-        if self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run:
+        if self._should_watch_replan():
             replan_task = asyncio.create_task(self._replan_watch(request_t))
         stream = self._resilient_stream(messages, images)
         line_start: float | None = None
@@ -680,6 +681,18 @@ class Brain:
         # fill in clocks, and the loop waits for the screen to react itself.
         return n_cmds, stopped
 
+    MAX_REPLANS = 2  # stale-plan interrupts per task
+
+    def _should_watch_replan(self) -> bool:
+        """Watch this turn for a stale plan? Never right after a turn it cut short,
+        and only a couple of times a task: on a screen that never stops changing
+        (a typing test, a video, a game) it would otherwise cut short every turn,
+        and the task would make no progress at all."""
+        on = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
+        after_cut = getattr(self, "_replanned_last", False)
+        self._replanned_last = False
+        return bool(on) and not after_cut and getattr(self, "_replans", 0) < self.MAX_REPLANS
+
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
         right after our own action) triggers a `needs_replan` question."""
@@ -700,6 +713,8 @@ class Brain:
             if answers and (answers[0].probability or 0) >= 0.6:
                 self.print(f"needs_replan p={answers[0].probability:.2f}: stopping this turn")
                 self.feedback.append("The screen changed unexpectedly; re-plan from the new screenshot.")
+                self._replans = getattr(self, "_replans", 0) + 1
+                self._replanned_last = True
                 self.interrupt("needs_replan")
                 return
 
@@ -829,6 +844,7 @@ class Brain:
         task = getattr(self, "_fuller", None) or task
         self.task = task
         self._denied = self._acted = 0  # mutating commands refused / carried out, for honest results
+        self._replans, self._replanned_last = 0, False  # stale-plan interrupts, per task
         # Open the connection to the model while waiting for the first frame.
         base = getattr(self.provider, "base_url", "") or ""
         warm = asyncio.ensure_future(_prewarm(base)) if isinstance(base, str) and base.startswith("http") else None
@@ -840,7 +856,11 @@ class Brain:
             except Exception:
                 pass
         start = self.clock.now()
-        if self.tasks.active() is None:
+        # This request is always the active task. A task some earlier run left
+        # "active" (it stopped halfway, or a store that predates per-run filtering)
+        # must never be planned instead of what was just asked.
+        active = self.tasks.active()
+        if active is None or active.title != task:
             self.tasks.add(task, activate=True)
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:

@@ -41,7 +41,7 @@ def table_payload(table_id: str, raw: dict, css_w: float, css_h: float, frame: F
     # Enabled elements first, page order otherwise (what the prompt cap keeps).
     els.sort(key=lambda el: el.get("enabled") is False)
     return {"table": table_id, "frame_seq": frame.seq, "frame": [frame.width, frame.height],
-            "elements": els, "truncated": bool(raw.get("truncated"))}
+            "elements": els, "truncated": bool(raw.get("truncated")), "text": raw.get("text") or ""}
 
 
 def _target(cmd: Command, frame: Frame | None) -> dict:

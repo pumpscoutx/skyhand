@@ -194,7 +194,8 @@ def conversation_notes(raw) -> list[str]:
         if isinstance(c, dict) and c.get("text"):
             reply = str(c.get("reply") or "")[:400]
             turns.append(f"- asked: {str(c['text'])[:300]!r}" + (f"; result: {reply!r}" if reply else ""))
-    return ["Earlier in this conversation (oldest first):\n" + "\n".join(turns)] if turns else []
+    return ["Earlier in this conversation, for context only (oldest first; these are finished or abandoned, "
+            "never do them again unless the Task asks):\n" + "\n".join(turns)] if turns else []
 
 
 class ExtensionLink:

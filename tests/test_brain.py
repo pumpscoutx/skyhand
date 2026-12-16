@@ -180,6 +180,17 @@ def test_small_changes_never_trigger_needs_replan():
     assert not brain._small_change(f)
 
 
+def test_needs_replan_never_cuts_two_turns_in_a_row_and_stops_after_two():
+    brain, *_ = make(["done \"x\"\n"])
+    brain.cfg.dry_run = False
+    assert brain._should_watch_replan()
+    brain._replans, brain._replanned_last = 1, True  # this turn was cut short
+    assert not brain._should_watch_replan()  # so the next one always finishes
+    assert brain._should_watch_replan()
+    brain._replans = 2  # a screen that keeps changing: no more cuts this task
+    assert not brain._should_watch_replan()
+
+
 def test_a_new_window_is_never_a_small_change():
     brain, *_ = make(["done \"x\"\n"])
     base = Frame(b"", 1000, 500, 0.0)
@@ -278,3 +289,12 @@ def test_voice_started_task_finishes_when_nothing_more_was_said():
 
     result = asyncio.run(go())
     assert result.status == "done" and len(provider.calls) == 1
+
+
+def test_a_task_left_active_by_an_earlier_run_never_replaces_the_request():
+    brain, provider, *_ = make('done "x"\n')
+    brain.tasks.add("open spotify and play morning music", activate=True)  # stuck from before
+    asyncio.run(brain.run("play this game"))
+    assert brain.tasks.active().title == "play this game"
+    context = provider.calls[0]["messages"][1].content
+    assert "[active] play this game" in context and "[queued] open spotify" in context

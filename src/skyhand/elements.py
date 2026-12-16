@@ -24,6 +24,7 @@ from .commands import element_name, element_role, quote
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
+MAX_SCREEN_TEXT = 2000  # the words on screen, sent with a table (browser pages)
 PROMPT_VALUE_CHARS = 60
 TEXT_KEYS = ("title", "label", "placeholder", "id", "value")
 ACTIONABLE = {
@@ -54,6 +55,7 @@ class ElementTable:
     elements: dict[int, dict]
     truncated: bool = False
     t: float = field(default_factory=time.monotonic)
+    text: str = ""  # the text on screen, in reading order (when the client sends it)
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -139,7 +141,10 @@ def parse_table(data: dict) -> ElementTable:
         if len(out) >= MAX_ELEMENTS:
             break
     capped = len(out) >= MAX_ELEMENTS and len(els) > len(out)
-    return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped)
+    raw_text = data.get("text")
+    text = " ".join("".join(ch if ch.isprintable() else " " for ch in raw_text).split())[:MAX_SCREEN_TEXT] \
+        if isinstance(raw_text, str) else ""
+    return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped, text=text)
 
 
 class ElementStore:
