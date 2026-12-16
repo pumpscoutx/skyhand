@@ -112,23 +112,30 @@ ELEMENTS_JS = r"""
   visit(document);
   // The words on screen, as text: reading them off a scaled-down screenshot is
   // slow and error-prone (a typing test's words, a code, a price). Only what is in
-  // the viewport, in page order. Letters drawn as separate inline elements (one
-  // per letter, as typing tests do) stay one word; blocks are separated by spaces.
+  // the viewport, in page order. Pieces are joined the way they look: text that
+  // touches the previous piece on the same line is the same word (typing tests draw
+  // one element per letter); a visible gap, a new line or a new block is a space.
   let text = '', prev = null;
+  const range = document.createRange();
   const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
   while (text.length < maxText && walker.nextNode()) {
     const node = walker.currentNode, raw = node.nodeValue || '', s = raw.replace(/\s+/g, ' ').trim();
     const p = node.parentElement;
     if (!s || !p || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|OPTION)$/.test(p.tagName) || p.closest('skyhand-overlay')) continue;
-    const r = p.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.top >= H || r.right <= 0 || r.left >= W) continue;
+    range.selectNodeContents(node);
+    const rs = range.getClientRects();
+    if (!rs.length) continue;
+    const first = rs[0], last = rs[rs.length - 1];
+    if (last.bottom <= 0 || first.top >= H || first.width < 1 && rs.length === 1) continue;
+    if (first.right <= 0 || first.left >= W) continue;
     const cs = getComputedStyle(p);
-    if (cs.visibility === 'hidden' || cs.opacity === '0') continue;
-    const inline = cs.display.startsWith('inline') && !cs.display.includes('block');
-    const joined = prev && inline && !/\s$/.test(prev.raw) && !/^\s/.test(raw) &&
-      (prev.p === p || prev.p.parentElement === p.parentElement || prev.p === p.parentElement || prev.p.parentElement === p);
-    text += (text && !joined ? ' ' : '') + s;
-    prev = {p, raw};
+    if (cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+    const size = parseFloat(cs.fontSize) || 16;
+    const touching = prev && !/\s$/.test(prev.raw) && !/^\s/.test(raw) &&
+      Math.abs(first.top - prev.rect.top) < size * 0.5 && first.left - prev.rect.right < size * 0.18 &&
+      first.left - prev.rect.right > -size * 0.5;
+    text += (text && !touching ? ' ' : '') + s;
+    prev = {raw, rect: last};
   }
   const store = window.__skyhand || (window.__skyhand = {order: [], tables: {}});
   if (!(tableId in store.tables)) store.order.push(tableId);
