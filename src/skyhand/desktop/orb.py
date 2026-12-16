@@ -46,6 +46,9 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
     listening = bool(v.get("listening"))
     waiting = listening and bool(v.get("waiting"))  # only for "Hey Sky": nothing to show
     if running:
+        if listening and not waiting and v.get("text") and not v.get("final") and not t.get("confirm"):
+            # Talking while it works ("left", "...and play the first one"): your words, as you say them.
+            return {"mode": "listening", "text": _clip(_tail(v["text"]), 60), "stop": "task"}
         if t.get("confirm"):
             text = "Needs your OK"
         else:

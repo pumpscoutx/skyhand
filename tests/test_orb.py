@@ -49,3 +49,13 @@ def test_it_shows_at_once_while_the_microphone_starts():
 def test_running_out_of_steps_says_so():
     t = {"id": 1, "status": "error", "error": "", "phase": "Not finished: ran out of steps", "endedAt": 5}
     assert orb_view({"task": t}, 9.0, 8.0)["text"] == "Not finished: ran out of steps"
+
+
+def test_talking_while_it_works_shows_your_words_then_the_work_again():
+    task = {"id": 1, "status": "running", "phase": "Checking the result"}
+    talking = {"voice": {"listening": True, "text": "left"}, "task": task}
+    assert orb_view(talking, 0, None) == {"mode": "listening", "text": "left", "stop": "task"}
+    said = {"voice": {"listening": True, "text": "left", "final": True}, "task": task}
+    assert orb_view(said, 0, None)["mode"] == "working"  # once said, the pill shows the work again
+    waiting = {"voice": {"listening": True, "waiting": True, "text": "left"}, "task": task}
+    assert orb_view(waiting, 0, None)["mode"] == "working"  # waiting for "Hey Sky": nothing heard is shown
