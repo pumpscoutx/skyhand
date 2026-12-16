@@ -856,7 +856,11 @@ class Brain:
             except Exception:
                 pass
         start = self.clock.now()
-        if self.tasks.active() is None:
+        # This request is always the active task. A task some earlier run left
+        # "active" (it stopped halfway, or a store that predates per-run filtering)
+        # must never be planned instead of what was just asked.
+        active = self.tasks.active()
+        if active is None or active.title != task:
             self.tasks.add(task, activate=True)
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:

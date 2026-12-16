@@ -289,3 +289,12 @@ def test_voice_started_task_finishes_when_nothing_more_was_said():
 
     result = asyncio.run(go())
     assert result.status == "done" and len(provider.calls) == 1
+
+
+def test_a_task_left_active_by_an_earlier_run_never_replaces_the_request():
+    brain, provider, *_ = make('done "x"\n')
+    brain.tasks.add("open spotify and play morning music", activate=True)  # stuck from before
+    asyncio.run(brain.run("play this game"))
+    assert brain.tasks.active().title == "play this game"
+    context = provider.calls[0]["messages"][1].content
+    assert "[active] play this game" in context and "[queued] open spotify" in context
