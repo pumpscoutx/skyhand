@@ -25,6 +25,7 @@ import json
 import os
 import secrets
 import threading
+import time
 import sys
 import webbrowser
 from pathlib import Path
@@ -39,6 +40,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "connect-src ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 CONFIRM_TIMEOUT_S = 30
 MAX_HISTORY = 60
+MODEL_STATE_TTL_S = 1.0  # the window's model status is at most this old
 DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
                  "listen_on_open": True, "ask_first": False, "speak_replies": True,
@@ -98,6 +100,7 @@ class DesktopApp:
         self.voice_for = None  # an extension link that asked to listen: its words go to the browser
         self._voice_for_live = False
         self.voice_state: dict = {"listening": False, "level": 0.0, "text": "", "final": False, "error": ""}
+        self._model_cache: tuple | None = None
         from .. import __version__
         from .update import Updater
 
@@ -166,12 +169,23 @@ class DesktopApp:
             pass
 
     # -------------------------------------------------------------- state
-    def snapshot(self) -> dict:
-        from .. import __version__
+    def _model_state(self) -> dict:
+        """The connected model, for the window. Reading it touches the system keystore
+        (on macOS a `security` process), and voice level updates broadcast ~12 times a
+        second: keep it for a moment instead of reading it every time."""
         from ..server import models_api
 
+        now = time.monotonic()
+        cached = self._model_cache
+        if cached is None or now - cached[0] > MODEL_STATE_TTL_S or cached[1] != self.cfg.provider:
+            cached = self._model_cache = (now, self.cfg.provider, models_api.current(self.cfg))
+        return cached[2]
+
+    def snapshot(self) -> dict:
+        from .. import __version__
+
         return {"type": "state", "task": self.task.d if self.task else None, "prefs": self.prefs,
-                "model": models_api.current(self.cfg), "version": __version__, "platform": sys.platform,
+                "model": self._model_state(), "version": __version__, "platform": sys.platform,
                 "recent": list(dict.fromkeys(h["text"] for h in self.history))[:6],
                 "busy": bool(self.runner and not self.runner.done()), "voice": self.voice_state,
                 "update": self.updater.state, "extension": self._extension_info()}

@@ -13,6 +13,8 @@ terminal and a missing answer counts as "no".
 """
 from __future__ import annotations
 
+import sys
+
 import asyncio
 import re
 import time
@@ -117,6 +119,8 @@ class SafetyGate:
             return False
         if cmd.verb == "press":
             keys = set(cmd.args["keys"])
+            if sys.platform == "win32":  # Ctrl is Windows' Cmd: ctrl+l is as safe as cmd+l
+                keys = {"cmd" if k in {"control", "ctrl"} else k for k in keys}
             return not (keys <= SAFE_KEYS or keys in SAFE_COMBOS)
         return True
 
