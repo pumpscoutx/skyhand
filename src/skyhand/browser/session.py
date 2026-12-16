@@ -171,6 +171,9 @@ MAC_EDIT_COMMANDS = {"a": "selectAll", "c": "copy", "x": "cut", "v": "paste", "z
 BUTTON_BITS = {"left": 1, "right": 2, "middle": 4}
 
 
+MAX_KEYED_CHARS = 2000  # longer text (a pasted document) goes in at once
+
+
 def key_event(key: str, down: bool, modifiers: int, mac: bool = sys.platform == "darwin") -> dict:
     """Input.dispatchKeyEvent params for a canonical key name."""
     if key in NAMED_KEYS:
@@ -354,6 +357,24 @@ class BrowserTab:
         self.cdp.send("Input.dispatchKeyEvent", params, session=self.session)
 
     def insert_text(self, text: str) -> None:
+        """Type like a person: a real key press for every character.
+
+        Pages that watch the keyboard (typing tests, editors, search-as-you-type,
+        games) only see key presses; text dropped in with Input.insertText skips
+        them, so those pages miss it. Characters no key makes (emoji, most accents)
+        and very long text still go in directly.
+        """
+        if len(text) > MAX_KEYED_CHARS:
+            return self._insert_plain(text)
+        for ch in text:
+            name = {"\n": "return", " ": "space"}.get(ch, ch)
+            if name != ch or (ch.isascii() and ch.isprintable()):
+                self.key(key_event(name, True, 0))
+                self.key(key_event(name, False, 0))
+            else:
+                self.cdp.send("Input.insertText", {"text": ch}, session=self.session)
+
+    def _insert_plain(self, text: str) -> None:
         parts = text.split("\n")
         for i, part in enumerate(parts):
             if part:
