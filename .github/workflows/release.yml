@@ -99,7 +99,7 @@ jobs:
 
   publish:
     name: Draft the release
-    needs: [macos, windows]
+    needs: [windows]  # the Mac download ships later; its job still runs and reports
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
