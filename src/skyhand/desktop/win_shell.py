@@ -1311,6 +1311,7 @@ class Shell:
             if msg == WM_STATE:
                 snap = self._last_state
                 if snap:
+                    self._apply_capture((snap.get("prefs") or {}).get("show_in_recordings", False))
                     self.orb.update(snap)
                     self.card.update(snap)
                     self.pointer.update(snap)
@@ -1342,6 +1343,17 @@ class Shell:
         except Exception:
             log_error("window message")
         return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+    def _apply_capture(self, show: bool) -> None:
+        """Settings -> Show Skyhand in screen recordings: off, Skyhand's windows are left out of
+        every capture (its own screenshots, and recorders); on, recorders see them too."""
+        show = show or os.environ.get("SKYHAND_CARD_IN_CAPTURE") == "1"
+        if show == getattr(self, "_in_capture", None):
+            return
+        self._in_capture = show
+        for w in (self.orb, self.card, self.pointer):
+            if getattr(w, "hwnd", None):
+                user32.SetWindowDisplayAffinity(w.hwnd, 0 if show else WDA_EXCLUDEFROMCAPTURE)
 
     def _opened(self) -> None:
         """Opening Skyhand: listen right away, or the window when it needs setting up."""

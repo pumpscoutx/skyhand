@@ -397,6 +397,8 @@ function renderSettings() {
   $(".set-ask").checked = !!p.ask_first;
   $(".set-speak").checked = p.speak_replies !== false;
   $(".set-login").checked = !!p.start_at_login;
+  $(".set-rec").checked = !!p.show_in_recordings;
+  $(".set-rec").closest(".setting").hidden = state.platform !== "win32";
   $(".set-update").checked = p.auto_update !== false;
   renderUpdate();
   const ext = state.extension || {};
@@ -451,6 +453,7 @@ $(".set-wake").addEventListener("change", (e) => setPrefs({ wake_word: e.target.
 $(".set-ask").addEventListener("change", (e) => setPrefs({ ask_first: e.target.checked }));
 $(".set-speak").addEventListener("change", (e) => setPrefs({ speak_replies: e.target.checked }));
 $(".set-login").addEventListener("change", (e) => setPrefs({ start_at_login: e.target.checked }));
+$(".set-rec").addEventListener("change", (e) => setPrefs({ show_in_recordings: e.target.checked }));
 $(".set-update").addEventListener("change", (e) => setPrefs({ auto_update: e.target.checked }));
 $(".update-check").addEventListener("click", () => post({ type: "update.check" }));
 $(".update-now").addEventListener("click", () => post({ type: "update.apply" }));

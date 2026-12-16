@@ -44,7 +44,7 @@ MODEL_STATE_TTL_S = 1.0  # the window's model status is at most this old
 DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
                  "listen_on_open": True, "ask_first": False, "speak_replies": True,
-                 "wake_word": True, "auto_update": True}
+                 "wake_word": True, "auto_update": True, "show_in_recordings": False}
 
 
 def _data(name: str) -> Path:
