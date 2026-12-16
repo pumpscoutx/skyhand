@@ -108,6 +108,7 @@ type #N "text"            (focus field #N and type into it)
 focus #N                  (focus element #N)
 - Prefer these over coordinates whenever the element you need is in the list: they are faster and do not miss.
 - Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.
+- To count, list or read what is on screen (files, folders, items, labels), use the element list, not the image: it names every visible item with its kind (for example = "File folder", = "Shortcut"). Count the matching lines exactly.
 - When "Text on screen" is given, read words from it, not from the image: to type text that is shown (a typing test, a code), copy it exactly from there, all of it in one type command.
 """
 

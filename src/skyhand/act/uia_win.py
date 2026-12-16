@@ -1,0 +1,314 @@
+"""What is on screen on Windows, as a numbered element table (UI Automation).
+
+The planner sees a downscaled screenshot; small text and icons are guesses at
+that size (a desktop full of folders, a settings page, a file list). This reads
+the window in front through Windows UI Automation instead: each control's type,
+name, value and rectangle, the same kind of table the browser lane sends, so
+the model can read and count exactly and act by id (`click #12`).
+
+Read only. Password fields never give their value. Only the window in front is
+read (the desktop's icons when the desktop is in front), only what is on the
+screen, within a time budget so a huge window cannot stall a turn.
+
+Plain ctypes COM, no extra dependency: IUIAutomation is not an IDispatch
+interface, so pywin32 cannot drive it, and comtypes would be a new package.
+Vtable slots follow UIAutomationClient.h (Windows 7+).
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import sys
+import threading
+import time
+from ctypes import wintypes
+from dataclasses import dataclass
+
+MAX_READ = 300  # elements read per table (the prompt carries at most 150)
+BUDGET_S = 0.35  # stop reading after this long: a slow app must not stall the turn
+
+# ControlType id -> the role word the model sees
+ROLES = {
+    50000: "button", 50002: "checkbox", 50003: "combobox", 50004: "textfield", 50005: "link", 50006: "image",
+    50007: "listitem", 50008: "list", 50009: "menu", 50011: "menuitem", 50013: "radiobutton", 50015: "slider",
+    50016: "spinner", 50018: "tab", 50019: "tabitem", 50020: "text", 50024: "treeitem", 50029: "dataitem",
+    50030: "document", 50031: "splitbutton", 50035: "headeritem", 50034: "header", 50023: "tree", 50028: "datagrid",
+    50036: "table", 50021: "toolbar", 50026: "group", 50025: "custom", 50032: "window", 50033: "pane",
+}
+# Containers and decoration: their children are what matters
+SKIP_ROLES = {50033, 50026, 50021, 50037, 50038, 50014, 50027, 50022, 50017, 50010, 50025, 50032, 50040}
+ACTIONABLE = {50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 50016, 50019, 50024, 50029, 50031, 50035}
+
+# property ids
+P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE = (
+    30001, 30003, 30005, 30010, 30019, 30021, 30022, 30045)
+TREESCOPE_DESCENDANTS = 4
+
+# vtable slots
+UNK_RELEASE = 2
+UIA_ELEMENT_FROM_HANDLE, UIA_CONTROL_VIEW_CONDITION, UIA_CREATE_CACHE_REQUEST = 6, 18, 20
+CR_ADD_PROPERTY = 3
+EL_FIND_ALL_BUILD_CACHE, EL_GET_CACHED_PROPERTY_VALUE = 8, 12
+EL_CACHED_CONTROL_TYPE, EL_CACHED_NAME, EL_CACHED_IS_ENABLED = 53, 55, 60
+EL_CACHED_IS_PASSWORD, EL_CACHED_ITEM_TYPE, EL_CACHED_IS_OFFSCREEN, EL_CACHED_RECT = 67, 69, 70, 75
+ARR_LENGTH, ARR_GET = 3, 4
+
+
+class GUID(ctypes.Structure):
+    _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+    @classmethod
+    def parse(cls, s: str) -> "GUID":
+        h = s.strip("{}").replace("-", "")
+        return cls(int(h[:8], 16), int(h[8:12], 16), int(h[12:16], 16),
+                   (ctypes.c_ubyte * 8)(*bytes.fromhex(h[16:])))
+
+
+class VARIANT(ctypes.Structure):
+    _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort), ("r3", ctypes.c_ushort),
+                ("p", ctypes.c_void_p), ("p2", ctypes.c_void_p)]
+
+
+CLSID_CUIAutomation = "{FF48DBA4-60EF-4201-AA87-54103EEF594E}"
+IID_IUIAutomation = "{30CBE57D-D9D0-452A-AB13-7AC5AC4825EE}"
+VT_BSTR = 8
+
+
+@dataclass
+class Element:
+    role: str
+    name: str
+    value: str
+    x: int  # screen pixels
+    y: int
+    w: int
+    h: int
+    enabled: bool
+    actionable: bool
+
+
+def _call(obj, slot: int, *args, argtypes=()):
+    vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    fn = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)(vtbl[slot])
+    return fn(obj, *args)
+
+
+def _release(obj) -> None:
+    if obj:
+        vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[UNK_RELEASE])(obj)
+
+
+class _Reader:
+    """One COM thread owns the IUIAutomation object; reads run there in turn."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._local = threading.local()
+        self.ole = ctypes.WinDLL("ole32")
+        self.oleaut = ctypes.WinDLL("oleaut32")
+        self.user32 = ctypes.WinDLL("user32")
+        self.oleaut.SysFreeString.argtypes = [ctypes.c_void_p]
+        self.oleaut.VariantClear.argtypes = [ctypes.POINTER(VARIANT)]
+        self.user32.GetForegroundWindow.restype = wintypes.HWND
+        self.user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        self.user32.FindWindowW.restype = wintypes.HWND
+        self.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        self.user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+
+    def _uia(self):
+        uia = getattr(self._local, "uia", None)
+        if uia:
+            return uia
+        self.ole.CoInitializeEx(None, 0x2)  # apartment threaded, once per thread
+        # Rectangles in real screen pixels (what the capture uses), not scaled for 125% or 150%.
+        self.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        out = ctypes.c_void_p()
+        clsid, iid = GUID.parse(CLSID_CUIAutomation), GUID.parse(IID_IUIAutomation)
+        hr = self.ole.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(out))
+        if hr != 0 or not out:
+            raise OSError(f"UI Automation is unavailable (0x{hr & 0xFFFFFFFF:08x})")
+        self._local.uia = out
+        return out
+
+    def _bstr(self, el, slot: int) -> str:
+        b = ctypes.c_void_p()
+        if _call(el, slot, ctypes.byref(b), argtypes=(ctypes.POINTER(ctypes.c_void_p),)) != 0 or not b:
+            return ""
+        try:
+            return ctypes.wstring_at(b.value)
+        finally:
+            self.oleaut.SysFreeString(b)
+
+    def _int(self, el, slot: int) -> int:
+        v = ctypes.c_int()
+        _call(el, slot, ctypes.byref(v), argtypes=(ctypes.POINTER(ctypes.c_int),))
+        return v.value
+
+    def _value(self, el) -> str:
+        v = VARIANT()
+        if _call(el, EL_GET_CACHED_PROPERTY_VALUE, P_VALUE, ctypes.byref(v),
+                 argtypes=(ctypes.c_int, ctypes.POINTER(VARIANT))) != 0:
+            return ""
+        try:
+            return ctypes.wstring_at(v.p) if v.vt == VT_BSTR and v.p else ""
+        finally:
+            self.oleaut.VariantClear(ctypes.byref(v))
+
+    def read(self, hwnd: int | None = None) -> list[Element]:
+        with self._lock:
+            return self._read(hwnd)
+
+    def _read(self, hwnd: int | None) -> list[Element]:
+        uia = self._uia()
+        hwnd = hwnd or self.user32.GetForegroundWindow()
+        if not hwnd:
+            return []
+        cls = ctypes.create_unicode_buffer(64)
+        self.user32.GetClassNameW(hwnd, cls, 64)
+        desktop = cls.value in ("Progman", "WorkerW")
+        if desktop:
+            hwnd = self.user32.FindWindowW("Progman", None) or hwnd  # the icons live under Progman
+        root, cond, req, arr = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        out: list[Element] = []
+        try:
+            if _call(uia, UIA_ELEMENT_FROM_HANDLE, wintypes.HWND(hwnd), ctypes.byref(root),
+                     argtypes=(wintypes.HWND, ctypes.POINTER(ctypes.c_void_p))) != 0 or not root:
+                return []
+            _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+            _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+            for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE):
+                _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
+            # one cross-process call for the whole tree, properties included
+            if _call(root, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
+                     argtypes=(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))) != 0 \
+                    or not arr:
+                return []
+            n = self._int(arr, ARR_LENGTH)
+            end = time.monotonic() + BUDGET_S
+            for i in range(n):
+                if len(out) >= MAX_READ or time.monotonic() > end:
+                    break
+                el = ctypes.c_void_p()
+                if _call(arr, ARR_GET, i, ctypes.byref(el), argtypes=(ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))) != 0:
+                    continue
+                try:
+                    item = self._element(el)
+                finally:
+                    _release(el)
+                if item:
+                    out.append(item)
+        finally:
+            for o in (arr, req, cond, root):
+                _release(o)
+        if desktop:
+            kinds = desktop_kinds()
+            for e in out:
+                if e.role == "listitem" and not e.value:
+                    e.value = kinds.get(e.name.casefold(), "")
+        return out
+
+    def _element(self, el) -> Element | None:
+        ctype = self._int(el, EL_CACHED_CONTROL_TYPE)
+        if ctype in SKIP_ROLES or self._int(el, EL_CACHED_IS_OFFSCREEN):
+            return None
+        r = wintypes.RECT()
+        _call(el, EL_CACHED_RECT, ctypes.byref(r), argtypes=(ctypes.POINTER(wintypes.RECT),))
+        w, h = r.right - r.left, r.bottom - r.top
+        if w <= 1 or h <= 1:
+            return None
+        name = " ".join(self._bstr(el, EL_CACHED_NAME).split())
+        password = bool(self._int(el, EL_CACHED_IS_PASSWORD))
+        value = "" if password else " ".join(self._value(el).split())
+        if ctype == 50020 and not name:
+            return None  # an empty label says nothing
+        # Explorer items: "File folder", "Shortcut", "PDF Document" (what a folder count needs)
+        kind = " ".join(self._bstr(el, EL_CACHED_ITEM_TYPE).split())
+        if kind and not value:
+            value = kind
+        if password:
+            value = "(filled)" if value else ""
+        return Element(ROLES.get(ctype, "element"), name[:200], value[:200], r.left, r.top, w, h,
+                       bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE)
+
+
+def _desktop_dirs() -> list[str]:
+    dirs = []
+    for env, sub in (("USERPROFILE", "Desktop"), ("OneDrive", "Desktop"), ("PUBLIC", "Desktop")):
+        base = os.environ.get(env)
+        if base and os.path.isdir(os.path.join(base, sub)):
+            dirs.append(os.path.join(base, sub))
+    try:  # where Windows says the Desktop is (moved, or redirected to OneDrive)
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buf) == 0 and os.path.isdir(buf.value):
+            dirs.append(buf.value)
+    except (AttributeError, OSError):
+        pass
+    return list(dict.fromkeys(os.path.normcase(d) for d in dirs))
+
+
+def desktop_kinds(dirs: list[str] | None = None) -> dict[str, str]:
+    """Desktop icon name (as shown, casefolded) -> "File folder", "Shortcut" or "File".
+
+    The desktop's icons don't report their type through UI Automation; the files
+    behind them do. Names are shown without .lnk, and often without extensions.
+    """
+    kinds: dict[str, str] = {}
+    for d in _desktop_dirs() if dirs is None else dirs:
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        for e in entries:
+            if e.name.lower() == "desktop.ini":
+                continue
+            stem, ext = os.path.splitext(e.name)
+            if e.is_dir():
+                kinds[e.name.casefold()] = "File folder"
+            elif ext.lower() in (".lnk", ".url"):
+                kinds.setdefault(stem.casefold(), "Shortcut")
+            else:
+                kinds.setdefault(e.name.casefold(), "File")
+                kinds.setdefault(stem.casefold(), "File")
+    return kinds
+
+
+_reader: _Reader | None = None
+
+
+def read_foreground() -> list[Element]:
+    """The window in front, as elements in screen pixels ([] off Windows or on failure)."""
+    global _reader
+    if sys.platform != "win32":
+        return []
+    if _reader is None:
+        _reader = _Reader()
+    return _reader.read()
+
+
+def table_payload(elements: list[Element], frame_seq: int, width: int, height: int,
+                  origin: tuple[float, float], size: tuple[float, float], table: str) -> dict:
+    """An `ax.elements` payload (elements.parse_table) with rects in the frame's pixels.
+
+    origin/size: the captured display in screen pixels; the frame is that display
+    scaled to width x height. Actionable, enabled elements come first, then the
+    rest in reading order (top to bottom, left to right).
+    """
+    sx, sy = width / max(1.0, size[0]), height / max(1.0, size[1])
+    rows = []
+    for e in elements:
+        x, y = round((e.x - origin[0]) * sx), round((e.y - origin[1]) * sy)
+        w, h = max(1, round(e.w * sx)), max(1, round(e.h * sy))
+        rows.append((not (e.actionable and e.enabled), y // 8, x, e, x, y, w, h))
+    rows.sort(key=lambda r: r[:3])
+    out = []
+    for n, (_, _, _, e, x, y, w, h) in enumerate(rows, 1):
+        d = {"n": n, "role": e.role, "x": x, "y": y, "w": w, "h": h}
+        if e.name:
+            d["title"] = e.name
+        if e.value and e.value != e.name:
+            d["value"] = e.value
+        if not e.enabled:
+            d["enabled"] = False
+        out.append(d)
+    return {"table": table, "frame_seq": frame_seq, "frame": [width, height], "elements": out}

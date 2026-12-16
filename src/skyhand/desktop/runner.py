@@ -14,7 +14,8 @@ from typing import Awaitable, Callable
 
 from ..act.executor import INPUT_VERBS, Executor
 from ..act.mapping import Mapping
-from ..commands import describe_command
+from ..commands import ELEMENT_VERBS, Command, describe_command
+from ..elements import ElementStore, ElementTable, parse_table
 
 Emit = Callable[[dict], None]
 
@@ -28,6 +29,8 @@ class AnnouncingExecutor(Executor):
         self._n = 0
 
     async def execute(self, cmd, frame):
+        if cmd.verb in ELEMENT_VERBS:
+            return await self._element(cmd, frame)
         self._n += 1
         n = self._n
         announce = self.on_action and cmd.verb in (INPUT_VERBS - {"wait"}) | {"launch"}
@@ -46,6 +49,62 @@ class AnnouncingExecutor(Executor):
         if announce:
             self.on_action({"kind": "action.done", "id": n, "error": res.error})
         return res
+
+    async def _element(self, cmd, frame):
+        """`click #N`, `focus #N`, `type #N "..."` on Windows: a click at the element's
+        centre (then the typing), so the same checks as any click apply, including
+        "keys only go to the window Skyhand saw"."""
+        el = cmd.args.get("element") or {}
+        x, y = el.get("x", 0) + el.get("w", 0) // 2, el.get("y", 0) + el.get("h", 0) // 2
+        click = Command("click", {"x": x, "y": y, "button": "left", "count": 1}, f"click #{cmd.args.get('el')}",
+                        cmd.index, source=cmd.raw)
+        res = await self.execute(click, frame)
+        if res.error or cmd.verb != "el_type":
+            res.command = cmd
+            return res
+        typed = await self.execute(Command("type", {"text": cmd.args["text"]}, cmd.raw, cmd.index), frame)
+        typed.command = cmd
+        return typed
+
+
+class WindowsElements(ElementStore):
+    """The window in front, read through UI Automation for each frame the planner
+    gets (act/uia_win.py): names, types and places, so it reads and counts exactly
+    and can act by id. One reader thread owns the COM objects."""
+
+    def __init__(self, ring):
+        super().__init__()
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.ring = ring
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uia")
+        self._n = 0
+
+    async def wait_for(self, seq: int, width: int, height: int, timeout: float = 0.3) -> ElementTable | None:
+        from ..act import uia_win
+
+        frame = next((f for f in self.ring.latest(8) if f.seq == seq), None) or self.ring.newest()
+        d = frame.display if frame is not None else None
+        if d is None:
+            return None
+        try:
+            els = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(self._pool, uia_win.read_foreground),
+                                         timeout=max(timeout, uia_win.BUDGET_S + 0.25))
+        except Exception:
+            return None  # no table this turn: the screenshot alone, as before
+        if not els:
+            return None
+        self._n += 1
+        try:
+            table = parse_table(uia_win.table_payload(els, seq, width, height, (d.x, d.y), (d.width_pt, d.height_pt),
+                                                      f"uia{self._n}"))
+        except ValueError:
+            return None
+        self.put(table)
+        return table
+
+    def close(self) -> None:
+        self._pool.shutdown(wait=False)
 
 
 async def run_screen_task(cfg, text: str, live: bool, emit: Emit,
@@ -70,7 +129,7 @@ async def run_screen_task(cfg, text: str, live: bool, emit: Emit,
 
     started = time.monotonic()
     result = error = None
-    capturer = monitor = executor = None
+    capturer = monitor = executor = elements = None
     try:
         if live and split_spec(cfg.provider)[0] == "fake":
             live = False
@@ -107,8 +166,12 @@ async def run_screen_task(cfg, text: str, live: bool, emit: Emit,
                 emit({"kind": "say", "text": line[6:-1]})
             emit({"kind": "log", "text": line[:400]})
 
+        import sys
+
+        if sys.platform == "win32":
+            elements = WindowsElements(capturer.ring)  # what is on screen, by name: read and count exactly
         brain = Brain(
-            provider=provider, decider=decider, ring=capturer.ring, executor=executor, gate=gate, clock=clock,
+            provider=provider, elements=elements, decider=decider, ring=capturer.ring, executor=executor, gate=gate, clock=clock,
             telemetry=tele, tasks=TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id, fresh=True),
             killswitch=killswitch, printer=printer, cursor=cursor_position, ax_chain=element_chain,
             config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
@@ -155,6 +218,8 @@ async def run_screen_task(cfg, text: str, live: bool, emit: Emit,
             monitor.stop()
         if capturer:
             await asyncio.to_thread(capturer.stop)
+        if elements:
+            elements.close()
         hold["killswitch"] = None
     return {
         "status": result.status if result else "error",
