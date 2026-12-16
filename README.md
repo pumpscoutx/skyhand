@@ -3,11 +3,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/download-0.2.2-fb6e1f?style=for-the-badge"></a>
+  <a href="https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe"><img alt="Download for Windows" src="https://img.shields.io/github/v/release/pumpscoutx/skyhand-app?label=download&color=fb6e1f&style=for-the-badge"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white">
   <img alt="macOS 14 or later" src="https://img.shields.io/badge/macOS-14%2B-111111?style=for-the-badge&logo=apple&logoColor=white">
   <img alt="Chrome, Edge and Brave" src="https://img.shields.io/badge/Chrome%20%C2%B7%20Edge%20%C2%B7%20Brave-extension-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge"></a>
+  <a href="https://x.com/naolgr"><img alt="Follow on X" src="https://img.shields.io/badge/follow-%40naolgr-000000?style=for-the-badge&logo=x&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -31,10 +32,10 @@
   <a href="#download"><b>Download</b></a> ·
   <a href="#use-the-plan-you-already-pay-for"><b>Use your plan</b></a> ·
   <a href="#how-fast-is-it"><b>Speed</b></a> ·
-  <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="#under-the-hood"><b>Under the hood</b></a> ·
   <a href="#privacy-and-control"><b>Privacy</b></a> ·
   <a href="docs/guide.md"><b>Guide</b></a> ·
-  <a href="#for-developers"><b>Build</b></a>
+  <a href="#contributing-and-releases"><b>Contribute</b></a>
 </p>
 
 # Your computer, by voice or text
@@ -44,6 +45,11 @@ Just say **"Hey Sky"** and what you want, the way you would ask a colleague: *"H
 *"Hey Sky, book the cheapest nonstop flight to Lisbon for two, window seats"*, *"Hey Sky, buy the cheapest headphones
 with express delivery"*. Skyhand starts while you are still talking, checks every step against the screen, and tells you when
 it's really done.
+
+> [!NOTE]
+> **New in 0.3:** Skyhand reads the window in front of it by name (no more guessing small icons from a screenshot),
+> you can keep talking or typing while it works and your words join the task, it ignores talk that isn't meant for
+> it, and the app now **updates itself**. [All changes ↓](#whats-new-in-03)
 
 ## See it work
 
@@ -61,10 +67,23 @@ that records what was booked: both runs were checked, and were right.
 |---|---|---|
 | **Windows 10 / 11** (x64) | [**SkyhandSetup.exe**](https://github.com/pumpscoutx/skyhand-app/releases/latest/download/SkyhandSetup.exe) | Per-user install, no admin prompt. Puts Skyhand on your desktop and starts listening for "Hey Sky". |
 | **macOS 14+** (Apple silicon) | Coming soon | Drag to Applications, then allow Screen Recording and Accessibility. |
-| **Chrome · Edge · Brave** | Installs with the app | Press <kbd>Alt</kbd>+<kbd>K</kbd> on any page. |
+| **Chrome · Edge · Brave** | From the app: Settings → Browser → **Set up** ([other ways](extension/README.md#install)) | Click the Skyhand icon for the listening pill, or press <kbd>Alt</kbd>+<kbd>K</kbd>. |
 
 > [!TIP]
 > No API key needed. Connect the **Claude** or **ChatGPT** plan you already pay for, in one click.
+> Once installed, Skyhand keeps itself up to date: new versions download in the background, are checked against
+> their published SHA-256, and install the next time it starts.
+
+## What's new in 0.3
+
+| | |
+|---|---|
+| **Reads the screen by name** | Every step on Windows now carries the window's controls through UI Automation: type, name, value and place. Asked "how many folders are on my desktop", it counts them from the list instead of squinting at a 1280-pixel screenshot, and it can click `#12` instead of guessing pixels. In the browser it reads the page's visible text, so a typing test is typed word for word. |
+| **Keep talking while it works** | Say or type more while Skyhand is busy (*"…and play the first one"*): your words join the running task and the plan changes at once. No more "already working, stop it first". |
+| **Knows when you're not talking to it** | Talking to someone beside you, a phone call, reading aloud, or *"look, it's opening YouTube"* is ignored, and more strictly while a task runs. |
+| **Faster, and never off-task** | Fewer wasted turns, real key presses for typing, done noticed in the same reply as the last step, and it never picks an old request back up. |
+| **Type in the pill** | Click the pill to type a request (<kbd>Enter</kbd> sends); click its logo for the full window. |
+| **Updates itself** | Verified background updates, an extension that updates with the app, and a cleaner Ask screen. |
 
 ## What makes it different
 
@@ -186,7 +205,17 @@ Use a free Gemini API key from Google AI Studio instead.
   this long one fully right 0 of 4 times, so pick a stronger model for long, many-step tasks.
 </details>
 
-## How it works
+## Under the hood
+
+Skyhand is a closed loop: **see → decide → act → check**, tuned so that each part starts before the previous one has
+finished.
+
+| Stage | What happens | Why it's fast |
+|---|---|---|
+| **See** | Only changed frames are kept (a change gate on a ring buffer). Each turn pairs the screenshot with a numbered element table: UI Automation on Windows, the DOM and visible text in the browser, Accessibility on the Mac. | The model reads names instead of pixels, so it needs fewer looks. |
+| **Decide** | One planner model writes plain command lines (`click #12`, `type "…"`, `press ctrl+s`). Quick yes/no questions (is the request complete? is this step done? did the screen change under the plan?) go to a separate decision model. | Commands stream: each line runs the moment it is complete. |
+| **Act** | A safety gate checks every command (right window in front? allowed? kill switch?), then real mouse and keyboard input, or DevTools input inside a browser tab. | No round trip per click. |
+| **Check** | "Done" is judged on a fresh screenshot by a second model before Skyhand says it's done. | Checked in the background while the next step runs. |
 
 ```mermaid
 flowchart LR
@@ -207,6 +236,9 @@ flowchart LR
 | Keys only go where it looked | ✓ | soon | per tab |
 | Works without moving your pointer | — | ✓ (Background mode) | ✓ |
 | Claude and ChatGPT plans | ✓ | ✓ | ✓ |
+| Reads controls by name (element table) | ✓ UI Automation | ✓ Accessibility | ✓ DOM and page text |
+| Add to a running task by voice or text | ✓ | — | ✓ |
+| Updates itself | ✓ | soon | with the app |
 | MCP server for other agents | ✓ | ✓ | — |
 
 ## Privacy and control
@@ -244,7 +276,7 @@ you touch them. The Mac app can also work inside an app without moving your poin
 the model understands.
 </details>
 
-## For developers
+## Contributing and releases
 
 ```bash
 git clone https://github.com/pumpscoutx/skyhand && cd skyhand
@@ -259,11 +291,17 @@ pytest                                            # offline: no network, no real
 |---|---|---|
 | Windows installer | `powershell -File packaging\windows\build.ps1` | `dist\SkyhandSetup-<version>.exe` |
 | Mac app and disk image | `app/scripts/bundle.sh` (on a Mac) | `app/build/Skyhand-<version>.dmg` |
-| Both, signed | push a `v*` tag | draft release ([workflow](.github/workflows/release.yml)) |
+| A release | push a `v*` tag | draft release with checksums ([workflow](.github/workflows/release.yml)) |
 | Release check | `python evals/run.py <model>` | pass or fail per task, with timings |
 
 Command line, browser mode, the MCP server, every model option and the command grammar are in the
 [guide](docs/guide.md). Design rules: [DESIGN.md](DESIGN.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**From pull request to everyone's computer.** Pull requests run the full test suite in CI. A maintainer tags a
+version; the release workflow builds and tests the Windows installer, the Mac disk image and the extension, and
+drafts a release with `SHA256SUMS.txt`. When the draft is published, every installed copy downloads it in the
+background, verifies the checksum and updates itself at its next start. Building a fork? Point its updater at your
+own releases with `SKYHAND_UPDATE_REPO=you/your-repo`.
 
 ## Roadmap
 
@@ -273,9 +311,16 @@ Command line, browser mode, the MCP server, every model option and the command g
 - [x] "Hey Sky" wake phrase, recognised on device
 - [ ] Mac download
 - [ ] Skyhand subscription, models included
+- [x] Automatic, verified updates
+- [x] Element tables on Windows (UI Automation)
 - [ ] Signed and notarized downloads
 - [ ] The extension on the Chrome Web Store
 - [ ] Listening widget and window checks on the Mac
+
+## Contact
+
+Questions, ideas or a demo you want to share: **[@naolgr on X](https://x.com/naolgr)**. Bugs and feature requests:
+[open an issue](https://github.com/pumpscoutx/skyhand/issues). Security reports: [SECURITY.md](SECURITY.md).
 
 ## License
 
@@ -283,6 +328,6 @@ Skyhand is open source under the [MIT License](LICENSE). It builds on open-sourc
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 <p align="center">
-  <img src="brand/icon-64.png" width="32" alt=""><br>
-  <sub><a href="https://pumpscoutx.github.io/skyhand-app/">Download</a> · <a href="docs/guide.md">Guide</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT License</a></sub>
+  <img src="brand/icon-clear-64.png" width="32" alt=""><br>
+  <sub><a href="https://pumpscoutx.github.io/skyhand-app/">Download</a> · <a href="docs/guide.md">Guide</a> · <a href="https://x.com/naolgr">X</a> · <a href="SECURITY.md">Security</a> · <a href="LICENSE">MIT License</a></sub>
 </p>
