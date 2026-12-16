@@ -75,3 +75,62 @@ def test_voice_state_reaches_the_extension():
         assert ws.sent[-1]["type"] == "voice.state" and ws.sent[-1]["listening"] is True
 
     asyncio.run(go())
+
+
+class FollowBrain(FakeBrain):
+    def __init__(self):
+        super().__init__()
+        self.followups = []
+        self.task = "open youtube"
+
+    def follow_up(self, text):
+        self.followups.append(text)
+
+
+def test_a_new_sentence_while_working_joins_the_task():
+    async def go():
+        link, ws = await _link()
+        link.task = asyncio.ensure_future(asyncio.sleep(1))
+        brain = FollowBrain()
+        link.brain = brain
+        link._voice_final("now play some music")  # not the sentence that started it
+        await asyncio.sleep(0.01)
+        assert brain.followups == ["now play some music"] and brain.updates == []
+        assert any(m.get("text") == "You added: “now play some music”" for m in ws.sent)
+        assert link._doing() == "open youtube"
+        link.task.cancel()
+
+    asyncio.run(go())
+
+
+def test_typed_follow_ups_join_wait_or_come_back_as_new_requests():
+    async def go():
+        link, ws = await _link()
+        await link.receive({"type": "task.followup", "text": "play the first one"})
+        assert ws.sent[-1] == {"type": "followup.late", "text": "play the first one"}  # nothing running
+        link.task = asyncio.ensure_future(asyncio.sleep(1))
+        await link.receive({"type": "task.followup", "text": "in a new tab"})
+        assert link._followups == ["in a new tab"]  # the task is still starting
+        link.brain = FollowBrain()
+        await link.receive({"type": "task.followup", "text": "louder"})
+        assert link.brain.followups == ["louder"]
+        link.task.cancel()
+
+    asyncio.run(go())
+
+
+def test_talk_not_meant_for_skyhand_is_ignored_more_strictly_while_it_works():
+    from skyhand.audio.voice import VoicePipeline
+    from skyhand.decide.fake import FakeDecider
+
+    async def judge(doing):
+        decider = FakeDecider({"addressed_to_agent": 0.55})
+        pipe = VoicePipeline(stt=None, decider=decider, context=lambda: doing)
+        pipe._fired = False  # (set when listening starts)
+        await pipe._finish_text("are you coming tonight", 0.0)
+        return pipe.events[-1].kind, decider.calls[-1]["text"]
+
+    kind, text = asyncio.run(judge("open youtube"))
+    assert kind == "ignored" and text.startswith("Task in progress: open youtube")
+    kind, text = asyncio.run(judge(""))
+    assert kind == "final" and text == "are you coming tonight"

@@ -179,7 +179,15 @@ class DesktopApp:
         if not text:
             raise ValueError("Tell Skyhand what to do first.")
         if self.runner and not self.runner.done():
-            raise ValueError("Skyhand is already working on something. Stop it first.")
+            # More for the task already running: it joins that task.
+            brain = self.hold.get("brain")
+            if brain is None:
+                raise ValueError("Skyhand is just starting. Say it again in a moment.")
+            brain.follow_up(text)
+            if self.task:
+                self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
+            self.broadcast()
+            return
         self.loop = asyncio.get_running_loop()
         self.task_by_voice = bool(by_voice)
         self.task = TaskState(text, live)
@@ -225,7 +233,7 @@ class DesktopApp:
             asyncio.ensure_future(self.voice.stop())
         self.voice = VoiceSession(self.cfg, self._voice_changed, self._voice_intent, self._voice_final,
                                   on_partial=self._voice_partial, muted=lambda: self.speaker.speaking,
-                                  wake=wake, direct=direct)
+                                  wake=wake, direct=direct, context=self._doing)
         self.voice.start()
         if self.prefs.get("speak_replies", True):
             self.speaker.warm()  # so the first spoken reply starts at once
@@ -290,6 +298,12 @@ class DesktopApp:
 
     def _busy(self) -> bool:
         return bool(self.runner and not self.runner.done())
+
+    def _doing(self) -> str:
+        """What the running task was asked ("" when idle), for judging what is said."""
+        if not self._busy():
+            return ""
+        return getattr(self.hold.get("brain"), "task", "") or (self.task.d.get("text", "") if self.task else "")
 
     def _voice_intent(self, text: str) -> None:
         """The words so far are already a complete request: start now."""

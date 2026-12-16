@@ -149,7 +149,7 @@ class VoiceSession:
     def __init__(self, cfg: Config, on_change: Callable[[dict], None],
                  on_intent: Callable[[str], None], on_final: Callable[[str], None], chunks=None,
                  on_partial: Callable[[str], None] | None = None, muted: Callable[[], bool] | None = None,
-                 wake: bool = False, direct: bool = True):
+                 wake: bool = False, direct: bool = True, context: Callable[[], str] | None = None):
         from ..audio.wake import WakeGate
 
         # wake: also listen for "Hey Sky" in the background. direct: everything said is a request
@@ -157,6 +157,7 @@ class VoiceSession:
         self.wake = wake
         self.gate = WakeGate(direct=direct or not wake, on_wake=self._woke) if wake else None
         self.muted = muted  # () -> True while Skyhand speaks: the mic hears silence then
+        self.context = context  # () -> what Skyhand is doing now ("" when idle)
         self.cfg = cfg
         self.on_change = on_change
         self.on_intent = on_intent
@@ -270,7 +271,8 @@ class VoiceSession:
             self.on_final(text)
 
         pipe = VoicePipeline(stt, decider, partial_every_s=PARTIAL_EVERY_S, min_words_for_intent=MIN_WORDS,
-                             on_intent=on_intent, on_final=on_final, on_partial=on_partial, gate=self.gate)
+                             on_intent=on_intent, on_final=on_final, on_partial=on_partial, gate=self.gate,
+                             context=self.context)
         # Open the connections now, so the first words you say don't wait for a handshake.
         from ..providers._http import prewarm
 

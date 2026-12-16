@@ -232,6 +232,23 @@ class Brain:
         if final:
             self.speech_over()
 
+    def follow_up(self, text: str) -> None:
+        """The user added to the request while it runs (typed, or said as a new sentence).
+
+        It joins this task rather than waiting for it to end: the turn in flight is
+        cut short so the next one plans with the new words, and "done" is judged on
+        everything asked so far."""
+        text = " ".join(str(text).split())[:2000]
+        if not text:
+            return
+        self.transcript.append(text)
+        self.task = f"{getattr(self, 'task', '') or ''}\nThen (added while you worked): {text}".strip()
+        self.feedback.append(
+            f"The user added to the request while you were working: {text!r}. Do it as part of this task; "
+            "if it changes or cancels what you were doing, follow the newest words.")
+        self._done_summary = None  # a done claimed before these words doesn't cover them
+        self.interrupt("follow_up")
+
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
             return None

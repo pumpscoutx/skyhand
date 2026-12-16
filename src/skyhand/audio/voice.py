@@ -111,6 +111,9 @@ class VoicePipeline:
     on_final: Callable[[str], Awaitable[None] | None] | None = None
     on_partial: Callable[[str], Awaitable[None] | None] | None = None  # the words so far, for display
     gate: WakeGate | None = None  # "Hey Sky": which words are a request (None: all of them)
+    # What the assistant is doing now ("" when idle): judging "now the second one"
+    # needs it, and while a task runs the bar for "talking to me" is higher.
+    context: Callable[[], str] | None = None
 
     def _begin(self) -> None:
         if self.gate is not None:
@@ -132,13 +135,21 @@ class VoicePipeline:
         questions = [dq.addressed_to_agent()]
         if partial:
             questions.append(INTENT_COMPLETE)
+        doing = self._doing()
+        prompt = f"Task in progress: {doing}\nTranscript: {text}" if doing else text
         t0 = time.perf_counter()
         try:
-            answers = await asyncio.wait_for(self.decider.decide(questions, text=text), 5.0)
+            answers = await asyncio.wait_for(self.decider.decide(questions, text=prompt), 5.0)
             probs = [a.probability for a in answers if a.probability is not None]
             return (min(probs) if probs else None), (time.perf_counter() - t0) * 1000
         except Exception:
             return None, (time.perf_counter() - t0) * 1000
+
+    def _doing(self) -> str:
+        try:
+            return " ".join(str(self.context() or "").split())[:400] if self.context else ""
+        except Exception:
+            return ""
 
     async def _emit(self, cb, text: str) -> None:
         if cb is None:
@@ -251,7 +262,9 @@ class VoicePipeline:
                 return
         fired = self._fired
         p, dms = (1.0, 0.0) if (fired or woken) else await self._addressed(text)
-        kind = "final" if (p is None or p >= 0.5) else "ignored"
+        # While a task runs, more of what is said nearby is not for the assistant.
+        bar = 0.6 if self._doing() else 0.5
+        kind = "final" if (p is None or p >= bar) else "ignored"
         self.events.append(VoiceEvent(kind, text, time.monotonic() - start, p, stt_ms, dms))
         if kind == "final":
             if not self._fired:

@@ -74,9 +74,16 @@ def addressed_to_agent() -> Question:
         name="addressed_to_agent",
         kind="predicate",
         instructions=(
-            "Is this transcript chunk a request or instruction addressed to the computer "
-            "assistant (as opposed to background talk, a phone call, or the user talking "
-            "to someone else)?"
+            "Is the speaker talking TO the computer assistant (Skyhand): giving it a request, "
+            "an instruction, a correction or a follow-up? Yes: \"open YouTube\", \"play some music\", "
+            "\"now the second one\", \"no, the other tab\", \"stop\", \"make it louder\". "
+            "No: talking to another person in the room or on a call (\"are you coming tonight?\", "
+            "\"pass me that\"), thinking out loud, reading text aloud, remarks about what the "
+            "assistant is doing (\"look, it's opening YouTube\", \"wow, that was fast\"), or TV, "
+            "video, music and other background audio. When a task is in progress (given above "
+            "the transcript), a follow-up about that task counts as yes; unrelated chatter does not. "
+            "When unsure, answer no: acting on words not meant for the assistant is worse than "
+            "asking the user to repeat."
         ),
     )
 

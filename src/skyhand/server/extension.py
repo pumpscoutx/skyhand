@@ -218,6 +218,7 @@ class ExtensionLink:
         self.brain = None
         self.voice_started: str | None = None  # the words a voice task started on
         self._pending_utterance: tuple[str, bool] | None = None
+        self._followups: list[str] = []  # added while the task was still starting
 
     # ------------------------------------------------------------ sending
     async def send(self, **msg) -> None:
@@ -304,6 +305,18 @@ class ExtensionLink:
                 await self.voice.stop()
             if self.brain is not None:
                 self.brain.speech_over()
+        elif kind == "task.followup":
+            # More for the running task (typed or said while it works): it joins the
+            # task. If the task just ended, the browser starts it as a new request.
+            text = str(msg.get("text") or "").strip()[:2000]
+            if not text:
+                raise ValueError("empty follow-up")
+            if not self._busy():
+                await self.send(type="followup.late", text=text)
+            elif self.brain is None:
+                self._followups.append(text)
+            else:
+                self._add_followup(text)
         elif kind == "task.start":
             if self.task and not self.task.done():
                 await self.send(type="error", message="a task is already running; stop it first")
@@ -334,11 +347,21 @@ class ExtensionLink:
         if self.voice and self.voice.active:
             return
         self.voice = VoiceSession(self.cfg, self._voice_changed, self._voice_intent, self._voice_final,
-                                  on_partial=self._voice_partial)
+                                  on_partial=self._voice_partial, context=self._doing)
         self.voice.start()
 
     def _busy(self) -> bool:
         return bool(self.task and not self.task.done())
+
+    def _doing(self) -> str:
+        """What the running task was asked to do ("" when idle), for judging what is said."""
+        if not self._busy():
+            return ""
+        return (getattr(self.brain, "task", "") or "") if self.brain is not None else "starting a task"
+
+    def _add_followup(self, text: str) -> None:
+        self.brain.follow_up(text)
+        self.emit({"kind": "note", "text": f"You added: “{text}”"})
 
     def _voice_changed(self, state: dict) -> None:
         asyncio.ensure_future(self.send(type="voice.state", **state))
@@ -365,9 +388,16 @@ class ExtensionLink:
             self._correct(text, final=False)
 
     def _voice_final(self, text: str) -> None:
-        if self.voice_started is not None or self._busy():
+        if self.voice_started is not None:
             self.voice_started = None
-            self._correct(text, final=True)  # never run the same request twice
+            self._correct(text, final=True)  # the sentence that started the task: never run it twice
+            return
+        if self._busy():
+            # A new sentence while it works: it adds to the task (never replaces it).
+            if self.brain is None:
+                self._followups.append(text)
+            else:
+                self._add_followup(text)
             return
         asyncio.ensure_future(self.send(type="voice.intent", text=text))
 
@@ -466,6 +496,9 @@ class ExtensionLink:
                 self._pending_utterance = None
                 brain.task_from_partial = True
                 brain.add_utterance(said, final=final)
+            for added in self._followups:  # sent while the task was starting
+                text += f"\nThen (added while you worked): {added}"
+            self._followups = []
             result = await brain.run(text)
         except asyncio.CancelledError:
             error = "cancelled"
@@ -477,6 +510,7 @@ class ExtensionLink:
             self.killswitch = None
             self.brain = None
             self._pending_utterance = None
+            self._followups = []
             await self.send(
                 type="task.done",
                 status=result.status if result else "error",

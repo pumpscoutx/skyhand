@@ -298,3 +298,13 @@ def test_a_task_left_active_by_an_earlier_run_never_replaces_the_request():
     assert brain.tasks.active().title == "play this game"
     context = provider.calls[0]["messages"][1].content
     assert "[active] play this game" in context and "[queued] open spotify" in context
+
+
+def test_a_follow_up_joins_the_running_task_and_replans_at_once():
+    brain, *_ = make('done "x"\n')
+    brain.task = "open youtube"
+    brain._done_summary = "opened"
+    brain.follow_up("  and play some   music ")
+    assert brain.task == "open youtube\nThen (added while you worked): and play some music"
+    assert brain._done_summary is None and brain.interrupted.is_set()
+    assert "and play some music" in brain.feedback[-1] and brain.transcript[-1] == "and play some music"
