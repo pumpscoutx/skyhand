@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" class="sp">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skyhand</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body class="sp">
+  <header class="sp-head">
+    <div class="sp-brand">
+      <img class="sp-logo" src="../icons/icon-64.png" alt="">
+      <span class="sp-name">Skyhand</span>
+      <span class="sp-status" data-state="offline" role="status"><i></i><span class="sp-status-text sr-only">Offline</span></span>
+    </div>
+    <div class="sp-head-actions">
+      <button class="sp-icon sp-new" type="button" title="New conversation" aria-label="New conversation">
+        <svg viewBox="0 0 24 24"><path d="M12 20h8"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+      </button>
+      <div class="sp-menu-wrap">
+        <button class="sp-icon sp-menu-btn" type="button" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>
+        </button>
+        <div class="sp-menu" role="menu" hidden>
+          <button role="menuitem" type="button" data-go="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>History</button>
+          <button role="menuitem" type="button" data-go="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</button>
+          <button role="menuitem" type="button" class="sp-palette"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12 15h5"/></svg><span>Command bar on this page</span><kbd class="shortcut-key"></kbd></button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="sp-main">
+    <!-- Conversation -->
+    <section class="sp-chat" data-view="chat">
+      <div class="sp-scroll">
+        <div class="sp-thread" role="log" aria-live="polite" aria-label="Conversation"></div>
+      </div>
+
+      <div class="sp-dock">
+        <button class="sp-jump" type="button" aria-label="Scroll to the latest message" hidden>
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+        </button>
+        <div class="sp-notice" hidden><span class="sp-notice-text"></span><button class="sp-notice-act" type="button" hidden></button></div>
+        <div class="sp-voice" data-state="idle" hidden>
+          <canvas class="sp-wave" aria-hidden="true"></canvas>
+          <div class="sp-voice-body">
+            <span class="sp-voice-label"></span>
+            <p class="sp-voice-text"></p>
+          </div>
+          <button class="sp-voice-done" type="button">Done</button>
+        </div>
+        <form class="sp-composer" autocomplete="off">
+          <div class="sp-files" hidden></div>
+          <label class="sr-only" for="sp-input">Message Skyhand</label>
+          <textarea id="sp-input" class="sp-input" rows="1" placeholder="Message Skyhand..."></textarea>
+          <div class="sp-row">
+            <button class="sp-tool sp-attach" type="button" title="Attach images or text files" aria-label="Attach files">
+              <svg viewBox="0 0 24 24"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>
+            </button>
+            <input class="sp-file-input" type="file" multiple hidden
+                   accept="image/*,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.log,.yaml,.yml,.ini,.toml,.js,.ts,.tsx,.jsx,.py,.css,.sql,.sh">
+            <span class="sp-mode" hidden title="Preview: Skyhand plans every step and clicks nothing. Change it in Settings.">Preview</span>
+            <span class="sp-spacer"></span>
+            <button class="sp-tool sp-mic" type="button" aria-pressed="false" title="Talk to Skyhand" aria-label="Talk to Skyhand">
+              <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
+            <button class="sp-send" type="submit" aria-label="Send" title="Send (Enter)">
+              <svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              <svg class="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- History -->
+    <section class="sp-page" data-view="history" hidden>
+      <div class="sp-page-head">
+        <button class="sp-icon sp-back" type="button" aria-label="Back to the conversation"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <h2>History</h2>
+        <button class="link clear" type="button" hidden>Clear</button>
+      </div>
+      <div class="sp-page-body">
+        <p class="history-empty muted">Everything you ask shows up here, with every step.</p>
+        <ul class="history-list"></ul>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="sp-page" data-view="settings" hidden>
+      <div class="sp-page-head">
+        <button class="sp-icon sp-back" type="button" aria-label="Back to the conversation"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <h2>Settings</h2>
+      </div>
+      <div class="sp-page-body">
+        <div class="models-root"></div>
+
+        <div class="card group">
+          <h3>Connection</h3>
+          <div class="row"><span class="pair-status" data-state="offline"></span><button class="link reconnect" type="button">Reconnect</button></div>
+          <details class="advanced">
+            <summary>Advanced: pair by hand or use another computer</summary>
+            <p class="muted">The Skyhand app connects this extension by itself. Without it, run <code>skyhand serve</code> and paste the pairing code it prints. To use Skyhand running on another computer, enter its address (use <code>wss://</code> across a network).</p>
+            <label class="field"><span>Pairing code</span><input class="set-token" type="password" autocomplete="off" spellcheck="false"></label>
+            <label class="field"><span>Skyhand address</span><input class="set-url" spellcheck="false"></label>
+            <div class="row tight"><button class="btn primary pair-save" type="button">Save and connect</button></div>
+          </details>
+        </div>
+
+        <div class="card group">
+          <h3>Behaviour</h3>
+          <div class="setting"><div><b>Mode</b><span class="muted">Preview shows the plan and clicks nothing.</span></div>
+            <div class="seg set-mode"><button data-mode="live" type="button">Act</button><button data-mode="preview" type="button">Preview</button></div></div>
+          <div class="setting"><div><b>Read replies aloud</b><span class="muted">When you asked by voice.</span></div>
+            <label class="switch"><input type="checkbox" class="set-speak"><i></i></label></div>
+          <div class="setting"><div><b>Show Skyhand's cursor</b></div>
+            <label class="switch"><input type="checkbox" class="set-cursor"><i></i></label></div>
+          <div class="setting"><div><b>Progress card position</b></div>
+            <div class="corners"><button class="corner" data-corner="tl" title="Top left" type="button"></button><button class="corner" data-corner="tr" title="Top right" type="button"></button><button class="corner" data-corner="bl" title="Bottom left" type="button"></button><button class="corner" data-corner="br" title="Bottom right" type="button"></button></div></div>
+          <div class="setting"><div><b>Appearance</b></div>
+            <div class="seg set-theme"><button data-theme="auto" type="button">Auto</button><button data-theme="light" type="button">Light</button><button data-theme="dark" type="button">Dark</button></div></div>
+        </div>
+
+        <div class="card group">
+          <h3>Keyboard</h3>
+          <div class="setting"><div><b>Command bar</b></div>
+            <div class="row tight"><kbd class="shortcut-key"></kbd><button class="link shortcut-change" type="button">Change</button></div></div>
+          <p class="muted small">Enter sends, Shift+Enter adds a line. Esc twice on the page stops Skyhand.</p>
+        </div>
+        <p class="version muted center"></p>
+      </div>
+    </section>
+  </main>
+
+  <div class="sp-drop" hidden><div><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Drop images or text files</div></div>
+  <div class="toast"></div>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

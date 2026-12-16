@@ -1,0 +1,560 @@
+// Skyhand background worker.
+//
+// - Keeps one WebSocket to the local brain. It finds and pairs with it by
+//   itself through the "ai.skyhand.brain" native host (installed by
+//   `skyhand setup` or the Skyhand app), which also starts the brain when it
+//   is not running. A pairing code pasted in Settings still works.
+// - Relays the brain's DevTools calls to the task's tab with chrome.debugger.
+//   Target.* calls are answered here from chrome.tabs, so the brain can follow
+//   new tabs the page opens.
+// - Owns the task state that the command bar, progress card, cursor, popup
+//   and side panel all render.
+
+import { describeStep } from "./ui/format.js";
+
+const DEFAULTS = {
+  brainUrl: "ws://127.0.0.1:8765/v1/extension",
+  token: "",
+  mode: "live", // live | preview
+  hudCorner: "br", // tl | tr | bl | br
+  cursor: true,
+  theme: "auto", // auto | light | dark
+};
+// Only the events the brain listens to; the rest would be noise on the wire.
+const FORWARD_EVENTS = new Set([
+  "Page.domContentEventFired",
+  "Page.navigatedWithinDocument",
+  "Page.frameNavigated",
+  "Runtime.executionContextsCleared",
+]);
+const MAX_HISTORY = 60;
+
+let settings = { ...DEFAULTS };
+let history = [];
+let threadStart = 0; // the side panel's conversation: finished tasks since this time
+let ws = null;
+let conn = "offline"; // offline | connecting | connected | unpaired
+let connError = "";
+let provider = "";
+let model = null; // { name, model, ready, ... } from the brain
+let auto = "unknown"; // native host: unknown | yes | no
+const NATIVE_HOST = "ai.skyhand.brain";
+let task = null;
+let voice = null; // { listening, level, text, final, error } while the mic is on
+let log = [];
+let discover = false;
+let backoff = 1000;
+let reconnectTimer = null;
+const attached = new Set();
+const ports = new Set();
+const ready = init();
+
+async function init() {
+  const stored = await chrome.storage.local.get(["settings", "history", "threadStart"]);
+  settings = { ...DEFAULTS, ...(stored.settings || {}) };
+  history = stored.history || [];
+  threadStart = stored.threadStart || 0;
+  connect();
+}
+
+// ------------------------------------------------------------------ brain link
+// Ask the native host for the brain's address and code, starting the brain if needed.
+async function discoverBrain() {
+  try {
+    const r = await chrome.runtime.sendNativeMessage(NATIVE_HOST, { type: "connect" });
+    if (r && r.type === "connect.ok" && r.url && r.token) {
+      auto = "yes";
+      if (r.url !== settings.brainUrl || r.token !== settings.token) {
+        settings = { ...settings, brainUrl: r.url, token: r.token };
+        await chrome.storage.local.set({ settings });
+      }
+      return true;
+    }
+    auto = "no";
+    if (r && r.error) connError = r.error;
+  } catch {
+    auto = "no"; // host not installed: the manual pairing code path
+  }
+  return false;
+}
+
+async function connect() {
+  clearTimeout(reconnectTimer);
+  if (ws) return;
+  if (!settings.token || auto !== "no") {
+    setConn("connecting", "");
+    await discoverBrain();
+    if (ws) return;
+  }
+  if (!settings.token) {
+    setConn("unpaired", auto === "no" ? "Install the Skyhand app (or run `skyhand setup`) to connect automatically, or paste the pairing code from `skyhand serve`." : connError);
+    return;
+  }
+  setConn("connecting", "");
+  let sock;
+  try {
+    sock = new WebSocket(settings.brainUrl);
+  } catch (e) {
+    setConn("offline", String(e.message || e));
+    return;
+  }
+  ws = sock;
+  sock.onopen = () => sock.send(JSON.stringify({ type: "hello", token: settings.token, version: chrome.runtime.getManifest().version }));
+  sock.onmessage = (ev) => onBrainMessage(JSON.parse(ev.data));
+  sock.onclose = (ev) => {
+    if (ws !== sock) return;
+    ws = null;
+    if (task && !task.endedAt) finishTask({ status: "error", error: "lost the connection to the brain" });
+    if (ev.code === 1008 && /pairing/i.test(ev.reason)) {
+      if (auto === "yes") {
+        // The code changed (new install): ask the host again.
+        settings = { ...settings, token: "" };
+        reconnectTimer = setTimeout(connect, 500);
+        return;
+      }
+      setConn("unpaired", ev.reason);
+      return;
+    }
+    setConn("offline", conn === "connected" ? "Skyhand stopped." : auto === "yes" ? "Starting Skyhand…" : "Start Skyhand (the app, or `skyhand serve`).");
+    reconnectTimer = setTimeout(connect, backoff);
+    backoff = Math.min(backoff * 2, 15000);
+  };
+}
+
+function send(msg) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+// An open socket with traffic keeps a Manifest V3 worker alive.
+setInterval(() => send({ type: "ping" }), 20000);
+
+function setConn(state, error) {
+  conn = state;
+  if (state !== "connected") voice = null;
+  connError = error || "";
+  broadcast();
+}
+
+async function onBrainMessage(msg) {
+  switch (msg.type) {
+    case "hello.ok":
+      backoff = 1000;
+      provider = msg.provider || "";
+      model = msg.model || null;
+      setConn("connected", "");
+      break;
+    case "models.state":
+    case "models.tested":
+    case "models.saved":
+    case "models.signin":
+    case "models.error":
+    case "models.signed_in":
+      if (msg.current) {
+        model = msg.current;
+        provider = msg.current.spec;
+      }
+      if (msg.type === "models.signed_in" || msg.type === "models.saved") send({ type: "models.state", rid: "bg" });
+      for (const p of ports) if (p.kind === "ui") p.port.postMessage(msg);
+      if (msg.type === "models.saved" || msg.type === "models.state") broadcast();
+      break;
+    case "cdp.call":
+      handleCdp(msg);
+      break;
+    case "task.event":
+      if (task) applyEvent(msg);
+      break;
+    case "confirm.request":
+      if (task) {
+        task.confirm = { id: msg.id, text: describeStep(msg.text).label, raw: msg.text, reason: friendlyReason(msg.reason), timeoutS: msg.timeout_s, at: Date.now() };
+        task.phase = "Waiting for your OK";
+        broadcast();
+      }
+      break;
+    case "confirm.closed":
+      if (task && task.confirm && task.confirm.id === msg.id) {
+        task.confirm = null;
+        task.phase = "Continuing";
+        broadcast();
+      }
+      break;
+    case "task.done":
+      finishTask(msg);
+      break;
+    case "voice.state": {
+      const { type, ...v } = msg;
+      voice = v.listening || v.error ? v : null;
+      broadcast();
+      break;
+    }
+    case "voice.intent":
+      // The words so far are a complete request: start now, on the tab you are looking at.
+      if (!task || task.endedAt) startTask({ text: msg.text, tabId: await activeTabId(), voice: true });
+      break;
+    case "error":
+      toast(msg.message);
+      if (task && task.status === "starting") finishTask({ status: "error", error: msg.message });
+      break;
+  }
+}
+
+// The safety gate's reasons are terse ("risk 1.00 >= 0.6"); say why in words.
+function friendlyReason(reason) {
+  const r = String(reason || "");
+  if (/^risk /.test(r)) return "This step could have effects you may not want, so Skyhand asks first.";
+  if (/irreversible key combo/.test(r)) return "This shortcut can't easily be undone.";
+  if (/clipboard/.test(r)) return "This pastes whatever is on your clipboard.";
+  if (/held input|hold mouse|persistent input|drag/.test(r)) return "This holds a key or button down.";
+  return r;
+}
+
+// ------------------------------------------------------------- DevTools relay
+function targetInfo(tab) {
+  return { targetId: String(tab.id), type: "page", title: tab.title || "", url: tab.url || "", attached: attached.has(tab.id), openerId: tab.openerTabId != null ? String(tab.openerTabId) : undefined };
+}
+
+async function attach(tabId) {
+  if (attached.has(tabId)) return;
+  await chrome.debugger.attach({ tabId }, "1.3");
+  attached.add(tabId);
+}
+
+async function handleCdp({ id, method, params, sessionId }) {
+  try {
+    let result = {};
+    switch (method) {
+      case "Target.setDiscoverTargets":
+        discover = !!(params && params.discover);
+        break;
+      case "Target.getTargets": {
+        const tabs = await chrome.tabs.query({});
+        result = { targetInfos: tabs.filter((t) => /^(https?:|about:blank)/.test(t.url || "about:blank")).map(targetInfo) };
+        break;
+      }
+      case "Target.attachToTarget": {
+        const tabId = Number(params.targetId);
+        await attach(tabId);
+        if (task && !task.endedAt) task.tabId = tabId; // the cursor and card follow the agent
+        broadcast();
+        result = { sessionId: `tab:${tabId}` };
+        break;
+      }
+      case "Target.activateTarget":
+        await chrome.tabs.update(Number(params.targetId), { active: true });
+        break;
+      case "Target.createTarget": {
+        const tab = await chrome.tabs.create({ url: params.url || "about:blank", active: true });
+        result = { targetId: String(tab.id) };
+        break;
+      }
+      default:
+        if (!sessionId || !sessionId.startsWith("tab:")) throw new Error(`${method} is not available from the extension`);
+        result = (await chrome.debugger.sendCommand({ tabId: Number(sessionId.slice(4)) }, method, params || {})) || {};
+    }
+    send({ type: "cdp.result", id, result });
+  } catch (e) {
+    let error = String((e && e.message) || e);
+    if (/another debugger/i.test(error)) error = "DevTools is open on this tab; close it so Skyhand can act";
+    send({ type: "cdp.result", id, error });
+  }
+}
+
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  if (source.tabId != null && FORWARD_EVENTS.has(method)) send({ type: "cdp.event", method, params, sessionId: `tab:${source.tabId}` });
+});
+
+chrome.debugger.onDetach.addListener((source, reason) => {
+  attached.delete(source.tabId);
+  // The user clicked "Cancel" on Chrome's "is debugging this browser" bar.
+  if (reason === "canceled_by_user" && task && !task.endedAt) stopTask("You cancelled debugging");
+});
+
+chrome.tabs.onCreated.addListener((tab) => {
+  if (discover) send({ type: "cdp.event", method: "Target.targetCreated", params: { targetInfo: targetInfo(tab) } });
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  attached.delete(tabId);
+  if (discover) send({ type: "cdp.event", method: "Target.targetDestroyed", params: { targetId: String(tabId) } });
+});
+
+async function detachAll() {
+  for (const tabId of [...attached]) {
+    attached.delete(tabId);
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch {}
+  }
+}
+
+// ----------------------------------------------------------------------- tasks
+// What the model should know about earlier turns of this conversation.
+function threadContext() {
+  return thread().slice(-4).map((h) => ({ text: h.text, reply: (h.says && h.says.length ? h.says.join(" ") : "") || h.summary || h.error || "" }));
+}
+
+function thread() {
+  return history.filter((h) => h.at >= threadStart).slice(0, 30).reverse();
+}
+
+async function startTask({ text, tabId, live, attachments = [], voice: byVoice = false }) {
+  await ready;
+  text = (text || "").trim();
+  if (!text) return toast("Say what you want done.");
+  if (conn !== "connected") return toast(conn === "unpaired" ? "Connect Skyhand first: open Settings." : "Skyhand isn't running. Start the Skyhand app (or `skyhand serve`).");
+  if (model && !model.ready) return toast(`Connect a model first: Settings → Model (${model.name} needs a key).`);
+  if (task && !task.endedAt) return toast("Skyhand is already working. Stop it first.");
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || !/^https?:/.test(tab.url || "")) return toast("Skyhand works on web pages (http or https). Open a site first.");
+  const files = attachments.map(({ name, kind, thumb }) => ({ name, kind, thumb: thumb || "" }));
+  task = { id: Date.now(), text, tabId, live: live ?? settings.mode === "live", status: "starting", phase: "Starting", steps: [], says: [], startedAt: Date.now(), turn: 0, confirm: null, files, voice: byVoice };
+  log = [];
+  broadcast();
+  send({ type: "task.start", text, tabId, live: task.live, context: threadContext(),
+         attachments: attachments.map(({ name, kind, data, text: body }) => ({ name, kind, data, text: body })) });
+}
+
+function stopTask(reason) {
+  if (!task || task.endedAt) return;
+  task.phase = reason || "Stopping";
+  send({ type: "task.stop" });
+  if (task.confirm) {
+    send({ type: "confirm.reply", id: task.confirm.id, ok: false });
+    task.confirm = null;
+  }
+  broadcast();
+}
+
+function applyEvent(ev) {
+  switch (ev.kind) {
+    case "started":
+      task.status = "running";
+      task.provider = ev.provider;
+      task.live = ev.live;
+      task.phase = "Looking at the page";
+      break;
+    case "thinking":
+      task.status = "thinking";
+      task.turn = ev.turn;
+      task.phase = ev.turn > 1 ? "Checking the result" : "Looking at the page";
+      break;
+    case "action": {
+      const d = describeStep(ev.text, ev.verb);
+      const step = { id: ev.id, kind: "action", verb: ev.verb, icon: d.icon, label: d.label, detail: d.detail, x: ev.x, y: ev.y, rect: ev.rect, status: "running", at: Date.now() };
+      const i = task.steps.findIndex((s) => s.kind === "action" && s.id === ev.id);
+      if (i >= 0) task.steps[i] = { ...task.steps[i], ...step };
+      else task.steps.push(step);
+      task.status = "acting";
+      task.phase = d.label;
+      task.cursor = ev.x != null ? { x: ev.x, y: ev.y, rect: ev.rect || null, verb: ev.verb, detail: d.detail, seq: ev.id } : task.cursor;
+      break;
+    }
+    case "action.done": {
+      const s = task.steps.find((x) => x.kind === "action" && x.id === ev.id);
+      if (s) {
+        s.status = ev.error ? "error" : "done";
+        s.error = ev.error || undefined;
+        s.ms = Date.now() - s.at;
+      }
+      break;
+    }
+    case "say":
+      task.says.push(ev.text);
+      task.steps.push({ kind: "say", label: ev.text, at: Date.now() });
+      break;
+    case "note":
+      task.steps.push({ kind: "note", label: ev.text, at: Date.now() });
+      break;
+    case "log":
+      log.push(ev.text);
+      if (log.length > 400) log.shift();
+      for (const p of ports) if (p.kind === "ui") p.port.postMessage({ type: "log", text: ev.text });
+      return;
+  }
+  broadcast();
+}
+
+async function finishTask(msg) {
+  if (!task) return;
+  task.endedAt = Date.now();
+  task.status = msg.status === "done" || msg.status === "unverified" ? "done" : msg.status === "stopped" ? "stopped" : "error";
+  task.summary = msg.summary || "";
+  task.error = msg.error || "";
+  task.ms = msg.ms || task.endedAt - task.startedAt;
+  task.phase = task.status === "done" ? "Done" : task.status === "stopped" ? "Stopped"
+    : { blocked: "Not done: steps weren't approved", max_turns: "Not finished: ran out of steps", timeout: "Not finished: took too long" }[msg.status] || "Something went wrong";
+  task.confirm = null;
+  for (const s of task.steps) if (s.status === "running") s.status = task.status === "done" ? "done" : "error";
+  history.unshift({ id: task.id, text: task.text, status: task.status, summary: task.summary, error: task.error, ms: task.ms, live: task.live, at: task.startedAt,
+    says: (task.says || []).slice(0, 20), files: task.files || [], voice: !!task.voice, phase: task.phase, steps: task.steps.slice(0, 80).map(({ kind, icon, label, status, error }) => ({ kind, icon, label, status, error })) });
+  history = history.slice(0, MAX_HISTORY);
+  chrome.storage.local.set({ history });
+  broadcast();
+  await detachAll();
+}
+
+// ------------------------------------------------------------------- UI wiring
+function snapshot() {
+  return {
+    type: "state",
+    conn,
+    connError,
+    provider,
+    model,
+    auto,
+    settings: { ...settings, token: settings.token ? "set" : "" },
+    task,
+    voice,
+    thread: thread(),
+    recent: [...new Set(history.map((h) => h.text))].slice(0, 6),
+  };
+}
+
+function broadcast() {
+  const s = snapshot();
+  for (const p of ports) {
+    try {
+      p.port.postMessage(s);
+    } catch {}
+  }
+}
+
+function toast(text) {
+  for (const p of ports) {
+    try {
+      p.port.postMessage({ type: "toast", text });
+    } catch {}
+  }
+}
+
+chrome.runtime.onConnect.addListener(async (port) => {
+  await ready;
+  const entry = { port, kind: port.name === "overlay" ? "overlay" : "ui", tabId: port.sender && port.sender.tab ? port.sender.tab.id : null };
+  ports.add(entry);
+  port.onDisconnect.addListener(() => ports.delete(entry));
+  port.onMessage.addListener((m) => onUiMessage(m, entry));
+  port.postMessage({ ...snapshot(), tabId: entry.tabId });
+  if (entry.kind === "ui") port.postMessage({ type: "log.all", lines: log });
+});
+
+async function activeTabId() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab ? tab.id : null;
+}
+
+async function onUiMessage(m, from) {
+  switch (m.type) {
+    case "task.start":
+      startTask({ text: m.text, live: m.live, attachments: Array.isArray(m.attachments) ? m.attachments.slice(0, 8) : [],
+                  tabId: from.tabId ?? (await activeTabId()) });
+      break;
+    case "thread.new":
+      threadStart = Date.now();
+      await chrome.storage.local.set({ threadStart });
+      broadcast();
+      break;
+    case "task.stop":
+      stopTask();
+      break;
+    case "voice.start":
+      if (conn !== "connected") toast("Skyhand isn't running. Start the Skyhand app.");
+      else send({ type: "voice.start" });
+      break;
+    case "voice.stop":
+      send({ type: "voice.stop" });
+      break;
+    case "confirm.reply":
+      if (task && task.confirm && task.confirm.id === m.id) {
+        send({ type: "confirm.reply", id: m.id, ok: !!m.ok });
+        task.confirm = null;
+        broadcast();
+      }
+      break;
+    case "settings.set": {
+      const next = { ...settings, ...m.values };
+      const relink = next.token !== settings.token || next.brainUrl !== settings.brainUrl;
+      settings = next;
+      await chrome.storage.local.set({ settings });
+      if (relink) {
+        if (ws) {
+          const old = ws;
+          ws = null;
+          old.close();
+        }
+        backoff = 1000;
+        connect();
+      }
+      broadcast();
+      break;
+    }
+    case "reconnect":
+      backoff = 1000;
+      auto = "unknown";
+      connect();
+      break;
+    case "open.url":
+      if (/^https:\/\//.test(m.url)) chrome.tabs.create({ url: m.url });
+      break;
+    default:
+      if (String(m.type).startsWith("models.")) {
+        if (conn !== "connected") {
+          from.port.postMessage({ type: "models.error", rid: m.rid, message: "Skyhand isn't running yet. Start it, then try again." });
+        } else {
+          send(m);
+        }
+      }
+      break;
+    case "history.get":
+      from.port.postMessage({ type: "history", items: history });
+      break;
+    case "history.clear":
+      history = [];
+      await chrome.storage.local.set({ history });
+      from.port.postMessage({ type: "history", items: history });
+      broadcast();
+      break;
+    case "palette.open": {
+      const tabId = await activeTabId();
+      if (!openPalette(tabId)) toast("The command bar works on web pages. Use the box here instead.");
+      break;
+    }
+    case "panel.open":
+      try {
+        await chrome.sidePanel.open({ windowId: (await chrome.windows.getLastFocused()).id });
+      } catch {}
+      break;
+  }
+}
+
+function openPalette(tabId) {
+  let ok = false;
+  for (const p of ports) {
+    if (p.kind === "overlay" && p.tabId === tabId) {
+      p.port.postMessage({ type: "palette.toggle" });
+      ok = true;
+    }
+  }
+  return ok;
+}
+
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  await ready;
+  if (command !== "open-palette") return;
+  const tabId = tab ? tab.id : await activeTabId();
+  if (!openPalette(tabId)) {
+    try {
+      await chrome.sidePanel.open({ tabId });
+    } catch {}
+  }
+});
+
+// Handle for the extension's DevTools console and automated checks.
+globalThis.skyhand = {
+  startTask,
+  stopTask,
+  snapshot,
+  openPalette,
+  configure: (values) => onUiMessage({ type: "settings.set", values }, null),
+  answer: (ok) => task && task.confirm && onUiMessage({ type: "confirm.reply", id: task.confirm.id, ok }, null),
+  // Tests open the side panel as a tab; this points its tasks at a page tab instead.
+  uiTab: (tabId) => ports.forEach((p) => p.kind === "ui" && (p.tabId = tabId)),
+};

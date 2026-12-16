@@ -1,0 +1,92 @@
+"""What the floating voice widget shows: the logic, apart from the drawing.
+
+The widget sits at the top centre of the screen: the Skyhand logo glowing in
+orange, and a small pill underneath with one line of status and a stop button.
+Opening Skyhand shows it and starts listening; it keeps listening, one request
+after another, until you stop it or stay quiet for `IDLE_S`.
+"""
+from __future__ import annotations
+
+IDLE_S = 60.0  # quiet this long with nothing running: stop listening (privacy, battery)
+DONE_S = 4.0  # how long a finished task's result stays in the pill
+MAX_CHARS = 46
+
+
+def _tail(text: str, n: int = MAX_CHARS) -> str:
+    """The newest words matter most while you speak."""
+    text = " ".join(str(text).split())
+    if len(text) <= n:
+        return text
+    tail = text[-(n - 1):]
+    if " " in tail[:14]:
+        tail = tail.split(" ", 1)[1]
+    return "…" + tail
+
+
+def _clip(text: str, n: int = MAX_CHARS) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+STARTING_S = 30.0  # after opening, the widget shows at once while the microphone starts
+
+
+def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: float | None = None) -> dict | None:
+    """{mode, text, stop} for the widget, or None when there is nothing to show.
+
+    mode: listening | working | done | failed | error (what the logo does)
+    stop: what the stop button does: "task" (stop the task) or "voice" (stop listening).
+    ended_at: monotonic time the current task was first seen finished.
+    opened_at: when the widget was opened: until listening starts, it says so.
+    """
+    v = snapshot.get("voice") or {}
+    t = snapshot.get("task") or None
+    running = bool(t and not t.get("endedAt"))
+    listening = bool(v.get("listening"))
+    if running:
+        if t.get("confirm"):
+            text = "Needs your OK"
+        else:
+            text = t.get("phase") or "Working"
+            if text in {"Starting", "Thinking"} and t.get("text"):
+                text = _clip(t["text"])
+        return {"mode": "working", "text": _clip(text), "stop": "task"}
+    if t and ended_at is not None and now - ended_at < DONE_S:
+        ok = t.get("status") == "done"
+        if ok:
+            text = t.get("summary") or "Done"
+        elif t.get("status") == "stopped":
+            text = "Stopped"
+        else:
+            text = f"Couldn't finish: {t['error']}" if t.get("error") else (t.get("phase") or "Couldn't finish")
+        return {"mode": "done" if ok else "failed", "text": _clip(text), "stop": "voice" if listening else "close"}
+    if v.get("error") and not listening:
+        return {"mode": "error", "text": _clip(v["error"]), "stop": "close"}
+    if not listening:
+        if opened_at is not None and now - opened_at < STARTING_S:
+            return {"mode": "listening", "text": v.get("hint") or "Getting ready…", "stop": "voice"}
+        return None
+    if v.get("text"):
+        text = _tail(v["text"])
+    elif v.get("preparing"):
+        text = v.get("hint") or "Getting voice ready…"
+    elif v.get("hint"):
+        text = _first_sentence(v["hint"])
+    else:
+        text = "Listening"
+    return {"mode": "listening", "text": _clip(text, 60), "stop": "voice"}
+
+
+def _first_sentence(text: str) -> str:
+    """A hint's first sentence: the pill has one line ("...isn't picking up any sound.")."""
+    head = str(text).split(". ", 1)[0]
+    return head if head.endswith((".", "?", "!")) else head + "."
+
+
+def idle_too_long(snapshot: dict, quiet_since: float, now: float) -> bool:
+    """Listening, nothing running, and no new words or task for IDLE_S
+    (`quiet_since`: the last time either changed)."""
+    v = snapshot.get("voice") or {}
+    t = snapshot.get("task") or None
+    running = bool(t and not t.get("endedAt"))
+    return bool(v.get("listening")) and not running and now - quiet_since >= IDLE_S

@@ -1,0 +1,429 @@
+"""The Skyhand desktop app (Windows; the web UI also runs on any OS).
+
+One process: the brain (server.serve) plus this object, which serves the
+app's pages at http://127.0.0.1:<port>/app/, talks to them over /v1/app,
+runs screen tasks, and drives a native shell when there is one (tray icon,
+global hotkey and the on-screen progress card: desktop/win_shell.py).
+
+Trust: pages are served only to a loopback Host (no DNS rebinding), /v1/app
+accepts only this brain's own origin, and the page must present a token it
+got in the URL fragment the shell opened (fragments never reach servers,
+logs or Referer headers).
+
+Wire (JSON over /v1/app):
+  page -> app   hello{token} | task.start{text, live} | task.stop | confirm.reply{id, ok} | voice.start | voice.stop
+                prefs.set{values} | history.get | history.clear | window.hide | open.url{url} | models.*
+  app -> page   hello.ok | state{task, prefs, model, recent, ...} | history{items} | log{text}
+                models.* | error{message}
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import itertools
+import json
+import os
+import secrets
+import threading
+import sys
+import webbrowser
+from pathlib import Path
+from typing import Callable
+
+from .steps import TaskState
+
+WEB = Path(__file__).with_name("web")
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json"}
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "connect-src ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+CONFIRM_TIMEOUT_S = 30
+MAX_HISTORY = 60
+DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
+                 "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
+                 "listen_on_open": True, "ask_first": False, "speak_replies": True}
+
+
+def _data(name: str) -> Path:
+    d = Path.home() / ".skyhand"
+    d.mkdir(mode=0o700, exist_ok=True)
+    return d / name
+
+
+def _load(name: str, default):
+    try:
+        return json.loads(_data(name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _save(name: str, value) -> None:
+    p = _data(name)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def spoken_result(item: dict) -> str:
+    """What Skyhand says when a voice request ends: the result, short."""
+    if item.get("status") == "done":
+        return item.get("summary") or "Done."
+    if item.get("status") == "stopped":
+        return "Stopped."
+    return "I couldn't finish that." + (f" {item['error']}" if item.get("error") else "")
+
+
+class DesktopApp:
+    def __init__(self, cfg, shell=None):
+        self.cfg = cfg
+        self.shell = shell  # native hooks, optional (see win_shell.Shell)
+        self.token = secrets.token_urlsafe(24)
+        self.port = 0
+        self.links: set[AppLink] = set()
+        self.prefs = {**DEFAULT_PREFS, **_load("app.json", {})}
+        self.history: list[dict] = _load("app-history.json", [])
+        self.task: TaskState | None = None
+        self.runner: asyncio.Task | None = None
+        self.hold: dict = {"killswitch": None}
+        from .speaker import Speaker
+
+        self.speaker = Speaker()
+        self.task_by_voice = False
+        self._confirms: dict[int, asyncio.Future] = {}
+        self._cids = itertools.count(1)
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.listeners: list[Callable[[dict], None]] = []  # the shell's view of every state change
+        self.voice = None  # VoiceSession while listening
+        self.voice_state: dict = {"listening": False, "level": 0.0, "text": "", "final": False, "error": ""}
+        self.warm_plan()
+
+    def warm_plan(self) -> None:
+        """With a linked Claude plan, start its program now so the first task answers fast."""
+        def go():
+            try:
+                from ..providers.claude_plan import warm_for
+
+                warm_for(self.cfg)
+            except Exception:
+                pass
+        threading.Thread(target=go, daemon=True).start()
+
+    # ---------------------------------------------------------------- web
+    def url(self, view: str = "") -> str:
+        return f"http://127.0.0.1:{self.port}/app/{('#' + view + '&') if view else '#'}token={self.token}"
+
+    def serve_file(self, path: str, http):
+        rel = path.removeprefix("/app").lstrip("/") or "index.html"
+        target = (WEB / rel).resolve()
+        if WEB.resolve() not in target.parents or not target.is_file() or target.suffix not in TYPES:
+            return http(404, "not found", "text/plain")
+        return http(200, target.read_bytes(), TYPES[target.suffix], {"Content-Security-Policy": CSP})
+
+    async def link(self, ws, hub) -> None:
+        self.port = self.port or hub.port
+        origin = ws.request.headers.get("Origin", "")
+        if origin not in {f"http://127.0.0.1:{hub.port}", f"http://localhost:{hub.port}"}:
+            await ws.close(1008, "only the Skyhand app may use /v1/app")
+            return
+        link = AppLink(self, ws, hub)
+        try:
+            await link.run()
+        except Exception:
+            pass
+
+    # -------------------------------------------------------------- state
+    def snapshot(self) -> dict:
+        from .. import __version__
+        from ..server import models_api
+
+        return {"type": "state", "task": self.task.d if self.task else None, "prefs": self.prefs,
+                "model": models_api.current(self.cfg), "version": __version__, "platform": sys.platform,
+                "recent": list(dict.fromkeys(h["text"] for h in self.history))[:6],
+                "busy": bool(self.runner and not self.runner.done()), "voice": self.voice_state}
+
+    def broadcast(self, msg: dict | None = None) -> None:
+        msg = msg or self.snapshot()
+        for link in list(self.links):
+            asyncio.ensure_future(link.send(**msg))
+        if msg.get("type") == "state":
+            for fn in list(self.listeners):
+                try:
+                    fn(msg)
+                except Exception:
+                    pass
+
+    def on_event(self, ev: dict) -> None:
+        """Runner events arrive here from any thread."""
+        assert self.loop is not None
+
+        def apply():
+            if not self.task:
+                return
+            if ev.get("kind") == "say" and self.task_by_voice and self.prefs.get("speak_replies", True):
+                self.speaker.say(ev.get("text", ""))
+            if self.task.apply(ev):
+                self.broadcast()
+            elif ev.get("kind") == "log":
+                self.broadcast({"type": "log", "text": ev.get("text", "")})
+
+        self.loop.call_soon_threadsafe(apply)
+
+    # -------------------------------------------------------------- tasks
+    def start_task(self, text: str, live: bool, by_voice: bool = False) -> None:
+        from .runner import run_screen_task
+
+        text = text.strip()[:2000]
+        if not text:
+            raise ValueError("Tell Skyhand what to do first.")
+        if self.runner and not self.runner.done():
+            raise ValueError("Skyhand is already working on something. Stop it first.")
+        self.loop = asyncio.get_running_loop()
+        self.task_by_voice = bool(by_voice)
+        self.task = TaskState(text, live)
+        self.hold.pop("brain", None)  # the last task's; this one's is set when it starts
+        self.hold.pop("early_words", None)
+        self.broadcast()
+
+        async def go():
+            if self.shell:
+                await asyncio.to_thread(self.shell.task_starting)  # hide the window before the first screenshot
+            msg = await run_screen_task(self.cfg, text, live, self.on_event, self.confirm, self.hold, prefs=self.prefs,
+                                        hud=self.shell.hud if self.shell else None)
+            item = self.task.finish(msg)
+            if self.task_by_voice and self.prefs.get("speak_replies", True):
+                self.speaker.say(spoken_result(item))
+            self.history = [item, *self.history][:MAX_HISTORY]
+            _save("app-history.json", self.history)
+            self.broadcast()
+
+        self.runner = asyncio.create_task(go())
+
+    # -------------------------------------------------------------- voice
+    def voice_start(self) -> None:
+        """Listen until stopped. The task starts as soon as the request is clear."""
+        from .voice import VoiceSession
+
+        self.loop = asyncio.get_running_loop()
+        if self.voice and self.voice.active:
+            return
+        self.voice = VoiceSession(self.cfg, self._voice_changed, self._voice_intent, self._voice_final,
+                                  on_partial=self._voice_partial, muted=lambda: self.speaker.speaking)
+        self.voice.start()
+        if self.prefs.get("speak_replies", True):
+            self.speaker.warm()  # so the first spoken reply starts at once
+
+    async def voice_stop(self) -> None:
+        self.speaker.stop()
+        if self.voice:
+            await self.voice.stop()
+        brain = self.hold.get("brain")
+        if brain is not None:
+            brain.speech_over()
+
+    async def voice_toggle(self) -> None:
+        if self.voice and self.voice.active:
+            await self.voice_stop()
+        else:
+            self.voice_start()
+
+    def _voice_changed(self, state: dict) -> None:
+        self.voice_state = state
+        self.broadcast()
+
+    def _busy(self) -> bool:
+        return bool(self.runner and not self.runner.done())
+
+    def _voice_intent(self, text: str) -> None:
+        """The words so far are already a complete request: start now."""
+        if self._busy():
+            return
+        try:
+            self.start_task(text, self.prefs.get("mode") == "live", by_voice=True)
+        except ValueError:
+            return
+        self.hold["voice_started"] = text  # this utterance already has its task
+
+    def _correct(self, text: str, final: bool) -> None:
+        """More of the request arrived after its task started: the task now works on the fuller words."""
+        if not self._busy():
+            return
+        brain = self.hold.get("brain")
+        if brain is None:
+            # The task is still starting (the words came in a burst): it starts on these words.
+            self.hold["early_words"] = (text, final)
+            return
+        brain.task_from_partial = True  # the fuller request replaces the early one
+        brain.add_utterance(text, final=final)
+        if final and self.task:
+            self.task.apply({"kind": "note", "text": f"You said: “{text}”"})
+            self.broadcast()
+
+    def _voice_partial(self, text: str) -> None:
+        started = self.hold.get("voice_started")
+        if started and len(text) > len(started) + 3:
+            self.hold["voice_started"] = text
+            self._correct(text, final=False)
+
+    def _voice_final(self, text: str) -> None:
+        started = self.hold.pop("voice_started", None)
+        if started is not None:
+            # Never run the same request twice. If its task already ended, it acted on what it heard by then.
+            self._correct(text, final=True)
+            return
+        if self._busy():
+            self._correct(text, final=True)  # a follow-up while working
+            return
+        try:
+            self.start_task(text, self.prefs.get("mode") == "live", by_voice=True)
+        except ValueError:
+            pass
+
+    def stop_task(self, why: str = "stopped") -> None:
+        self.speaker.stop()
+        ks = self.hold.get("killswitch")
+        if ks:
+            ks.trigger(why)
+        for fut in self._confirms.values():
+            if not fut.done():
+                fut.set_result(False)
+
+    async def confirm(self, cmd, verdict) -> bool:
+        from ..commands import describe_command
+
+        cid = next(self._cids)
+        fut = asyncio.get_running_loop().create_future()
+        self._confirms[cid] = fut
+        self.hold["confirming"] = True
+        if self.task:
+            self.task.ask(cid, describe_command(cmd), verdict.reason, CONFIRM_TIMEOUT_S)
+        self.broadcast()
+        try:
+            return await asyncio.wait_for(fut, CONFIRM_TIMEOUT_S)
+        except TimeoutError:
+            return False
+        finally:
+            self._confirms.pop(cid, None)
+            self.hold["confirming"] = False
+            if self.task:
+                self.task.answered()
+            self.broadcast()
+
+    def reply(self, cid: int, ok: bool) -> None:
+        fut = self._confirms.get(cid)
+        if fut and not fut.done():
+            fut.set_result(ok)
+
+    def set_prefs(self, values: dict) -> None:
+        clean = {k: v for k, v in values.items() if k in DEFAULT_PREFS and type(v) is type(DEFAULT_PREFS[k])}
+        if "mode" in clean and clean["mode"] not in {"live", "preview"}:
+            clean.pop("mode")
+        if "theme" in clean and clean["theme"] not in {"auto", "light", "dark"}:
+            clean.pop("theme")
+        old = dict(self.prefs)
+        self.prefs.update(clean)
+        if self.shell:
+            if clean.get("start_at_login") is not None and clean["start_at_login"] != old["start_at_login"]:
+                try:
+                    self.shell.set_start_at_login(clean["start_at_login"])
+                except OSError as exc:
+                    self.prefs["start_at_login"] = old["start_at_login"]
+                    raise ValueError(f"Could not change start-up: {exc}") from exc
+            if clean.get("voice_hotkey") and clean["voice_hotkey"] != old["voice_hotkey"]:
+                from .win_shell import VOICE_HOTKEY_ID
+
+                if not self.shell.set_hotkey(clean["voice_hotkey"], VOICE_HOTKEY_ID):
+                    self.prefs["voice_hotkey"] = old["voice_hotkey"]
+                    raise ValueError("That shortcut is taken by another app or isn't valid. Try another.")
+            if clean.get("hotkey") and clean["hotkey"] != old["hotkey"]:
+                if not self.shell.set_hotkey(clean["hotkey"]):
+                    self.prefs["hotkey"] = old["hotkey"]
+                    raise ValueError("That shortcut is taken by another app or isn't valid. Try another.")
+        _save("app.json", self.prefs)
+        self.broadcast()
+
+
+class AppLink:
+    def __init__(self, app: DesktopApp, ws, hub):
+        self.app, self.ws, self.hub = app, ws, hub
+
+    async def send(self, **msg) -> None:
+        try:
+            await self.ws.send(json.dumps(msg, default=str))
+        except Exception:
+            pass
+
+    async def run(self) -> None:
+        from ..server import models_api
+
+        first = json.loads(await asyncio.wait_for(self.ws.recv(), 10))
+        token = str(first.get("token", "")) if first.get("type") == "hello" else ""
+        if not hmac.compare_digest(token.encode(), self.app.token.encode()):
+            await self.ws.close(1008, "open Skyhand from its tray icon")
+            return
+        self.app.loop = asyncio.get_running_loop()
+        self.app.links.add(self)
+        listener = lambda m: self.app.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.send(**m)))  # noqa: E731
+        models_api.listeners.add(listener)
+        await self.send(type="hello.ok")
+        await self.send(**self.app.snapshot())
+        try:
+            async for raw in self.ws:
+                if not isinstance(raw, str):
+                    continue
+                msg = json.loads(raw)
+                try:
+                    await self.receive(msg)
+                except (ValueError, KeyError, TypeError) as exc:
+                    await self.send(type="error", message=str(exc), rid=msg.get("rid"))
+        finally:
+            models_api.listeners.discard(listener)
+            self.app.links.discard(self)
+
+    async def receive(self, msg: dict) -> None:
+        app, kind = self.app, msg.get("type", "")
+        if kind.startswith("models."):
+            from ..keystore import KeyStoreError
+            from ..server import models_api
+
+            try:
+                reply = await models_api.handle(app.cfg, msg, self.hub.port)
+            except (ValueError, KeyStoreError) as exc:
+                reply = {"type": "models.error", "request": kind, "message": str(exc)}
+            if reply is None:
+                raise ValueError(f"unknown type {kind!r}")
+            if reply["type"] == "models.signin":
+                webbrowser.open(reply["url"])  # in the user's own browser, where they are signed in
+            await self.send(**reply, rid=msg.get("rid"))
+            if reply["type"] == "models.saved":
+                app.warm_plan()
+                app.broadcast()
+        elif kind == "task.start":
+            app.start_task(str(msg["text"]), bool(msg.get("live", app.prefs["mode"] == "live")))
+        elif kind == "voice.start":
+            app.voice_start()
+        elif kind == "voice.stop":
+            await app.voice_stop()
+        elif kind == "task.stop":
+            app.stop_task("stopped from Skyhand")
+        elif kind == "confirm.reply":
+            app.reply(int(msg["id"]), bool(msg.get("ok")))
+        elif kind == "prefs.set":
+            app.set_prefs(dict(msg["values"]))
+        elif kind == "history.get":
+            await self.send(type="history", items=app.history)
+        elif kind == "history.clear":
+            app.history = []
+            _save("app-history.json", [])
+            await self.send(type="history", items=[])
+            app.broadcast()
+        elif kind == "window.hide":
+            if app.shell:
+                await asyncio.to_thread(app.shell.hide_window)
+        elif kind == "open.url":
+            url = str(msg["url"])
+            if url.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+                webbrowser.open(url)
+        elif kind == "ping":
+            await self.send(type="pong")
+        else:
+            raise ValueError(f"unknown type {kind!r}")

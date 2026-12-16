@@ -1,0 +1,9 @@
+/* Desktop app window: the extension panel's design, a little roomier. */
+body.desktop { font-size: 13.5px; }
+.desktop main { max-width: 640px; width: 100%; margin: 0 auto; }
+.desktop .top, .desktop .tabs { max-width: 640px; width: calc(100% - 32px); margin-left: auto; margin-right: auto; }
+.desktop .top { padding-left: 0; padding-right: 0; width: calc(100% - 32px); }
+.hotkey-field { min-width: 150px; height: 32px; padding: 0 12px; border-radius: 9px; font: 600 12.5px var(--font); color: var(--fg); background: var(--surface-2); border: 1px solid var(--line-strong); }
+.hotkey-field[data-recording="true"] { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+
+

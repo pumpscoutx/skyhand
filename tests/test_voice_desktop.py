@@ -1,0 +1,207 @@
+"""Talking to the desktop app: the task starts on the first complete partial,
+later words correct it, and one utterance never runs twice."""
+import asyncio
+
+import pytest
+
+from skyhand import desktop
+from skyhand.config import Config
+from skyhand.decide.base import Answer
+from skyhand.desktop import voice as voice_mod
+from skyhand.desktop.voice import VoiceSession, level, voice_setup
+
+
+class GrowingSTT:
+    """Each call hears a few more words of the sentence."""
+
+    name = "fake:growing"
+
+    def __init__(self, sentence: str):
+        self.words = sentence.split()
+        self.n = 0
+
+    async def transcribe(self, pcm, rate):
+        secs = len(pcm) / 2 / rate
+        return " ".join(self.words[: max(1, min(len(self.words), int(secs * 3)))])
+
+
+class WordCountDecider:
+    """Addressed to us; complete once it has 5 words."""
+
+    async def decide(self, questions, *, text="", images=(), state=None):
+        return [Answer(q.name, q.kind, probability=0.95 if q.name == "addressed_to_agent" or len(text.split()) >= 5 else 0.1)
+                for q in questions]
+
+
+def speech(seconds: float, rate=16000):
+    loud = (b"\x00\x30" * int(rate * 0.02))
+    quiet = b"\x00\x00" * int(rate * 0.02)
+
+    async def gen():
+        for _ in range(int(seconds / 0.02)):
+            yield loud, rate
+            await asyncio.sleep(0.004)
+        for _ in range(60):
+            yield quiet, rate
+            await asyncio.sleep(0.004)
+
+    return gen()
+
+
+class FakeBrain:
+    def __init__(self):
+        self.task_from_partial = False
+        self.updates = []
+
+    def add_utterance(self, text, final=True):
+        self.updates.append((text, final, self.task_from_partial))
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    a = desktop.DesktopApp(Config())
+    started = []
+    brain = FakeBrain()
+
+    def fake_start(text, live, by_voice=False):
+        started.append(text)
+
+        async def work():
+            a.hold["brain"] = brain
+            await asyncio.sleep(3.0)  # still working when the sentence ends
+            a.hold.pop("brain", None)
+
+        a.runner = asyncio.ensure_future(work())
+
+    a.start_task = fake_start
+    return a, started, brain
+
+
+def test_task_starts_before_speech_ends_and_later_words_correct_it(app, monkeypatch):
+    a, started, brain = app
+    sentence = "in notepad write a thank you note to ada for the flowers please"  # not an obvious command: the judge decides
+    monkeypatch.setattr("skyhand.audio.make_stt", lambda spec, cfg: GrowingSTT(sentence))
+    monkeypatch.setattr("skyhand.decide.get_decider", lambda spec, cfg: WordCountDecider())
+    monkeypatch.setattr(voice_mod, "voice_setup", lambda cfg: ("fake:x", "structured:fake"))
+    monkeypatch.setattr(voice_mod, "PARTIAL_EVERY_S", 0.05)
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        s = VoiceSession(a.cfg, a._voice_changed, a._voice_intent, a._voice_final, chunks=speech(4.0),
+                         on_partial=a._voice_partial)
+        a.voice = s
+        s.start()
+        await s.task
+        if a.runner:
+            await a.runner
+
+    asyncio.run(asyncio.wait_for(run(), 20))
+    assert len(started) == 1, started  # one utterance, one task
+    assert len(started[0].split()) >= 5
+    assert len(started[0].split()) < len(sentence.split())  # it started before the sentence was complete
+    assert brain.updates, "later words never reached the running task"
+    assert brain.updates[-1][0] == sentence and brain.updates[-1][1] is True
+    assert all(fp for _, _, fp in brain.updates)  # each update replaces the early request
+
+
+def test_final_after_task_ended_does_not_run_it_again(app):
+    a, started, brain = app
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        a._voice_intent("open notepad and write")
+        await a.runner
+        a._voice_final("open notepad and write a note")
+
+    asyncio.run(run())
+    assert started == ["open notepad and write"]
+
+
+def test_voice_setup_prefers_this_computer(monkeypatch):
+    from skyhand.audio import local_stt
+
+    cfg = Config()
+    cfg.provider = "openrouter:openai/gpt-6-luna"
+    monkeypatch.setattr(Config, "api_key", lambda self, v: "k" if v == "openrouter" else None)
+    monkeypatch.setattr(local_stt, "available", lambda: True)
+    stt, dec = voice_setup(cfg)
+    assert stt == f"local:{local_stt.MODEL}" and dec == f"structured:openrouter:{voice_mod.OPENROUTER_INTENT}"
+    # No key: speech still works on this computer; only the early start needs a model.
+    monkeypatch.setattr(Config, "api_key", lambda self, v: None)
+    assert voice_setup(cfg) == (f"local:{local_stt.MODEL}", None)
+
+
+def test_voice_setup_online_when_not_installed(monkeypatch):
+    from skyhand.audio import local_stt
+
+    cfg = Config()
+    cfg.provider = "openrouter:openai/gpt-6-luna"
+    monkeypatch.setattr(local_stt, "available", lambda: False)
+    monkeypatch.setattr(Config, "api_key", lambda self, v: "k" if v == "openrouter" else None)
+    assert voice_setup(cfg)[0].startswith("openrouter:")
+    monkeypatch.setattr(Config, "api_key", lambda self, v: None)
+    with pytest.raises(ValueError, match="Install voice"):
+        voice_setup(cfg)
+
+
+def test_level_meter_range():
+    assert level(b"\x00\x00" * 320) == 0.0
+    assert 0.5 < level(b"\x00\x40" * 320) <= 1.0
+
+
+def test_cursor_preference(app):
+    a, _, _ = app
+    assert a.prefs["cursor"] is True
+    a.set_prefs({"cursor": False})
+    assert a.prefs["cursor"] is False
+    a.set_prefs({"cursor": "no"})  # wrong type: ignored
+    assert a.prefs["cursor"] is False
+
+
+def test_a_silent_microphone_is_reported(monkeypatch):
+    monkeypatch.setattr(voice_mod, "MUTED_AFTER_S", 0.2)
+    monkeypatch.setattr(voice_mod, "voice_setup", lambda cfg: ("fake:", None))
+    states = []
+
+    async def zeros():
+        for _ in range(40):
+            yield b"\x00\x00" * 320, 16000
+            await asyncio.sleep(0.01)
+
+    async def run():
+        s = VoiceSession(Config(), states.append, lambda t: None, lambda t: None, chunks=zeros())
+        s.start()
+        await s.task
+
+    asyncio.run(run())
+    assert any(st.get("hint") == voice_mod.MIC_OFF for st in states)
+
+
+def test_words_said_while_the_model_loads_are_kept(monkeypatch):
+    import time as _time
+
+    from test_voice_streaming import FakeStreamingSTT
+
+    sentence = "fill the contact form for ada"
+
+    def slow_stt(spec, cfg):
+        _time.sleep(0.6)  # the speech model loading
+        return FakeStreamingSTT(sentence)
+
+    monkeypatch.setattr("skyhand.audio.make_stt", slow_stt)
+    monkeypatch.setattr(voice_mod, "voice_setup", lambda cfg: ("fake:x", None))
+    states, finals = [], []
+    t0 = _time.monotonic()
+
+    async def run():
+        s = VoiceSession(Config(), lambda st: states.append((_time.monotonic() - t0, dict(st))), lambda t: None,
+                         finals.append, chunks=speech(1.4))
+        s.start()
+        await s.task
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+    first_listening = next(t for t, st in states if st.get("listening"))
+    assert first_listening < 0.3  # "Listening" at once, not after the load
+    assert finals == [sentence]  # and the start of the sentence wasn't lost

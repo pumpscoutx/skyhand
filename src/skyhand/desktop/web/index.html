@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skyhand</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="desktop.css">
+</head>
+<body class="desktop">
+  <header class="top">
+    <div class="brand"><img class="mark" src="mark.png" alt=""><span class="name">Skyhand</span></div>
+    <span class="chip" data-state="connecting"><i></i><span class="chip-text">Starting</span></span>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button data-tab="run" role="tab">Ask</button>
+    <button data-tab="history" role="tab">History</button>
+    <button data-tab="settings" role="tab">Settings</button>
+  </nav>
+
+  <main>
+    <section data-view="run">
+      <div class="composer">
+        <textarea class="prompt" rows="2" placeholder="What should Skyhand do on your computer?"></textarea>
+        <div class="composer-row">
+          <button class="mic" type="button" aria-pressed="false" title="Talk to Skyhand">
+            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          </button>
+          <button class="btn primary run"><span class="run-label">Run</span></button>
+        </div>
+      </div>
+      <div class="voice" hidden>
+        <span class="voice-dot"></span>
+        <p class="voice-text"></p>
+        <button class="voice-done" type="button">Done</button>
+      </div>
+      <p class="notice" hidden></p>
+
+      <div class="empty">
+        <div class="examples"></div>
+        <p class="keys"><span><kbd class="open-key"></kbd> open</span><span><kbd class="voice-key"></kbd> talk</span><span><kbd>Esc Esc</kbd> stop</span></p>
+      </div>
+
+      <article class="task card" hidden>
+        <div class="task-head">
+          <span class="orb"><i></i></span>
+          <div class="task-titles"><div class="task-phase"></div><div class="task-text"></div></div>
+          <span class="task-time"></span>
+          <button class="pill stop"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>Stop</span></button>
+        </div>
+        <div class="confirm" hidden>
+          <div class="confirm-head"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M12 8v5M12 16h.01"/></svg><span>Allow this step?</span></div>
+          <div class="confirm-text"></div>
+          <div class="confirm-reason"></div>
+          <div class="confirm-actions"><button class="btn ghost deny">Skip</button><button class="btn primary allow">Allow</button></div>
+        </div>
+        <ol class="timeline"></ol>
+        <p class="task-summary" hidden></p>
+        <div class="task-actions"><button class="btn ghost again"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>Run again</span></button></div>
+      </article>
+    </section>
+
+    <section data-view="history" hidden>
+      <div class="section-head"><h2>History</h2><button class="link clear" hidden>Clear</button></div>
+      <p class="history-empty muted">Tasks you run show up here, with every step.</p>
+      <ul class="history-list"></ul>
+    </section>
+
+    <section data-view="settings" hidden>
+      <div class="models-root"></div>
+
+      <div class="card group">
+        <h3>Behaviour</h3>
+        <div class="setting"><div><b>Mode</b><span class="muted">Preview shows the plan and clicks nothing.</span></div>
+          <div class="seg set-mode"><button data-mode="live">Act</button><button data-mode="preview">Preview</button></div></div>
+        <div class="setting"><div><b>Progress card</b><span class="muted">Steps in the corner while Skyhand works.</span></div>
+          <label class="switch"><input type="checkbox" class="set-hud"><i></i></label></div>
+        <div class="setting"><div><b>Ask before risky steps</b><span class="muted">Off: Skyhand does what you ask without stopping to check.</span></div>
+          <label class="switch"><input type="checkbox" class="set-ask"><i></i></label></div>
+        <div class="setting"><div><b>Speak replies</b><span class="muted">When you ask by voice, Skyhand answers out loud.</span></div>
+          <label class="switch"><input type="checkbox" class="set-speak"><i></i></label></div>
+        <div class="setting"><div><b>Listen when Skyhand opens</b><span class="muted">Opening Skyhand starts listening. It stops after a minute of quiet.</span></div>
+          <label class="switch"><input type="checkbox" class="set-listen"><i></i></label></div>
+        <div class="setting"><div><b>Show Skyhand's cursor</b><span class="muted">See where it acts.</span></div>
+          <label class="switch"><input type="checkbox" class="set-cursor"><i></i></label></div>
+        <div class="setting"><div><b>Start with Windows</b></div>
+          <label class="switch"><input type="checkbox" class="set-login"><i></i></label></div>
+        <div class="setting"><div><b>Appearance</b></div>
+          <div class="seg set-theme"><button data-theme="auto">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></div></div>
+      </div>
+
+      <div class="card group">
+        <h3>Keyboard</h3>
+        <div class="setting"><div><b>Open Skyhand</b></div>
+          <div class="row tight"><button class="hotkey-field" data-pref="hotkey" title="Click, then press the new shortcut"></button></div></div>
+        <div class="setting"><div><b>Talk to Skyhand</b></div>
+          <div class="row tight"><button class="hotkey-field" data-pref="voice_hotkey" title="Click, then press the new shortcut"></button></div></div>
+        <p class="muted small">Esc twice stops Skyhand. Move your mouse to take over.</p>
+      </div>
+      <p class="version muted center"></p>
+    </section>
+  </main>
+  <div class="toast"></div>
+  <script type="module" src="desktop.js"></script>
+</body>
+</html>

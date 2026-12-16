@@ -1,0 +1,37 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Gearbox shop</title>
+<style>
+body{font:16px system-ui;margin:0;background:#f5f6f8;color:#1b1f24}
+header{background:#1b1f24;color:#fff;padding:14px 28px;display:flex;justify-content:space-between;align-items:center}
+header button{font:inherit;padding:6px 14px}
+main{padding:24px 28px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.card{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 3px #0002}
+.card h3{margin:0 0 6px;font-size:17px}.price{font-size:20px;font-weight:700;margin:8px 0}
+.card button{width:100%;padding:9px;font:inherit;background:#2563eb;color:#fff;border:0;border-radius:6px}
+form{background:#fff;max-width:460px;padding:20px;border-radius:10px;display:grid;gap:10px}
+input,select{font:inherit;padding:8px}#done{font-size:22px;font-weight:700;color:#15803d}
+.hidden{display:none}
+</style></head><body>
+<header><b>Gearbox</b><button id="cartbtn" onclick="show('checkout')">Cart (0)</button></header>
+<main>
+<section id="list"><h2>Headphones</h2><div class="grid">
+ <div class="card"><h3>Arc Pro Wireless</h3><div>Noise cancelling</div><div class="price">$149.00</div><button onclick="add('Arc Pro Wireless',149)">Add to cart</button></div>
+ <div class="card"><h3>Pulse Mini</h3><div>On-ear, foldable</div><div class="price">$39.99</div><button onclick="add('Pulse Mini',39.99)">Add to cart</button></div>
+ <div class="card"><h3>Studio Max</h3><div>Over-ear, wired</div><div class="price">$89.50</div><button onclick="add('Studio Max',89.5)">Add to cart</button></div>
+ <div class="card"><h3>Echo Buds</h3><div>In-ear, wireless</div><div class="price">$54.00</div><button onclick="add('Echo Buds',54)">Add to cart</button></div>
+</div></section>
+<section id="checkout" class="hidden"><h2>Checkout</h2><p id="items"></p>
+<form onsubmit="order(event)">
+ <label>Full name <input id="name" required></label>
+ <label>Email <input id="email" type="email" required></label>
+ <label>Delivery <select id="ship"><option>Standard (5 days)</option><option>Express (1 day)</option></select></label>
+ <button>Place order</button>
+</form></section>
+<section id="placed" class="hidden"><p id="done"></p></section>
+</main>
+<script>
+const cart=[];function show(id){for(const s of ['list','checkout','placed'])document.getElementById(s).classList.toggle('hidden',s!==id);
+ document.getElementById('items').textContent=cart.length?'In your cart: '+cart.map(c=>c[0]+' ($'+c[1]+')').join(', '):'Your cart is empty.';}
+function add(n,p){cart.push([n,p]);document.getElementById('cartbtn').textContent='Cart ('+cart.length+')';}
+async function order(e){e.preventDefault();const body={page:'shop',items:cart.map(c=>c[0]),name:document.getElementById('name').value,email:document.getElementById('email').value,ship:ship.value};
+ await fetch('/record',{method:'POST',body:JSON.stringify(body)});document.getElementById('done').textContent='Order placed. Thank you, '+document.getElementById('name').value+'!';show('placed');}
+</script></body></html>

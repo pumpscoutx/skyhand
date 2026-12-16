@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Table booking</title>
+<style>body{font:16px system-ui;background:#fbf7f2;color:#222;margin:0;padding:30px 40px}
+form{background:#fff;max-width:520px;padding:22px;border-radius:12px;display:grid;gap:12px;box-shadow:0 1px 4px #0002}
+input,select{font:inherit;padding:8px}button{font:inherit;padding:10px;background:#b45309;color:#fff;border:0;border-radius:6px}
+#ok{font-size:22px;font-weight:700;color:#15803d}</style></head><body>
+<h1>Book a table at Olive &amp; Thyme</h1>
+<form id="f" onsubmit="go(event)">
+<label>Name <input id="name" required></label>
+<label>Guests <select id="guests"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+<label>Day <select id="day"><option>Thursday</option><option>Friday</option><option>Saturday</option><option>Sunday</option></select></label>
+<label>Time <select id="time"><option>18:00</option><option>18:30</option><option>19:00</option><option>19:30</option><option>20:00</option></select></label>
+<label><input type="checkbox" id="window"> Window seat</label>
+<label>Notes <input id="notes"></label>
+<button>Book</button></form><p id="ok"></p>
+<script>async function go(e){e.preventDefault();const b={page:'book',name:document.getElementById('name').value,guests:guests.value,day:day.value,time:time.value,window:window_.checked,notes:notes.value};
+await fetch('/record',{method:'POST',body:JSON.stringify(b)});f.style.display='none';ok.textContent='Booked: '+b.guests+' guests, '+b.day+' '+b.time+'.';}
+const window_=document.getElementById('window');</script></body></html>
