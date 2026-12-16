@@ -55,11 +55,12 @@ ULW_ALPHA, AC_SRC_ALPHA = 2, 1
 MF_STRING, MF_SEPARATOR, MF_CHECKED, MF_GRAYED, MF_DEFAULT = 0, 0x800, 0x8, 0x1, 0x1000
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
 IDC_HAND, IDC_ARROW = 32649, 32512
-# Skyhand's palette (same as the web UI's dark theme: web/app.css).
-SURFACE, SURFACE_2 = "111823", "1c2532"
-FG, MUTED, FAINT = "eef0f3", "97a0ad", "5f6a78"
-ACCENT, ACCENT_INK = "fb6e1f", "1a0b02"  # brand orange: working, needs you
-OK, BAD = "34c77b", "ff4d4d"
+# Skyhand's palette: the desktop window's dark tokens (web/tokens.css).
+SURFACE, SURFACE_2, SURFACE_3 = "10141B", "161B24", "1D2330"  # bg-1, bg-2, bg-3
+FG, MUTED, FAINT = "EDF0F5", "A3ACBB", "8690A1"  # text-1, text-2, text-3
+ACCENT, ACCENT_HOVER, ACCENT_INK = "FF6A1F", "FF7F3F", "1A0B02"  # one accent: working, needs you
+BTN_TOP, BTN_BOTTOM = "FF7A33", "F2600F"  # the primary button's gradient
+OK, WARN, BAD = "3DD68C", "F5B83D", "FF6B6B"
 
 HOTKEY_ID = 1  # open the window
 VOICE_HOTKEY_ID = 2  # start / stop listening
@@ -690,7 +691,7 @@ class Orb:
 class Card:
     """The progress card. Lives on the UI thread; state arrives via `update`."""
 
-    W = 392
+    W = 320
 
     def __init__(self, shell: "Shell"):
         self.shell = shell
@@ -754,113 +755,163 @@ class Card:
 
     # layout in device pixels
     def draw(self) -> None:
+        """The card, in the window's tokens: a 320px surface (bg-1 at 92%), hairline, soft
+        shadow. Header: live dot, title, elapsed. Body: the last few steps. Footer: Esc Esc
+        and Stop; once finished, the result instead."""
         t, s = self.state, self.s
         confirm = t.get("confirm")
         ended = bool(t.get("endedAt"))
         status = t.get("status")
-        m = 18 * s  # shadow margin
-        W = round(self.W * s)
-        head = 66 * s
-        extra = 0.0
-        if confirm:
-            extra = 136 * s
-        elif ended and (t.get("summary") or t.get("error")):
-            extra = 40 * s
-        H = round(head + extra + 2 * m)
+        now = time.monotonic()
+        m = 40 * s  # room for the shadow (12px down, 40px blur)
+        cw = self.W * s
+        W = round(cw + 2 * m)
+        pad = 16 * s
+        head = 58 * s
+        steps = [x for x in t.get("steps", []) if x.get("kind", "action") in {"action", "say"}]
+        steps = steps[-(2 if confirm else 5):]
+        row = 26 * s
+        body = (len(steps) * row + 12 * s) if steps else 0.0
+        conf_h = 132 * s if confirm else 0.0
+        ok = status == "done"
+        msg = (t.get("summary") if ok else (t.get("error") or t.get("summary"))) if ended else ""
+        foot = (44 * s if msg else 4 * s) if ended else 52 * s
+        ch = head + conf_h + body + foot
+        H = round(ch + 2 * m)
         c = Canvas(W, H)
         try:
-            # soft shadow
-            for i in range(10, 0, -1):
-                a = round(5 + (10 - i) * 2.2)
-                c.rounded(m - i * 1.2, m - i * 0.6 + 4 * s, W - 2 * m + i * 2.4, H - 2 * m + i * 1.2, 18 * s + i,
-                          fill=argb("000000", a))
-            cw, ch = W - 2 * m, H - 2 * m
-            c.rounded(m, m, cw, ch, 16 * s, fill=argb(SURFACE), stroke=argb("ffffff", 26), width=1 * s)
-            # orb
-            ox, oy, r = m + 30 * s, m + head / 2, 13 * s
+            # shadow: 0 12px 40px rgba(0,0,0,.45), in soft layers
+            # (GDI+ has no blur: many faint layers make the falloff; the offset is
+            # smaller than 12px because stacked layers read darker than a real blur)
+            for i in range(24, 0, -1):
+                g = i * 1.4 * s
+                c.rounded(m - g, m - g * 0.7 + 7 * s, cw + 2 * g, ch + g * 1.4, 14 * s + g,
+                          fill=argb("000000", round(((24 - i) / 24) ** 2.2 * 9)))
+            c.rounded(m, m, cw, ch, 14 * s, fill=argb(SURFACE, 235), stroke=argb("ffffff", 26), width=1 * s)
+            x0, y0 = m + pad, m
+            # header: the live dot (or a finished badge), title, elapsed or close
+            dx, dy = x0 + 6 * s, y0 + 22 * s
             if ended:
-                col = {"done": OK, "stopped": FAINT}.get(status, BAD)
-                c.circle(ox, oy, r, argb(col))
+                col = {"done": OK, "stopped": MUTED}.get(status, BAD)
+                c.circle(dx, dy, 10 * s, argb(col, 36))
                 if status == "done":
-                    c.line(ox - 5.5 * s, oy + 0.5 * s, ox - 1.5 * s, oy + 4.5 * s, argb("ffffff"), 2.6 * s)
-                    c.line(ox - 1.5 * s, oy + 4.5 * s, ox + 6 * s, oy - 4 * s, argb("ffffff"), 2.6 * s)
+                    c.line(dx - 4.5 * s, dy + 0.3 * s, dx - 1.3 * s, dy + 3.5 * s, argb(col), 1.9 * s)
+                    c.line(dx - 1.3 * s, dy + 3.5 * s, dx + 4.8 * s, dy - 3.2 * s, argb(col), 1.9 * s)
                 else:
-                    c.line(ox - 4.5 * s, oy - 4.5 * s, ox + 4.5 * s, oy + 4.5 * s, argb("ffffff"), 2.6 * s)
-                    c.line(ox + 4.5 * s, oy - 4.5 * s, ox - 4.5 * s, oy + 4.5 * s, argb("ffffff"), 2.6 * s)
+                    c.line(dx - 3.6 * s, dy - 3.6 * s, dx + 3.6 * s, dy + 3.6 * s, argb(col), 1.9 * s)
+                    c.line(dx + 3.6 * s, dy - 3.6 * s, dx - 3.6 * s, dy + 3.6 * s, argb(col), 1.9 * s)
             else:
-                # the beacon: a steady signal-orange light with a ring that keeps going out
-                c.circle(ox, oy, r, argb(ACCENT, 36))
-                phase_ = (time.monotonic() / 1.6) % 1.0
-                ease = 1 - (1 - phase_) ** 3
-                c.arc(ox, oy, r * (0.45 + 0.7 * ease), 0, 360, argb(ACCENT, round(230 * (1 - phase_))), 1.5 * s)
-                c.circle(ox, oy, 4.5 * s, argb(ACCENT))
-            # titles
-            tx = m + 54 * s
-            right_w = 128 * s
-            phase = t.get("phase") or ""
+                ph = (now / 1.6) % 1.0
+                ease = 1 - (1 - ph) ** 3
+                c.circle(dx, dy, (4 + 7 * ease) * s, argb(ACCENT, round(90 * (1 - ph))))
+                c.circle(dx, dy, 4 * s, argb(ACCENT))
+            tx = x0 + 24 * s
+            right = 64 * s
+            phase = t.get("phase") or ("Done" if ok else "Working")
             if not t.get("live") and not ended:
                 phase = "Preview · " + phase
-            c.text(phase, tx, m + 13 * s, cw - 54 * s - right_w, 22 * s, 14.5 * s, argb(FG), bold=True)
-            acts = len([x for x in t.get("steps", []) if x.get("kind") == "action"])
-            sub = t.get("text", "")
-            if ended:
-                sub = f"{acts} step{'s' if acts != 1 else ''}" + (f" · {t['ms'] / 1000:.1f} s" if t.get("ms") else "")
-            elif acts:
-                sub = f"{acts} step{'s' if acts != 1 else ''} · Esc Esc to stop"
-            c.text(sub, tx, m + 35 * s, cw - 54 * s - right_w, 18 * s, 12 * s, argb(MUTED))
-            # timer + buttons
+            c.text(phase, tx, y0 + 11 * s, cw - pad * 2 - 24 * s - right, 20 * s, 13.5 * s, argb(FG), bold=True)
+            c.text(t.get("text", ""), tx, y0 + 31 * s, cw - pad * 2 - 24 * s, 18 * s, 12 * s, argb(MUTED))
             self.buttons = {}
-            elapsed = (t.get("ms") or (time.time() * 1000 - t.get("startedAt", time.time() * 1000))) / 1000
-            bx = m + cw - 14 * s
+            rx = m + cw - pad
             if ended:
-                bw = 28 * s
-                self._button("close", bx - bw, oy - 14 * s, bw, 28 * s, "✕", argb("ffffff", 0), argb(MUTED), 14 * s)
-                bx -= bw + 6 * s
+                bw = 26 * s
+                bx, by = rx - bw + 4 * s, y0 + 9 * s
+                self.buttons["close"] = (bx, by, bw, bw)
+                if self.hover == "close":
+                    c.rounded(bx, by, bw, bw, 7 * s, fill=argb(SURFACE_3))
+                k = 4.5 * s
+                c.line(bx + bw / 2 - k, by + bw / 2 - k, bx + bw / 2 + k, by + bw / 2 + k, argb(MUTED), 1.6 * s)
+                c.line(bx + bw / 2 + k, by + bw / 2 - k, bx + bw / 2 - k, by + bw / 2 + k, argb(MUTED), 1.6 * s)
             else:
-                bw = 64 * s
-                hov = self.hover == "stop"
-                self._button("stop", bx - bw, oy - 14 * s, bw, 28 * s, "■  Stop",
-                             argb("3a2220" if hov else "2a1c1b"), argb("ff6a5c"), 12 * s, c)
-                bx -= bw + 8 * s
-            if not ended:
-                c.text(f"{elapsed:.1f}s", bx - 52 * s, oy - 10 * s, 52 * s, 20 * s, 12 * s, argb(FAINT), align=2,
+                elapsed = (t.get("ms") or (time.time() * 1000 - t.get("startedAt", time.time() * 1000))) / 1000
+                c.text(f"{elapsed:.1f}s", rx - right, y0 + 11 * s, right, 20 * s, 12 * s, argb(MUTED), align=2,
                        family="Cascadia Mono")
-            if "close" in self.buttons:
-                x, y, w, h = self.buttons["close"]
-                c.line(x + 9 * s, y + 9 * s, x + w - 9 * s, y + h - 9 * s, argb(MUTED), 1.8 * s)
-                c.line(x + w - 9 * s, y + 9 * s, x + 9 * s, y + h - 9 * s, argb(MUTED), 1.8 * s)
-            # expansion
-            y = m + head
+            y = y0 + head
+            c.line(m + 1 * s, y, m + cw - 1 * s, y, argb("ffffff", 15), 1 * s)
+            # an approval: what will happen, then Skip / Allow, with the time left
             if confirm:
-                c.rounded(m + 12 * s, y, cw - 24 * s, extra - 12 * s, 12 * s, fill=argb("23170f"),
-                          stroke=argb(ACCENT, 110), width=1 * s)
-                ix = m + 26 * s
-                c.text("Allow this step?", ix, y + 10 * s, cw - 52 * s, 18 * s, 12.5 * s, argb(ACCENT), bold=True)
-                c.text(confirm.get("text", ""), ix, y + 31 * s, cw - 52 * s, 20 * s, 13 * s, argb(FG), bold=True)
-                c.text(confirm.get("reason", ""), ix, y + 52 * s, cw - 52 * s, 18 * s, 11.5 * s, argb(MUTED))
+                bx, by, bw, bh = x0, y + 12 * s, cw - 2 * pad, conf_h - 12 * s
+                c.rounded(bx, by, bw, bh, 12 * s, fill=argb(SURFACE_2), stroke=argb("ffffff", 26), width=1 * s)
+                ix, iw = bx + 14 * s, bw - 28 * s
+                c.text("Allow this step?", ix, by + 10 * s, iw, 16 * s, 11.5 * s, argb(WARN), bold=True)
+                c.text(confirm.get("text", ""), ix, by + 28 * s, iw, 20 * s, 13.5 * s, argb(FG), bold=True)
+                c.text(confirm.get("reason", ""), ix, by + 48 * s, iw, 18 * s, 12 * s, argb(MUTED))
                 left = max(0.0, 1 - (time.time() * 1000 - confirm.get("at", 0)) / (confirm.get("timeoutS", 30) * 1000))
-                by = y + extra - 56 * s
-                aw, sw = 78 * s, 66 * s
-                ax = m + cw - 26 * s - aw
+                c.rounded(ix, by + 72 * s, iw, 2 * s, 1 * s, fill=argb("ffffff", 15))
+                c.rounded(ix, by + 72 * s, iw * left, 2 * s, 1 * s, fill=argb(WARN, 220))
+                ah = 30 * s
+                aw, sw = 76 * s, 64 * s
+                ay = by + bh - ah - 12 * s
+                ax = bx + bw - 14 * s - aw
                 hov_a, hov_s = self.hover == "allow", self.hover == "skip"
-                c.rounded(ax, by, aw, 30 * s, 9 * s,
-                          fill=argb("ff8a45" if hov_a else ACCENT))
-                c.text("Allow", ax, by, aw, 30 * s, 12.5 * s, argb(ACCENT_INK), bold=True, align=1)
-                self.buttons["allow"] = (ax, by, aw, 30 * s)
+                c.rounded(ax, ay, aw, ah, 8 * s, fill=(argb(ACCENT_HOVER if hov_a else BTN_TOP), argb(ACCENT if hov_a else BTN_BOTTOM),
+                                                       0, ay, 0, ay + ah))
+                c.line(ax + 6 * s, ay + 0.8 * s, ax + aw - 6 * s, ay + 0.8 * s, argb("ffffff", 70), 1 * s)
+                c.text("Allow", ax, ay, aw, ah, 12.5 * s, argb(ACCENT_INK), bold=True, align=1)
+                self.buttons["allow"] = (ax, ay, aw, ah)
                 kx = ax - 8 * s - sw
-                c.rounded(kx, by, sw, 30 * s, 9 * s, fill=argb("273142" if hov_s else SURFACE_2), stroke=argb("ffffff", 30))
-                c.text("Skip", kx, by, sw, 30 * s, 12.5 * s, argb(FG), bold=True, align=1)
-                self.buttons["skip"] = (kx, by, sw, 30 * s)
-                c.rounded(m + 20 * s, y + extra - 24 * s, (cw - 40 * s) * left, 2.5 * s, 1.25 * s, fill=argb(ACCENT, 200))
-            elif ended and (t.get("summary") or t.get("error")):
-                ok = status == "done"
-                msg = t.get("summary") if ok else (t.get("error") or t.get("summary"))
-                c.rounded(m + 12 * s, y, cw - 24 * s, 30 * s, 9 * s, fill=argb("15261c" if ok else "2c1616"))
-                c.text(msg or "", m + 24 * s, y, cw - 48 * s, 30 * s, 12.5 * s, argb(FG))
+                c.rounded(kx, ay, sw, ah, 8 * s, fill=argb(SURFACE_3 if hov_s else SURFACE), stroke=argb("ffffff", 26), width=1 * s)
+                c.text("Skip", kx, ay, sw, ah, 12.5 * s, argb(FG), bold=True, align=1)
+                self.buttons["skip"] = (kx, ay, sw, ah)
+                y += conf_h
+            # steps: done check, live spinner, error cross; how long each took
+            if steps:
+                y += 6 * s
+                for st in steps:
+                    cy = y + row / 2
+                    gx = x0 + 6 * s
+                    state = st.get("status")
+                    say = st.get("kind") == "say"
+                    if say:
+                        c.circle(gx, cy, 2.2 * s, argb(MUTED))
+                    elif state == "done":
+                        c.line(gx - 4 * s, cy + 0.2 * s, gx - 1.2 * s, cy + 3 * s, argb(OK), 1.8 * s)
+                        c.line(gx - 1.2 * s, cy + 3 * s, gx + 4.2 * s, cy - 2.8 * s, argb(OK), 1.8 * s)
+                    elif state == "error":
+                        c.line(gx - 3.4 * s, cy - 3.4 * s, gx + 3.4 * s, cy + 3.4 * s, argb(BAD), 1.8 * s)
+                        c.line(gx + 3.4 * s, cy - 3.4 * s, gx - 3.4 * s, cy + 3.4 * s, argb(BAD), 1.8 * s)
+                    elif ended:
+                        c.circle(gx, cy, 2.2 * s, argb(FAINT))
+                    else:
+                        c.arc(gx, cy, 5 * s, 0, 360, argb("ffffff", 30), 1.8 * s)
+                        c.arc(gx, cy, 5 * s, (now * 450) % 360, 100, argb(ACCENT), 1.8 * s)
+                    live = state == "running" and not ended
+                    ms = st.get("ms")
+                    took = "" if ms is None or live or say else (f"{ms} ms" if ms < 1000 else f"{ms / 1000:.1f} s")
+                    tw = 50 * s if took else 0
+                    c.text(st.get("label", ""), tx, y, cw - pad * 2 - 24 * s - tw, row, 12.5 * s,
+                           argb(FG if live or say else MUTED), bold=live)
+                    if took:
+                        c.text(took, rx - tw, y, tw, row, 11 * s, argb(FAINT), align=2, family="Cascadia Mono")
+                    y += row
+                y += 6 * s
+            # footer: Esc Esc and Stop while working; the result once finished
+            if not ended:
+                c.line(m + 1 * s, y, m + cw - 1 * s, y, argb("ffffff", 15), 1 * s)
+                fy = y + 11 * s
+                kx = x0
+                for _ in range(2):
+                    kw = 30 * s
+                    c.rounded(kx, fy + 5 * s, kw, 20 * s, 6 * s, fill=argb(BAD, 36), stroke=argb(BAD, 76), width=1 * s)
+                    c.text("Esc", kx, fy + 5 * s, kw, 20 * s, 10.5 * s, argb(BAD), align=1, family="Cascadia Mono")
+                    kx += kw + 4 * s
+                c.text("to stop", kx + 4 * s, fy, 80 * s, 30 * s, 12 * s, argb(FAINT))
+                bw, bh = 76 * s, 30 * s
+                bx = rx - bw
+                hov = self.hover == "stop"
+                c.rounded(bx, fy, bw, bh, 8 * s, fill=argb(BAD, 56 if hov else 36), stroke=argb(BAD, 76), width=1 * s)
+                q = 8 * s
+                c.rounded(bx + 18 * s, fy + bh / 2 - q / 2, q, q, 1.5 * s, fill=argb(BAD))
+                c.text("Stop", bx + 30 * s, fy, bw - 36 * s, bh, 12.5 * s, argb(BAD), bold=True)
+                self.buttons["stop"] = (bx, fy, bw, bh)
+            elif msg:
+                tone = OK if ok else (MUTED if status == "stopped" else BAD)
+                c.rounded(x0, y + 4 * s, cw - 2 * pad, 32 * s, 8 * s, fill=argb(tone, 30))
+                c.text(msg, x0 + 12 * s, y + 4 * s, cw - 2 * pad - 24 * s, 32 * s, 12.5 * s, argb(FG))
             self._present(c, W, H)
         finally:
             c.close()
-
 
     def _button(self, name, x, y, w, h, label, bg, fg, size, c=None):
         self.buttons[name] = (x, y, w, h)
@@ -1023,18 +1074,21 @@ class Pointer:
         try:
             tx, ty = pad + bx, pad + by  # the tip
             rp = now - self.ripple_t0 if self.ripple_t0 else 99
-            if 0 <= rp < 0.45:
-                q = rp / 0.45
-                c.arc(tx, ty, (5 + 15 * q) * s, 0, 360, argb(ACCENT, int(200 * (1 - q) * alpha)), 2 * s)
+            if 0 <= rp < 0.35:  # a 24px ring that fades over 350 ms
+                q = rp / 0.35
+                q = 1 - (1 - q) ** 2
+                c.arc(tx, ty, (4 + 8 * q) * s, 0, 360, argb(ACCENT, int(210 * (1 - q) * alpha)), 1.75 * s)
             k = 1.5 * s
             pts = [(tx + (px - 5.5) * k, ty + (py - 3.2) * k) for px, py in MARK]
-            c.polygon([(x + 1 * s, y + 2 * s) for x, y in pts], fill=argb("000000", int(70 * alpha)))
-            c.polygon(pts, fill=argb(ACCENT, int(255 * alpha)), stroke=argb("ffffff", int(240 * alpha)), width=1.6 * s)
+            for dy, a in ((3.0, 28), (2.0, 40), (1.2, 52)):  # a soft shadow, mostly below
+                c.polygon([(x + 0.6 * s, y + dy * s) for x, y in pts], fill=argb("000000", int(a * alpha)))
+            c.polygon(pts, fill=argb(ACCENT, int(255 * alpha)), stroke=argb("ffffff", int(245 * alpha)), width=1 * s)
             if show_label:
                 lx, ly = tx + 16 * s, ty + 24 * s
-                c.rounded(lx, ly, lw, 24 * s, 12 * s, fill=argb(SURFACE, int(238 * alpha)),
+                c.rounded(lx, ly + 2 * s, lw, 24 * s, 12 * s, fill=argb("000000", int(40 * alpha)))
+                c.rounded(lx, ly, lw, 24 * s, 12 * s, fill=argb(SURFACE, int(240 * alpha)),
                           stroke=argb("ffffff", int(26 * alpha)), width=1)
-                c.text(self.label, lx, ly, lw, 24 * s, 12.5 * s, argb(FG, int(255 * alpha)), bold=True, align=1)
+                c.text(self.label, lx, ly, lw, 24 * s, 12 * s, argb(FG, int(255 * alpha)), bold=True, align=1)
             pt = POINT(round(self.x - pad), round(self.y - pad))
             size, src = SIZE(W, H), POINT(0, 0)
             blend = BLENDFUNCTION(0, 0, 255, AC_SRC_ALPHA)
