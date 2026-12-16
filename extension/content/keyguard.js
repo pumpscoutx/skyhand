@@ -3,11 +3,20 @@
 // sites with keyboard shortcuts (or typing tests) can't swallow those keys.
 // Only events aimed at Skyhand's own element are held back; the page's typing
 // is untouched. overlay.js handles the held keys through __skyhandOnKey.
+// The one exception: while the pill's text box is open, a page that pulled the
+// cursor back to itself (typing tests, editors) doesn't get the keys either:
+// __skyhandSteal types them into the pill instead.
 (() => {
   if (window.top !== window || window.__skyhandKeyguard) return;
   window.__skyhandKeyguard = true;
   const guard = (e) => {
-    if (!e.target || e.target.localName !== "skyhand-overlay") return;
+    if (!e.target) return;
+    if (e.target.localName !== "skyhand-overlay") {
+      const steal = window.__skyhandSteal;
+      try { if (!chrome.runtime.id) return; } catch { return; }
+      if (typeof steal === "function" && steal(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      return;
+    }
     // A copy left from before the extension was reloaded must not hold keys back
     // from the new one.
     try { if (!chrome.runtime.id) return; } catch { return; }

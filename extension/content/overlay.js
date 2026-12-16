@@ -116,7 +116,11 @@
   if (!window.__skyhandKeyguard) {
     window.__skyhandKeyguard = true; // injected without keyguard.js: guard from here
     const guard = (e) => {
-      if (!e.target || e.target.localName !== "skyhand-overlay") return;
+      if (!e.target) return;
+      if (e.target.localName !== "skyhand-overlay") {
+        if (typeof window.__skyhandSteal === "function" && window.__skyhandSteal(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+        return;
+      }
       try { if (!chrome.runtime.id) return; } catch { return; }
       e.stopImmediatePropagation();
       window.__skyhandOnKey(e);
@@ -516,7 +520,7 @@
     vp.dataset.open = String(on);
     $(".vp-type").inert = !on;
     $(".vp-now").inert = on;
-    if (on) setTimeout(() => vpInput.focus(), 180);
+    if (on) setTimeout(() => typing && vpInput.focus({ preventScroll: true }), 180);
     else vpInput.blur();
   }
 
@@ -560,6 +564,46 @@
   }
   // A click anywhere else folds the text box back into the pill (the draft stays).
   document.addEventListener("pointerdown", (e) => { if (typing && !e.composedPath().includes(host)) setTyping(false); }, true);
+  // Pages that keep focus on their own box (typing tests, editors, games) pull the
+  // cursor back the moment the pill's box gets it. While the box is open, keys the
+  // page would get are typed into the pill instead (keyguard.js calls this first,
+  // before the page's own handlers). It stops when you click elsewhere, press
+  // Escape, send, or switch tabs. Browser shortcuts (Ctrl+T, F5...) still work.
+  let refocused = [];
+  vpInput.addEventListener("blur", () => setTimeout(() => {
+    const now = Date.now();
+    refocused = refocused.filter((t) => now - t < 1000);
+    if (!typing || document.hidden || root.activeElement === vpInput || refocused.length >= 3) return;
+    refocused.push(now); // one try: a page that keeps taking it back is handled below
+    vpInput.focus({ preventScroll: true });
+  }, 0));
+  const edit = (start, end, text) => {
+    vpInput.setRangeText(text, start, end, "end");
+    syncSend();
+  };
+  window.__skyhandSteal = (e) => {
+    if (!typing || document.hidden || !vp.isConnected) return false;
+    if (e.type === "paste") {
+      const text = (e.clipboardData && e.clipboardData.getData("text")) || "";
+      edit(vpInput.selectionStart, vpInput.selectionEnd, text.replace(/\s+/g, " "));
+      return true;
+    }
+    if (e.type !== "keydown") return ["keypress", "keyup", "beforeinput", "textInput"].includes(e.type);
+    const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+    const a = vpInput.selectionStart, b = vpInput.selectionEnd, v = vpInput.value;
+    if (k.length === 1 && (!ctrl || e.altKey)) edit(a, b, k); // (Ctrl+Alt is AltGr)
+    else if (k === "Backspace") a !== b ? edit(a, b, "") : a && edit(ctrl ? v.slice(0, a).replace(/\S*\s*$/, "").length : a - 1, a, "");
+    else if (k === "Delete") a !== b ? edit(a, b, "") : edit(a, Math.min(v.length, a + 1), "");
+    else if (k === "ArrowLeft" || k === "ArrowRight") {
+      const p = k === "ArrowLeft" ? (a !== b ? a : Math.max(0, a - 1)) : (a !== b ? b : Math.min(v.length, b + 1));
+      vpInput.setSelectionRange(p, p);
+    } else if (k === "Home" || k === "End") { const p = k === "Home" ? 0 : v.length; vpInput.setSelectionRange(p, p); }
+    else if (ctrl && k.toLowerCase() === "a") vpInput.setSelectionRange(0, v.length);
+    else if (k === "Enter" && !e.isComposing) sendTyped();
+    else if (k === "Escape") setTyping(false);
+    else return false; // Ctrl+V (the paste above), Tab, shortcuts, F-keys: the browser's
+    return true;
+  };
   // Typing on the page while the microphone is on: the keyboard's clatter can be
   // heard as words and start something you didn't ask for. Listening pauses, and
   // comes back a moment after the typing stops.

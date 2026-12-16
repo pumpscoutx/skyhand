@@ -42,6 +42,7 @@ ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 WM_DESTROY, WM_CLOSE, WM_COMMAND, WM_TIMER, WM_HOTKEY = 0x0002, 0x0010, 0x0111, 0x0113, 0x0312
 WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_RBUTTONUP, WM_LBUTTONDBLCLK = 0x0202, 0x0200, 0x0020, 0x0205, 0x0203
 WM_APP = 0x8000
+WM_CHAR, WM_ACTIVATE, GWL_EXSTYLE = 0x0102, 0x0006, -20
 WM_TRAY, WM_CALL, WM_STATE, WM_SHOWAPP = WM_APP + 1, WM_APP + 2, WM_APP + 3, WM_APP + 4
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION = 0, 1, 2, 4
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO, NIF_SHOWTIP = 1, 2, 4, 0x10, 0x80
@@ -173,6 +174,13 @@ _sig(user32, "SetCursor", wintypes.HANDLE, wintypes.HANDLE)
 _sig(user32, "CreateIconIndirect", wintypes.HICON, ctypes.POINTER(ICONINFO))
 _sig(user32, "EnumWindows", wintypes.BOOL, ENUMPROC, wintypes.LPARAM)
 _sig(user32, "GetWindowThreadProcessId", wintypes.DWORD, wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+_sig(user32, "GetWindowLongPtrW", ctypes.c_ssize_t, wintypes.HWND, ctypes.c_int)
+_sig(user32, "SetWindowLongPtrW", ctypes.c_ssize_t, wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t)
+_sig(user32, "OpenClipboard", wintypes.BOOL, wintypes.HWND)
+_sig(user32, "CloseClipboard", wintypes.BOOL)
+_sig(user32, "GetClipboardData", wintypes.HANDLE, wintypes.UINT)
+_sig(kernel32, "GlobalLock", ctypes.c_void_p, wintypes.HANDLE)
+_sig(kernel32, "GlobalUnlock", wintypes.BOOL, wintypes.HANDLE)
 _sig(user32, "GetClassNameW", I, wintypes.HWND, wintypes.LPWSTR, I)
 _sig(user32, "FindWindowW", wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
 _sig(user32, "GetDpiForSystem", U)
@@ -489,7 +497,8 @@ ORB_FILE = Path(__file__).with_name("web") / "orb.png"  # the logo, cropped roun
 class Orb:
     """The voice widget at the top centre: the logo glowing in orange, rings
     that ripple with your voice, and a pill with one line of status and Stop.
-    Click the logo to stop or start listening; click the pill for the window."""
+    Click the logo to stop or start listening; click the pill to type a request
+    (Enter sends, Escape cancels); right-click it for the window."""
 
     W = 440
 
@@ -511,6 +520,11 @@ class Orb:
         self.opened_at: float | None = None
         self._active = False  # listening for requests (not only for "Hey Sky")
         self.pos = None  # top-left on screen, device pixels
+        # Typing instead of talking: click the pill, type, Enter. The widget takes the
+        # keyboard only while you type, then hands it back to the app you were in.
+        self.typing = False
+        self.draft = ""
+        self._prev_fg = None
 
     def create(self, hinst, proc) -> None:
         cls = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0x0008, proc, 0, 0, hinst, None,
@@ -545,6 +559,8 @@ class Orb:
         if v.get("listening") or v.get("error"):
             self.opened_at = None  # started (or failed): no more "Getting ready"
         self.view = orb_view(snap, time.monotonic(), self.ended_at, self.opened_at) if self.open else None
+        if self.typing:
+            self.view = {"mode": "typing", "text": self.draft, "stop": "send"}
         if self.view is None:
             self.hide()
         else:
@@ -555,7 +571,7 @@ class Orb:
 
         if not self.open:
             return self.hide()
-        if idle_too_long(self.snap, self.quiet_since, time.monotonic()):
+        if not self.typing and idle_too_long(self.snap, self.quiet_since, time.monotonic()):
             self.close()
             return
         self.update(self.snap)
@@ -595,7 +611,7 @@ class Orb:
         try:
             mode = view["mode"]
             level = float(v.get("level") or 0.0) if mode == "listening" else 0.0
-            hot = {"listening": "ff7a1a", "working": "ff8a35", "done": "ff9a40", "failed": "ff5a4a", "error": "ff5a4a"}[mode]
+            hot = {"typing": "ff7a1a", "listening": "ff7a1a", "working": "ff8a35", "done": "ff9a40", "failed": "ff5a4a", "error": "ff5a4a"}[mode]
             # a soft glow that breathes, and grows with your voice
             breathe = 0.5 + 0.5 * math.sin(now * 2.2)
             glow = R + (10 + 5 * breathe + 14 * level) * s
@@ -621,6 +637,10 @@ class Orb:
                 c.circle(cx, cy, R, argb(ACCENT))
             self.buttons = {"orb": (cx - R - 4 * s, cy - R - 4 * s, 2 * R + 8 * s, 2 * R + 8 * s)}
 
+            if mode == "typing":
+                self._draw_typing(c, cx, pill_y, pill_h, W, now)
+                self._present(c, W, H)
+                return
             # the pill: one line, and Stop
             text = view["text"]
             size = 13 * s
@@ -663,6 +683,91 @@ class Orb:
             user32.SetTimer(self.hwnd, 1, 33, None)  # ~30 frames a second while shown
             self.visible = True
 
+    def _draw_typing(self, c: Canvas, cx: float, pill_y: float, pill_h: float, W: int, now: float) -> None:
+        s = self.s
+        size = 13 * s
+        btn = 26 * s
+        pw = min(W - 24 * s, 380 * s)
+        px = cx - pw / 2
+        for i in range(8, 0, -1):
+            g = i * 1.1 * s
+            c.rounded(px - g, pill_y - g + 3 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
+                      fill=argb("000000", round(1 + (8 - i) * 0.8)))
+        c.rounded(px, pill_y, pw, pill_h, pill_h / 2, fill=argb("ffffff", 250), stroke=argb("ff7a1a", 90), width=1.2 * s)
+        room = pw - 16 * s - btn - 16 * s
+        shown = self.draft
+        while shown and c.measure(shown, size) > room:  # the end of what you typed stays in view
+            shown = shown[1:]
+        tx = px + 16 * s
+        if shown:
+            c.text(shown, tx, pill_y, room, pill_h, size, argb("1d2129"))
+        else:
+            c.text("Type what Skyhand should do", tx, pill_y, room, pill_h, size, argb("1d2129", 110))
+        if int(now * 1.8) % 2 == 0:  # the caret
+            x = tx + (c.measure(shown, size) if shown else 0) + 1 * s
+            c.line(x, pill_y + 10 * s, x, pill_y + pill_h - 10 * s, argb("ff7a1a"), 1.4 * s)
+        bx, by = px + pw - btn - 5 * s, pill_y + (pill_h - btn) / 2
+        ready = bool(self.draft.strip())
+        c.circle(bx + btn / 2, by + btn / 2, btn / 2, argb("ff7a1a" if ready else "d9dbe0"))
+        mx, my, a = bx + btn / 2, by + btn / 2, 5.5 * s  # an up arrow
+        c.line(mx, my + a, mx, my - a, argb("ffffff"), 1.8 * s)
+        c.line(mx - a * 0.8, my - a * 0.2, mx, my - a, argb("ffffff"), 1.8 * s)
+        c.line(mx + a * 0.8, my - a * 0.2, mx, my - a, argb("ffffff"), 1.8 * s)
+        self.buttons["stop"] = (bx, by, btn, btn)
+        self.buttons["pill"] = (px, pill_y, pw - btn - 8 * s, pill_h)
+
+    # ----------------------------------------------------------- typing
+    def start_typing(self) -> None:
+        """The pill becomes a text box. The microphone pauses so the two can't both start a task."""
+        if self.typing:
+            return
+        self._prev_fg = user32.GetForegroundWindow()
+        self.typing = True
+        self.open = True
+        if (self.snap.get("voice") or {}).get("listening"):
+            self.shell.call_app(lambda app: asyncio.ensure_future(app.voice_rest()))
+        ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & ~WS_EX_NOACTIVATE)
+        self.update(self.snap)
+        self.shell._focus(self.hwnd)
+
+    def stop_typing(self, give_back: bool = True) -> None:
+        if not self.typing:
+            return
+        self.typing = False
+        ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE)
+        prev, self._prev_fg = self._prev_fg, None
+        if give_back and prev and user32.IsWindow(prev) and prev != self.hwnd:
+            self.shell._focus(prev)  # the task acts on the app you were in, not on Skyhand
+        self.update(self.snap)
+
+    def send(self) -> None:
+        text = " ".join(self.draft.split())
+        if not text:
+            return
+        self.draft = ""
+        self.stop_typing()
+        self.quiet_since = time.monotonic()
+        self.shell.call_app(lambda app: app.start_task(text, app.prefs.get("mode") == "live"))
+
+    def key(self, ch: int) -> None:
+        if ch == 13:
+            self.send()
+        elif ch == 27:
+            self.stop_typing()
+        elif ch == 8:
+            self.draft = self.draft[:-1]
+        elif ch == 127:  # Ctrl+Backspace: the last word
+            d = self.draft.rstrip()
+            self.draft = d[: len(d) - len(d.split(" ")[-1])]
+        elif ch == 22:  # Ctrl+V
+            self.draft = (self.draft + " ".join(_clipboard_text().split()))[:2000]
+        elif ch >= 32:
+            self.draft = (self.draft + chr(ch))[:2000]
+        if self.typing:
+            self.update(self.snap)
+
     # ----------------------------------------------------------- input
     def hit(self, x: int, y: int) -> str:
         for name in ("stop", "orb", "pill"):
@@ -675,6 +780,10 @@ class Orb:
         name = self.hit(x, y)
         stop = (self.view or {}).get("stop")
         listening = bool((self.snap.get("voice") or {}).get("listening"))
+        if self.typing and name == "stop":
+            return self.send()
+        if self.typing and name == "orb":
+            return self.stop_typing()
         if name == "stop" and stop == "task":
             self.shell.call_app(lambda app: app.stop_task("stopped from the voice widget"))
         elif name == "stop":
@@ -685,7 +794,23 @@ class Orb:
             else:
                 self.show()
         elif name == "pill":
-            self.shell.show_window()
+            self.start_typing()  # right-click opens the window
+
+
+def _clipboard_text() -> str:
+    if not user32.OpenClipboard(None):
+        return ""
+    try:
+        h = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        p = kernel32.GlobalLock(h) if h else None
+        if not p:
+            return ""
+        try:
+            return ctypes.wstring_at(p)[:2000]
+        finally:
+            kernel32.GlobalUnlock(h)
+    finally:
+        user32.CloseClipboard()
 
 
 class Card:
@@ -1238,7 +1363,16 @@ class Shell:
             if msg == WM_LBUTTONUP:
                 self.orb.click(x, y)
                 return 0
+            if msg == WM_CHAR:
+                if self.orb.typing:
+                    self.orb.key(wp)
+                return 0
+            if msg == WM_ACTIVATE:
+                if (wp & 0xFFFF) == 0 and self.orb.typing:  # you clicked into another app: the draft stays
+                    self.orb.stop_typing(give_back=False)
+                return 0
             if msg == WM_RBUTTONUP:
+                self.orb.stop_typing(give_back=False)
                 self._show_edge("")
                 return 0
             if msg == WM_MOUSEMOVE:
@@ -1250,7 +1384,7 @@ class Shell:
                 user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(IDC_HAND if self.orb.hover else IDC_ARROW)))
                 return 1
             if msg == 0x0021:  # WM_MOUSEACTIVATE: never take focus from the app you're working in
-                return 3
+                return 1 if self.orb.typing else 3  # (except while you type in the pill)
         except Exception:
             log_error("voice widget")
         return user32.DefWindowProcW(hwnd, msg, wp, lp)
