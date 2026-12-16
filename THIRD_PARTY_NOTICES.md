@@ -52,6 +52,10 @@ components below, each under its own license; each project publishes its full li
 | uvicorn | 0.57.0 | BSD-3-Clause |
 | websockets | 15.0.1 | BSD-3-Clause |
 
+**Icons:** the desktop window's icons are from Lucide 0.468.0 (<https://lucide.dev>), ISC License, copyright Lucide
+Contributors; portions copyright Cole Bemis (Feather, MIT). They are copied as SVG paths into
+`src/skyhand/desktop/web/icons.js`.
+
 ## Downloaded on first use
 
 **On-device speech model:** `sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06`, the Kroko ASR English

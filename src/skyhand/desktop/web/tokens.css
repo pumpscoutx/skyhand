@@ -1,0 +1,127 @@
+/* Skyhand desktop window: design tokens. The single source of truth for colour,
+   type, radius, spacing and motion. desktop.css uses only these variables.
+   "Calm precision": layered surfaces, hairlines, one accent (#FF6A1F) used only
+   for the primary action, focus, the current selection and live activity.
+   Every text colour here meets WCAG AA (4.5:1) on every surface it sits on. */
+:root {
+  /* accent: identical in both themes */
+  --accent: #FF6A1F;
+  --accent-hover: #FF7F3F;
+  --accent-pressed: #E85A12;
+  --accent-soft: rgba(255, 106, 31, .12);
+  --accent-ring: rgba(255, 106, 31, .45);
+  --accent-glow: rgba(255, 106, 31, .10);
+  --accent-ink: #1A0B02;              /* text on orange: 5.9:1 or more across the button gradient */
+  --btn-top: #FF7A33;
+  --btn-bottom: #F2600F;
+  --btn-top-hover: #FF8A4A;
+  --btn-bottom-hover: #FF6A1F;
+  --btn-highlight: rgba(255, 255, 255, .28);
+  --btn-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  --ink-key-bg: rgba(26, 11, 2, .10);   /* keycap printed on the orange button */
+  --ink-key-line: rgba(26, 11, 2, .20);
+  --ink-key-edge: rgba(26, 11, 2, .30);
+  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, .30);
+  /* Appearance tiles: small pictures of each theme, the same in both themes */
+  --preview-dark-bg: #0A0D12;
+  --preview-dark-line: #1D2330;
+  --preview-light-bg: #F6F7F9;
+  --preview-light-line: #E8EBF0;
+  --preview-auto-line: rgba(127, 135, 150, .35);
+
+  /* type */
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-16: 16px; --fs-20: 20px; --fs-28: 28px;
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600;
+  --tracking-title: -.01em;
+
+  /* radius */
+  --r-control: 8px; --r-key: 6px; --r-card: 12px; --r-overlay: 14px; --r-hero: 16px; --r-pill: 999px;
+
+  /* spacing: 4pt scale */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px;
+
+  /* layout */
+  --content-max: 640px;
+  --target: 32px;
+
+  /* motion */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --t-hover: 120ms; --t-toggle: 160ms; --t-tab: 200ms; --t-page: 180ms; --t-ripple: 350ms;
+
+  color-scheme: dark light;
+}
+
+/* ------------------------------------------------------------------ dark */
+:root, :root[data-theme="dark"] {
+  --bg-0: #0A0D12;      /* window */
+  --bg-1: #10141B;      /* surface */
+  --bg-2: #161B24;      /* raised */
+  --bg-3: #1D2330;      /* hover */
+  --line: rgba(255, 255, 255, .06);
+  --line-strong: rgba(255, 255, 255, .10);
+  --key-edge: rgba(0, 0, 0, .55);
+  --tab-track: #10141B;
+  --tab-thumb: #1D2330;
+  --text-1: #EDF0F5;    /* 13.8:1 on bg-3 */
+  --text-2: #A3ACBB;    /* 6.9:1 on bg-3 */
+  --text-3: #8690A1;    /* 4.9:1 on bg-3 (brief's #7D8697 was 4.3:1) */
+  --accent-text: #FF6A1F; /* 5.5:1 on bg-3 */
+  --success: #3DD68C;
+  --warning: #F5B83D;
+  --danger: #FF6B6B;
+  --info: #5AA9FF;
+  --success-soft: rgba(61, 214, 140, .12);
+  --warning-soft: rgba(245, 184, 61, .12);
+  --danger-soft: rgba(255, 107, 107, .14);
+  --danger-soft-hover: rgba(255, 107, 107, .22);
+  --danger-line: rgba(255, 107, 107, .30);
+  --info-soft: rgba(90, 169, 255, .12);
+  --thumb: #FFFFFF;
+  --track-off: rgba(255, 255, 255, .16);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .40);
+  --shadow-2: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 4px 16px rgba(0, 0, 0, .35);
+  --shadow-3: 0 12px 40px rgba(0, 0, 0, .45);
+  --toast-bg: #EDF0F5;
+  --toast-fg: #0A0D12;
+  --scrim: rgba(10, 13, 18, .6);
+  color-scheme: dark;
+}
+
+/* ----------------------------------------------------------------- light */
+:root[data-theme="light"] {
+  --bg-0: #F6F7F9;
+  --bg-1: #FFFFFF;
+  --bg-2: #F0F2F5;
+  --bg-3: #E8EBF0;
+  --line: rgba(15, 20, 32, .08);
+  --line-strong: rgba(15, 20, 32, .14);
+  --key-edge: rgba(15, 20, 32, .22);
+  --tab-track: #EBEEF2;
+  --tab-thumb: #FFFFFF;
+  --text-1: #0F1420;    /* 15:1 on bg-3 */
+  --text-2: #4A5465;    /* 6.3:1 on bg-3 */
+  --text-3: #5F6979;    /* 4.6:1 on bg-3 (brief's #6B7586 was 4.3:1 on bg-0) */
+  --accent-text: #B83D0A; /* the orange as text: 4.7:1 on bg-3 */
+  --success: #137036;
+  --warning: #8A5300;
+  --danger: #B42323;
+  --info: #1A5BC4;
+  --success-soft: rgba(19, 112, 54, .10);
+  --warning-soft: rgba(138, 83, 0, .10);
+  --danger-soft: rgba(180, 35, 35, .08);
+  --danger-soft-hover: rgba(180, 35, 35, .14);
+  --danger-line: rgba(180, 35, 35, .28);
+  --info-soft: rgba(26, 91, 196, .10);
+  --thumb: #FFFFFF;
+  --track-off: rgba(15, 20, 32, .20);
+  --shadow-1: 0 1px 2px rgba(15, 20, 32, .06);
+  --shadow-2: 0 1px 2px rgba(15, 20, 32, .05), 0 4px 14px rgba(15, 20, 32, .06);
+  --shadow-3: 0 12px 40px rgba(15, 20, 32, .16);
+  --toast-bg: #0F1420;
+  --toast-fg: #F6F7F9;
+  --scrim: rgba(246, 247, 249, .6);
+  color-scheme: light;
+}
