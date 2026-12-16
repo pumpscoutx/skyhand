@@ -11,6 +11,8 @@
   --accent-soft: rgba(255, 106, 31, .12);
   --accent-ring: rgba(255, 106, 31, .45);
   --accent-glow: rgba(255, 106, 31, .10);
+  --accent-focus: rgba(255, 106, 31, .25);  /* the soft 4px ring round a focused composer */
+  --on-accent: #FFFFFF;                     /* icons on the orange send button */
   --accent-ink: #1A0B02;              /* text on orange: 5.9:1 or more across the button gradient */
   --btn-top: #FF7A33;
   --btn-bottom: #F2600F;
@@ -33,7 +35,7 @@
   --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
-  --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-16: 16px; --fs-20: 20px; --fs-28: 28px;
+  --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px; --fs-16: 16px; --fs-20: 20px; --fs-28: 28px;
   --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600;
   --tracking-title: -.01em;
 
@@ -89,6 +91,10 @@
   --toast-bg: #EDF0F5;
   --toast-fg: #0A0D12;
   --scrim: rgba(10, 13, 18, .6);
+  --scroll-thumb: rgba(255, 255, 255, .18);
+  --danger-tint: rgba(255, 107, 107, .08);
+  --danger-tint-line: rgba(255, 107, 107, .25);
+  --bar-bg: rgba(10, 13, 18, .92);
   color-scheme: dark;
 }
 
@@ -127,5 +133,9 @@
   --toast-bg: #0F1420;
   --toast-fg: #F6F7F9;
   --scrim: rgba(246, 247, 249, .6);
+  --scroll-thumb: rgba(15, 20, 32, .22);
+  --danger-tint: rgba(180, 35, 35, .06);
+  --danger-tint-line: rgba(180, 35, 35, .25);
+  --bar-bg: rgba(246, 247, 249, .92);
   color-scheme: light;
 }
