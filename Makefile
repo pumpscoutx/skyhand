@@ -42,7 +42,8 @@ test: test-python test-swift
 
 test-python: $(PY)
 	$(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev]' 2>/dev/null || uv pip install --quiet --python $(PY) -e '.[dev]'
-	$(PY) -m pytest -p no:cacheprovider
+	@# A short temp folder: macOS caps Unix socket paths at 104 bytes, and the server tests open one in a temp home.
+	$(PY) -m pytest -p no:cacheprovider --basetemp=/tmp/skyhand-pytest
 
 test-swift:
 	app/scripts/test.sh
