@@ -78,7 +78,7 @@ that records what was booked: both runs were checked, and were right.
 
 | | |
 |---|---|
-| **Reads the screen by name** | Every step on Windows now carries the window's controls through UI Automation: type, name, value and place. Asked "how many folders are on my desktop", it counts them from the list instead of squinting at a 1280-pixel screenshot, and it can click `#12` instead of guessing pixels. In the browser it reads the page's visible text, so a typing test is typed word for word. |
+| **Reads the screen by name** | Every step on Windows now carries the window's controls through UI Automation: type, name, value and place. Asked "how many folders are on my desktop", it counts them from the list instead of squinting at a 1280-pixel screenshot, and it can `press #12` instead of guessing pixels. In the browser it reads the page's visible text, so a typing test is typed word for word. |
 | **Keep talking while it works** | Say or type more while Skyhand is busy (*"…and play the first one"*): your words join the running task and the plan changes at once. No more "already working, stop it first". |
 | **Knows when you're not talking to it** | Talking to someone beside you, a phone call, reading aloud, or *"look, it's opening YouTube"* is ignored, and more strictly while a task runs. |
 | **Faster, and never off-task** | Fewer wasted turns, real key presses for typing, done noticed in the same reply as the last step, and it never picks an old request back up. |
@@ -213,7 +213,7 @@ finished.
 | Stage | What happens | Why it's fast |
 |---|---|---|
 | **See** | Only changed frames are kept (a change gate on a ring buffer). Each turn pairs the screenshot with a numbered element table: UI Automation on Windows, the DOM and visible text in the browser, Accessibility on the Mac. | The model reads names instead of pixels, so it needs fewer looks. |
-| **Decide** | One planner model writes plain command lines (`click #12`, `type "…"`, `press ctrl+s`). Quick yes/no questions (is the request complete? is this step done? did the screen change under the plan?) go to a separate decision model. | Commands stream: each line runs the moment it is complete. |
+| **Decide** | One planner model writes plain command lines (`press #12`, `type "…"`, `press ctrl+s`). Quick yes/no questions (is the request complete? is this step done? did the screen change under the plan?) go to a separate decision model. | Commands stream: each line runs the moment it is complete. |
 | **Act** | A safety gate checks every command (right window in front? allowed? kill switch?), then real mouse and keyboard input, or DevTools input inside a browser tab. | No round trip per click. |
 | **Check** | "Done" is judged on a fresh screenshot by a second model before Skyhand says it's done. | Checked in the background while the next step runs. |
 
