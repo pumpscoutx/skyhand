@@ -33,7 +33,6 @@ const EXAMPLES = [
   "Open the Downloads folder and sort it by date",
   "Find tomorrow's weather in the browser",
 ];
-const EXAMPLE_ICONS = ["notebook-pen", "moon", "folder-open", "cloud-sun"];
 
 // Paint in the system theme before the first state arrives, so there is no flash.
 document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -179,7 +178,6 @@ function friendlyModel(m) {
   }
   return out.join(" ");
 }
-const monogram = (m) => (String(m.name || m.vendor || "?").trim()[0] || "?").toUpperCase();
 
 function renderChip() {
   const chip = $(".chip");
@@ -187,7 +185,6 @@ function renderChip() {
   chip.dataset.state = conn === "connected" ? (noModel ? "connecting" : "connected") : conn === "unpaired" ? "unpaired" : "connecting";
   const label = conn === "unpaired" ? "Reopen from the tray" : conn !== "connected" ? "Connecting" : noModel ? "Choose a model" : friendlyModel(state.model);
   $(".chip-text").textContent = label;
-  $(".chip-glyph").textContent = state && conn === "connected" && !noModel ? monogram(state.model) : "";
   chip.title = state ? `${state.model.name} · ${state.model.model}` : "";
   chip.setAttribute("aria-label", `Model: ${label}. Change model`);
 }
@@ -204,6 +201,8 @@ function renderComposer() {
   const noModel = !state.model.ready;
   $(".run").disabled = busy || conn !== "connected" || noModel;
   $(".run").dataset.busy = String(!!busy);
+  $(".run").setAttribute("aria-label", busy ? "Working" : mode === "live" ? "Run" : "Preview");
+  $(".composer").dataset.mode = mode;
   $(".run-label").textContent = busy ? "Working…" : mode === "live" ? "Run" : "Preview";
   const notice = $(".notice");
   notice.hidden = !noModel && conn === "connected";
@@ -215,12 +214,9 @@ function renderComposer() {
       const b = h("button", "example");
       b.type = "button";
       b.title = ex;
-      const fromHistory = recent.includes(ex);
-      const tile = h("span", "ex-tile");
-      tile.innerHTML = icon(fromHistory ? "history" : EXAMPLE_ICONS[EXAMPLES.indexOf(ex)] || "sparkles");
       const arrow = h("span", "ex-arrow");
       arrow.innerHTML = icon("arrow-right");
-      b.append(tile, h("span", "ex-title", ex), arrow);
+      b.append(h("span", "ex-title", ex), arrow);
       b.addEventListener("click", () => {
         $(".prompt").value = ex;
         autosize();
@@ -401,10 +397,8 @@ function renderModelSummary() {
   let sum = $(".model-summary", card);
   if (!sum) {
     const head = $(".models-head h3", card);
-    if (head && !head.querySelector(".i")) head.insertAdjacentHTML("afterbegin", icon("cpu"));
     sum = h("div", "model-summary");
-    sum.innerHTML = `<span class="provider-tile" aria-hidden="true"></span>
-      <span class="model-meta"><span class="model-friendly"><span></span><span class="pill-ok"><i></i>Ready</span></span><span class="model-provider"></span></span>
+    sum.innerHTML = `<span class="model-meta"><span class="model-friendly"><span></span><span class="pill-ok"><i></i>Ready</span></span><span class="model-provider"></span></span>
       <button class="btn secondary small model-change" type="button">Change</button>`;
     const det = h("details", "model-details");
     det.innerHTML = `<summary>Details${icon("chevron-down")}</summary><dl></dl>`;
@@ -413,7 +407,6 @@ function renderModelSummary() {
   }
   const m = state.model;
   const plan = String(m.vendor || "").endsWith("-plan");
-  $(".provider-tile", sum).textContent = monogram(m);
   $(".model-friendly > span", sum).textContent = friendlyModel(m);
   $(".model-provider", sum).textContent = plan ? `Your ${m.name}` : m.name;
   const rows = [["Model id", m.model && m.model !== "default" ? m.model : "Default"]];

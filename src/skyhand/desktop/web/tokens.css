@@ -64,6 +64,8 @@
   --line-strong: rgba(255, 255, 255, .10);
   --key-edge: rgba(0, 0, 0, .55);
   --tab-track: #10141B;
+  --line-focus: rgba(255, 255, 255, .22);
+  --shadow-focus: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 8px 28px rgba(0, 0, 0, .45);
   --tab-thumb: #1D2330;
   --text-1: #EDF0F5;    /* 13.8:1 on bg-3 */
   --text-2: #A3ACBB;    /* 6.9:1 on bg-3 */
@@ -100,6 +102,8 @@
   --line-strong: rgba(15, 20, 32, .14);
   --key-edge: rgba(15, 20, 32, .22);
   --tab-track: #EBEEF2;
+  --line-focus: rgba(15, 20, 32, .24);
+  --shadow-focus: 0 1px 2px rgba(15, 20, 32, .06), 0 8px 24px rgba(15, 20, 32, .10);
   --tab-thumb: #FFFFFF;
   --text-1: #0F1420;    /* 15:1 on bg-3 */
   --text-2: #4A5465;    /* 6.3:1 on bg-3 */
