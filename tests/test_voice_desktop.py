@@ -70,10 +70,12 @@ def app(tmp_path, monkeypatch):
 
         async def work():
             a.hold["brain"] = brain
-            # still working when the sentence ends, however slow the machine
-            while a.voice is not None and not (a.voice.task and a.voice.task.done()):
+            # still working when the sentence ends, however slow the machine: until the
+            # final words arrive (capped, so a missing final fails the asserts, not a timeout)
+            for _ in range(600):
+                if any(final for _, final, _ in brain.updates):
+                    break
                 await asyncio.sleep(0.02)
-            await asyncio.sleep(0.2)
             a.hold.pop("brain", None)
 
         a.runner = asyncio.ensure_future(work())
