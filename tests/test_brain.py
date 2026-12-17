@@ -359,3 +359,63 @@ def test_after_an_action_it_looks_once_the_screen_is_still():
     assert waited >= last_change + 0.15  # looked after it went still
     assert waited < 1.2
     assert reads and boosts
+
+
+def test_a_check_that_keeps_disagreeing_stops_instead_of_redoing_the_task():
+    """The model keeps saying done and the check keeps saying no: after a few rounds it stops
+    (honestly unverified) rather than spending every turn left redoing the task."""
+    from skyhand.brain.loop import MAX_DONE_REJECTIONS
+
+    scripts = ['click 10 10\ndone "x"\n'] * 10
+    brain, provider, backend, decider = make(scripts, decider=FakeDecider({"risk": 0, "step_done": 0.1}),
+                                             max_turns=10, dry_run=False, app_response_timeout_s=0.01)
+    result = asyncio.run(brain.run("t"))
+    assert result.status == "unverified" and "disagreed" in result.error
+    assert len(provider.calls) == MAX_DONE_REJECTIONS
+    # One look per done: the next turn does not judge the same screen again.
+    assert sum(c["questions"] == ["step_done"] for c in decider.calls) == MAX_DONE_REJECTIONS
+
+
+def test_the_done_check_knows_what_was_done_along_the_way():
+    brain, provider, backend, decider = make('type "site/index.html\\n"\nclick 10 10\ndone "on pricing"\n',
+                                             decider=FakeDecider({"risk": 0, "step_done": 0.9}),
+                                             dry_run=False, app_response_timeout_s=0.01)
+    result = asyncio.run(brain.run("open index.html and go to pricing"))
+    assert result.status == "done"
+    text = [c["text"] for c in decider.calls if c["questions"] == ["step_done"]][-1]
+    assert 'type "site/index.html\\n"' in text and "click 10 10" in text
+
+
+def test_a_wait_is_over_at_once_when_the_page_already_loaded():
+    """type an address + Enter, then wait 1500: the page loaded while the reply was still
+    being written, so the wait ends at once instead of sleeping 1.5 s."""
+    brain, *_ = make('done "x"\n', dry_run=False)
+
+    async def go():
+        brain._last_dispatch_t = brain.clock.now()
+        await asyncio.sleep(0.05)
+        brain.ring.push(Frame(b"\xff\xd8jpeg", 1280, 831, brain.clock.now(), display=DISPLAY, changed=True))
+        await asyncio.sleep(0.4)  # the page has been still since
+        return await brain._smart_wait(1.5)
+
+    assert asyncio.run(go()) < 0.1
+
+
+def test_a_wait_with_no_reaction_yet_still_waits():
+    brain, *_ = make('done "x"\n', dry_run=False)
+
+    async def go():
+        brain._last_dispatch_t = brain.clock.now()
+        return await brain._smart_wait(0.4)
+
+    assert asyncio.run(go()) >= 0.39
+
+
+def test_the_early_check_knows_an_answer_was_not_said_yet():
+    """'Tell me the port': the page showing it is not the end, the answer must be said."""
+    brain, provider, backend, decider = make(['click 10 10\n', 'say "8123"\ndone "8123"\n'],
+                                             decider=FakeDecider({"risk": 0, "step_done": 0.1}),
+                                             dry_run=False, app_response_timeout_s=0.01)
+    asyncio.run(brain.run("tell me the default port"))
+    early = [c["text"] for c in decider.calls if c["questions"] == ["step_done"] and "said so far" in c["text"]]
+    assert early and "said so far: nothing yet" in early[0]

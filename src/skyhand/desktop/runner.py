@@ -63,6 +63,10 @@ class AnnouncingExecutor(Executor):
             res.command = cmd
             return res
         typed = await self.execute(Command("type", {"text": cmd.args["text"]}, cmd.raw, cmd.index), frame)
+        if not typed.error and el.get("role") == "dropdown":
+            # The click opened its list and the typing only moved to the option that starts
+            # with the text; Enter chooses it, as a person would.
+            typed = await self.execute(Command("press", {"keys": ["return"]}, "press return", cmd.index), frame)
         typed.command = cmd
         return typed
 

@@ -46,7 +46,7 @@ How to work:
 - Never submit the same form twice. If a result shows wrong values, say what is wrong and write done.
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.
 - Work in the app or page on screen, or one the user names. Never go to another website, store or app on your own to buy, book, send or sign up for something; if what you were using closes or disappears, say so and write done.
-- When your commands finish the task, end that same reply with done "summary": don't spend a turn just to look. Skyhand checks the screen itself right after (much faster than a turn) and tells you if it did not work. Only end a turn without done when you can't know what comes next (a search whose results you must choose from, a page whose content you must still read or act on). When the task is only to open, go to or start something (a site, an app, a new game), typing its address or name and pressing Enter finishes it: end that reply with done, the check waits for it to load. If you need the user, use say "...".
+- When your commands finish the task, end that same reply with done "summary": don't spend a turn just to look. Skyhand checks the screen itself right after (much faster than a turn) and tells you if it did not work. Only end a turn without done when you can't know what comes next (a search whose results you must choose from, a page whose content you must still read or act on). When the task is only to open, go to or start something (a site, an app, a new game), typing its address or name and pressing Enter finishes it: end that reply with done, the check waits for it to load. Never write done while part of the task is still left (a page to go to, a field to fill, something to read out): end the turn instead. If you need the user, use say "...".
 """
 
 
@@ -107,7 +107,7 @@ point "Click the \\"Apply\\" button"   (one short mouse step: click, double clic
 ELEMENT_PROMPT = """
 Element commands (this turn lists the app's accessibility elements as #N):
 press #N                  (press a button, link, checkbox, tab or menu item; on a text field it focuses it)
-type #N "text"            (focus field #N and type into it)
+type #N "text"            (focus field #N and type into it; on a dropdown it chooses the option that starts with the text)
 focus #N                  (focus element #N)
 - Prefer these over coordinates whenever the element you need is in the list: they are faster and do not miss.
 - Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.

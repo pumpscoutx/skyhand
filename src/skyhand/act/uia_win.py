@@ -42,6 +42,9 @@ ACTIONABLE = {50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 500
 # property ids
 P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE = (
     30001, 30003, 30005, 30010, 30019, 30021, 30022, 30045)
+# A pick-list combo box (typing alone doesn't choose): native ones say their value is read-only;
+# Chromium's <select> (Chrome, Edge, Electron) says only that it has no editable text.
+P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK = 30046, 30040, 30024
 TREESCOPE_DESCENDANTS = 4
 
 # vtable slots
@@ -72,6 +75,7 @@ class VARIANT(ctypes.Structure):
 CLSID_CUIAutomation = "{FF48DBA4-60EF-4201-AA87-54103EEF594E}"
 IID_IUIAutomation = "{30CBE57D-D9D0-452A-AB13-7AC5AC4825EE}"
 VT_BSTR = 8
+VT_BOOL = 11
 
 
 @dataclass
@@ -145,13 +149,23 @@ class _Reader:
         _call(el, slot, ctypes.byref(v), argtypes=(ctypes.POINTER(ctypes.c_int),))
         return v.value
 
-    def _value(self, el) -> str:
+    def _value(self, el, pid: int = P_VALUE) -> str:
         v = VARIANT()
-        if _call(el, EL_GET_CACHED_PROPERTY_VALUE, P_VALUE, ctypes.byref(v),
+        if _call(el, EL_GET_CACHED_PROPERTY_VALUE, pid, ctypes.byref(v),
                  argtypes=(ctypes.c_int, ctypes.POINTER(VARIANT))) != 0:
             return ""
         try:
             return ctypes.wstring_at(v.p) if v.vt == VT_BSTR and v.p else ""
+        finally:
+            self.oleaut.VariantClear(ctypes.byref(v))
+
+    def _flag(self, el, pid: int) -> bool:
+        v = VARIANT()
+        if _call(el, EL_GET_CACHED_PROPERTY_VALUE, pid, ctypes.byref(v),
+                 argtypes=(ctypes.c_int, ctypes.POINTER(VARIANT))) != 0:
+            return False
+        try:
+            return v.vt == VT_BOOL and bool((v.p or 0) & 0xFFFF)
         finally:
             self.oleaut.VariantClear(ctypes.byref(v))
 
@@ -177,7 +191,8 @@ class _Reader:
                 return []
             _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
-            for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE):
+            for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE,
+                        P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK):
                 _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
             # one cross-process call for the whole tree, properties included
             if _call(root, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
@@ -228,7 +243,11 @@ class _Reader:
             value = kind
         if password:
             value = "(filled)" if value else ""
-        return Element(ROLES.get(ctype, "element"), name[:200], value[:200], r.left, r.top, w, h,
+        role = ROLES.get(ctype, "element")
+        if ctype == 50003 and (self._flag(el, P_VALUE_READONLY)
+                               or (self._value(el, P_FRAMEWORK) == "Chrome" and not self._flag(el, P_HAS_TEXT))):
+            role = "dropdown"  # pick from a list: typing alone doesn't choose (desktop.runner)
+        return Element(role, name[:200], value[:200], r.left, r.top, w, h,
                        bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE)
 
 

@@ -50,6 +50,7 @@ def _transient(exc: BaseException) -> bool:
                                    "server disconnected", " 502", " 503", " 504", "error 502", "error 503", "error 504"))
 
 
+MAX_DONE_REJECTIONS = 3  # the model said done and the check disagreed this often: stop, don't loop
 SETTLE_STILL_S = 0.2  # after an action, the screen is "done" once it has not changed for this long
 SETTLE_MAX_S = 1.0  # ...or after this long at most (a video or animation never stops)
 
@@ -360,6 +361,7 @@ class Brain:
             self._task_cmd(cmd)
         elif cmd.verb == "say":
             self.print(f'say: "{cmd.args["text"]}"')
+            self._told = [*getattr(self, "_told", []), cmd.args["text"]]
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
         elif cmd.verb == "done":
@@ -770,12 +772,20 @@ class Brain:
         """Wait until the screen changes and then holds still for `quiet` s, at most `cap` s."""
         start = self.clock.now()
         end = start + cap
-        f = await self.ring.wait_change_after(start, cap)
+        # What it waits for usually began with the action before it (Enter on an address): a
+        # reaction that already came and went still counts, so the wait is then over at once.
+        since = self._last_dispatch_t if self._last_dispatch_t is not None else start
+        self._look_closely()
+        f = await self.ring.wait_change_after(since, cap)
         while f is not None:
             left = end - self.clock.now()
-            if left <= 0:
+            last = getattr(self.ring, "last_changed_t", None) or f.t
+            if left <= 0 or self.clock.now() - last >= quiet:
                 break
-            f = await self.ring.wait_change_after(f.t, min(quiet, left))
+            self._look_closely()
+            f = await self.ring.wait_change_after(last, min(quiet - (self.clock.now() - last), left))
+            if f is None:
+                break  # still for `quiet` s
         return self.clock.now() - start
 
     def _look_closely(self) -> None:
@@ -808,15 +818,30 @@ class Brain:
         state = table.state_text() if table and table.frame_seq >= frame.seq else ""
         return f"\nApp state from accessibility (untrusted app text): {state}" if state else ""
 
+    def _done_so_far(self, limit: int = 12) -> str:
+        """The actions this task carried out, for a check that sees only the screen now: a step
+        the task needed along the way (open a page first) may no longer be visible."""
+        done = [t.command for t in self.timings
+                if t.dispatched_t is not None and not t.extra.get("error") and t.extra.get("verdict") != "deny"
+                and t.command.split(" ", 1)[0] in MUTATING]
+        if not done:
+            return ""
+        return ("\nDone so far, in order: " + "; ".join(done[-limit:])
+                + "\nJudge the end state the task asks for: steps along the way need not be visible now.")
+
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
         frame = self.ring.newest()
         if frame is None:
             return None
+        told = "; ".join(getattr(self, "_told", [])[-3:]) or "nothing yet"
         answers = await self._decide(
             [dq.step_done()],
-            text=f"Task: {self.task}\nExpected effect: everything the task asks for is complete."
-            + await self._app_state(frame),
+            # Ending here ends the task with a bare "Done": a task that asks to be told something
+            # (a price, a port) is not complete just because the answer is on screen.
+            text=f"Task: {self.task}\nExpected effect: everything the task asks for is complete. If it asks to be "
+            f"told something, that must already have been said to the user (said so far: {told})."
+            + self._done_so_far() + await self._app_state(frame),
             images=[frame],
         )
         if not answers or answers[0].probability is None:
@@ -849,7 +874,12 @@ class Brain:
         if frame is None:
             return None
         answers = await self._decide(
-            [dq.step_done()], text=f"Task: {self.task}\nExpected effect: {summary}" + await self._app_state(frame),
+            # Judged against the task, not the model's own account: "opened the site; Pricing to
+            # follow" is a true summary of an unfinished task.
+            [dq.step_done()], text=f"Task: {self.task}\nThe model says it finished: {summary}\n"
+            "Expected effect: everything the task asks for is complete, not only what the model says it did."
+            + self._done_so_far()
+            + await self._app_state(frame),
             images=[frame],
         )
         if not answers or answers[0].probability is None:
@@ -907,6 +937,8 @@ class Brain:
         self.task = task
         self._denied = self._acted = 0  # mutating commands refused / carried out, for honest results
         self._replans, self._replanned_last = 0, False  # stale-plan interrupts, per task
+        self._rejected = 0  # times the done check disagreed with the model, per task
+        self._told = []  # what Skyhand told the user in this task (an answer it was asked for)
         # Open the connection to the model while waiting for the first frame.
         base = getattr(self.provider, "base_url", "") or ""
         warm = asyncio.ensure_future(_prewarm(base)) if isinstance(base, str) and base.startswith("http") else None
@@ -924,7 +956,9 @@ class Brain:
         active = self.tasks.active()
         if active is None or active.title != task:
             self.tasks.add(task, activate=True)
+        marks = {"run_start": round(start, 3)}
         first = await self.ring.wait_first(timeout=5.0)
+        marks["first_frame"] = round(self.clock.now(), 3)
         if first is None:
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
         if warm is not None:
@@ -932,12 +966,16 @@ class Brain:
                 await asyncio.wait_for(asyncio.shield(warm), timeout=12)
             except Exception:
                 pass  # the model call will connect on its own
+        marks["model_connected"] = round(self.clock.now(), 3)
         if self.transcript:
             await self.ground_target(self.transcript[-1], first)
         else:
             await self.ground_target(task, first)
+        marks["grounded"] = round(self.clock.now(), 3)
         if getattr(self.executor, "can_launch", False):
             await self._quick_launch(task, first)
+        marks["first_turn"] = round(self.clock.now(), 3)
+        self._log("startup", **marks)  # where the time before the first model request went
         result = RunResult("max_turns")
         turn = 0
         while turn < self.cfg.max_turns:
@@ -1033,14 +1071,18 @@ class Brain:
                     result.error = "model said done but step_done returned no verdict"
                     break
                 if p is not None and p < self.cfg.done_threshold:
-                    if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    self._turn_mutated = False  # that screen was just judged: no second look at it
+                    self._rejected = getattr(self, "_rejected", 0) + 1
+                    if not self.cfg.dry_run and turn < self.cfg.max_turns and self._rejected < MAX_DONE_REJECTIONS:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
                         )
                         self._done_summary = None
                         continue
-                    why = "dry-run: the screen never changes" if self.cfg.dry_run else "no turns left"
+                    why = ("dry-run: the screen never changes" if self.cfg.dry_run
+                           else "no turns left" if turn >= self.cfg.max_turns
+                           else f"the check disagreed {self._rejected} times, so it stopped instead of redoing it")
                     result.status = "unverified"
                     result.summary = summary
                     result.error = (

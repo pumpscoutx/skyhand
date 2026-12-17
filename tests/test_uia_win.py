@@ -49,3 +49,25 @@ def test_click_by_id_is_a_click_at_the_element_centre():
     actions = [e for e in events if e["kind"] == "action"]
     assert [e["verb"] for e in actions] == ["click", "type"]
     assert (actions[0]["gx"], actions[0]["gy"]) == (120, 210)  # the button's centre on screen
+
+
+def test_typing_into_a_dropdown_chooses_with_enter():
+    """A pick-list (an HTML <select>): the click opens it, typing moves to the option that
+    starts with the text, and Enter chooses it. A text field gets no Enter."""
+    from skyhand.act.quartz import DryRunBackend
+    from skyhand.clock import SessionClock
+    from skyhand.commands import parse_line
+    from skyhand.desktop.runner import AnnouncingExecutor
+    from skyhand.types import DisplayGeometry, Frame
+
+    t = parse_table(table_payload([Element("dropdown", "Day", "Thursday", 100, 200, 120, 24, True, True),
+                                   Element("textfield", "Name", "", 100, 260, 120, 24, True, True)],
+                                  1, 1920, 1080, (0, 0), (1920, 1080), "uia1"))
+    frame = Frame(b"", 1920, 1080, 0.0, seq=1, display=DisplayGeometry(0, 0.0, 0.0, 1920.0, 1080.0, 1.0))
+    for n, want in ((1, ["click", "type", "press"]), (2, ["click", "type"])):
+        events = []
+        ex = AnnouncingExecutor(DryRunBackend(), SessionClock(), live=False, on_action=events.append)
+        cmd = parse_line(f'type #{n} "Fri"', width=1920, height=1080, index=0, elements=t)
+        res = asyncio.run(ex.execute(cmd, frame))
+        assert res.error is None and res.command is cmd
+        assert [e["verb"] for e in events if e["kind"] == "action"] == want
