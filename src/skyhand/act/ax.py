@@ -99,3 +99,81 @@ def is_trusted() -> bool:
         return bool(AS.AXIsProcessTrusted())
     except Exception:
         return False
+
+
+# ------------------------------------------------------------ the front app, whole
+# For instant clicks ("click Save"): every named element of the front window, read
+# breadth-first within a budget. Positions are global points, top-left origin.
+ACTIONABLE_ROLES = {"AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXCheckBox", "AXRadioButton",
+                    "AXPopUpButton", "AXMenuButton", "AXTab", "AXComboBox", "AXTextField", "AXSearchField",
+                    "AXDisclosureTriangle", "AXCell", "AXRow", "AXSwitch", "AXToggle"}
+MAX_READ = 600
+BUDGET_S = 0.6
+
+
+@dataclass
+class SeenElement:
+    """The same shape as uia_win.Element, so one matcher serves both."""
+    role: str
+    name: str
+    value: str
+    x: float
+    y: float
+    w: float
+    h: float
+    enabled: bool
+    actionable: bool
+    ref: object = None
+
+
+def front_app() -> tuple[int, str]:
+    """(process id, bundle id) of the app in front; (0, "") where unknown."""
+    try:
+        from AppKit import NSWorkspace
+
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        return int(app.processIdentifier()), str(app.bundleIdentifier() or "")
+    except Exception:
+        return 0, ""
+
+
+def read_front_app() -> list[SeenElement]:
+    """Named elements of the front app's focused window ([] without the permission)."""
+    import time
+
+    try:
+        import ApplicationServices as AS
+    except Exception:
+        return []
+    pid, _ = front_app()
+    if not pid:
+        return []
+    try:
+        app = AS.AXUIElementCreateApplication(pid)
+        # Chrome and Electron apps show their web content to accessibility tools only when asked.
+        AS.AXUIElementSetAttributeValue(app, "AXManualAccessibility", True)
+    except Exception:
+        return []
+    root = _attr(AS, app, "AXFocusedWindow") or app
+    out: list[SeenElement] = []
+    queue = [root]
+    end = time.monotonic() + BUDGET_S
+    while queue and len(out) < MAX_READ and time.monotonic() < end:
+        elem = queue.pop(0)
+        d = _describe(AS, elem)
+        name = " ".join((d.title or d.description or "").split())
+        kids = _attr(AS, elem, "AXChildren")
+        if not name and d.role in ACTIONABLE_ROLES and kids:
+            # a web link or button often keeps its words in a text child
+            for k in list(kids)[:3]:
+                if _attr(AS, k, "AXRole") == "AXStaticText":
+                    name = " ".join(str(_attr(AS, k, "AXValue") or "").split())
+                    if name:
+                        break
+        if name and d.w > 1 and d.h > 1:
+            enabled = _attr(AS, elem, "AXEnabled")
+            out.append(SeenElement(d.role.removeprefix("AX").lower(), name[:200], " ".join(d.value.split())[:200],
+                                   d.x, d.y, d.w, d.h, enabled is not False, d.role in ACTIONABLE_ROLES, elem))
+        if kids:
+            queue.extend(list(kids))
+    return out

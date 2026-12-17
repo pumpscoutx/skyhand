@@ -392,10 +392,10 @@ class DesktopApp:
     def _quick_click(self, text: str) -> bool:
         """ "Click try again": when exactly one thing on screen has that name, click it now.
         Otherwise (none, two, or the wrong window in front) the model takes the request as usual."""
-        from .quick import QuickKeys, click_target, find_target
+        from .quick import QuickKeys, can_see_screen, click_target, find_target
 
         target = click_target(text)
-        if target is None or not self._quick_on() or sys.platform != "win32":
+        if target is None or not self._quick_on() or not can_see_screen():
             return False
         if self.quick is None:
             self.quick = QuickKeys()
@@ -411,7 +411,7 @@ class DesktopApp:
             if el is None:
                 self._voice_final_model(text)
                 return
-            await asyncio.get_running_loop().run_in_executor(None, self.quick.click, el.x + el.w / 2, el.y + el.h / 2)
+            await asyncio.get_running_loop().run_in_executor(None, self.quick.click_element, el)
             if self.task and self._busy():
                 self.task.apply({"kind": "note", "text": f"Clicked “{el.name[:60]}”"})
                 self.broadcast()
@@ -507,9 +507,9 @@ class DesktopApp:
         if self.voice_for is not None:
             return self.voice_for._voice_partial(text)
         self._warm_model()
-        from .quick import click_target, is_stop, quick_keys
+        from .quick import can_see_screen, click_target, is_stop, quick_keys
 
-        if self._quick_on() and sys.platform == "win32":
+        if self._quick_on() and can_see_screen():
             self._screen().prefetch()  # what's on screen, read while you talk: ready when you finish
         if quick_keys(text) is not None or is_stop(text) or (click_target(text) is not None and self._quick_on()):
             return  # "left", "click Next": done at once when it's finished, never added to a running task

@@ -102,6 +102,9 @@ class FakeQuick:
     def click(self, x, y):
         self.pressed.append(("click", x, y))
 
+    def click_element(self, el):
+        self.click(el.x + el.w / 2, el.y + el.h / 2)
+
 
 def test_task_starts_before_speech_ends_and_later_words_correct_it(app, monkeypatch):
     a, started, brain = app
@@ -305,12 +308,12 @@ class FakeEyes:
 
 
 def _el(name, x=100, y=200, role="button"):
-    from skyhand.act.uia_win import Element
+    from skyhand.act.ax import SeenElement as Element
 
     return Element(role, name, "", x, y, 80, 30, True, True)
 
 
-@pytest.mark.skipif(__import__("sys").platform != "win32", reason="clicks by name read UI Automation")
+@pytest.mark.skipif(__import__("sys").platform not in ("win32", "darwin"), reason="clicks by name read the screen's elements")
 def test_click_by_name_happens_at_once_or_goes_to_the_model(app):
     a, started, brain = app
     a.eyes = FakeEyes([_el("New Game", 10, 10), _el("Try again", 100, 200)])

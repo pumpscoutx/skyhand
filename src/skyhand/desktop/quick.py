@@ -7,6 +7,7 @@ request and goes to the brain as before.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 
@@ -16,6 +17,7 @@ KEY_WORDS = {
     "top": "up", "bottom": "down",
     "enter": "return", "return": "return", "space": "space", "spacebar": "space",
     "escape": "escape", "tab": "tab", "backspace": "delete",
+    "pagedown": "pagedown", "pageup": "pageup",
 }
 # Words around the keys that change nothing: "hey sky, press left and up".
 FILLER = {"press", "hit", "go", "move", "and", "then", "the", "key", "arrow", "please", "now", "again",
@@ -28,6 +30,8 @@ GAP_S = 0.06  # between presses: fast, but each move still lands (games animate)
 def quick_keys(text: str) -> list[str] | None:
     """The keys to press when the words are only key names, else None."""
     words = "".join(c if c.isalnum() else " " for c in (text or "").lower()).split()
+    for two in ("page down", "page up"):  # one key, said as two words
+        words = " ".join(words).replace(two, two.replace(" ", "")).split()
     keys: list[str] = []
     saw_key = False
     for w in words:
@@ -43,6 +47,11 @@ def quick_keys(text: str) -> list[str] | None:
     if not saw_key or len(keys) > MAX_KEYS:
         return None
     return keys
+
+
+# macOS terminals, by bundle id: instant keys never go there.
+MAC_TERMINALS = {"com.apple.Terminal", "com.googlecode.iterm2", "dev.warp.Warp-Stable", "io.alacritty",
+                 "com.github.wez.wezterm", "net.kovidgoyal.kitty", "co.zeit.hyper", "com.mitchellh.ghostty"}
 
 
 class QuickKeys:
@@ -68,12 +77,32 @@ class QuickKeys:
         """Why keys must not be pressed now, or None if they may."""
         from ..act import focus
 
+        if self._front is None and sys.platform == "darwin":
+            from ..act.ax import front_app
+
+            pid, bundle = front_app()
+            if pid == os.getpid():
+                return "Skyhand's own window is in front."
+            if bundle in MAC_TERMINALS:
+                return "A terminal is in front: keys typed there run as commands."
+            return None
         now = (self._front or focus.front_window)()
         if now is None:
             return None
         if len(now) > 2 and now[2] == os.getpid():
             return "Skyhand's own window is in front."
         return (self._refusal or focus.terminal_refusal)("press", now, "")
+
+    def click_element(self, el) -> None:
+        """Click a matched element: pressed through accessibility where it can be (macOS; the
+        pointer stays where you left it), else a mouse click at its centre."""
+        ref = getattr(el, "ref", None)
+        if ref is not None and sys.platform == "darwin":
+            from ..act.ax import AXElement, press
+
+            if press(AXElement(ref=ref)):
+                return
+        self.click(el.x + el.w / 2, el.y + el.h / 2)
 
     def click(self, x: float, y: float) -> None:
         from ..act.events import OSEvent
@@ -189,16 +218,23 @@ class ScreenEyes:
         self.snapshot = None  # (time, window handle, elements)
 
     def _do_read(self):
+        if self._read is None:
+            self._read = screen_reader()
+        now = self._which_window()
+        els = self._read()
+        self.snapshot = (time.monotonic(), now, els)
+        return self.snapshot
+
+    def _which_window(self):
+        """What is in front (a window handle, or on macOS the app's process id)."""
         from ..act import focus
 
-        if self._read is None:
-            from ..act.uia_win import read_foreground
+        if self._front is None and sys.platform == "darwin":
+            from ..act.ax import front_app
 
-            self._read = read_foreground
+            return front_app()[0] or None
         now = (self._front or focus.front_window)()
-        els = self._read()
-        self.snapshot = (time.monotonic(), now[0] if now else None, els)
-        return self.snapshot
+        return now[0] if now else None
 
     def prefetch(self) -> None:
         if self._job is not None and not self._job.done():
@@ -210,10 +246,7 @@ class ScreenEyes:
     async def elements(self):
         import asyncio
 
-        from ..act import focus
-
-        now = (self._front or focus.front_window)()
-        handle = now[0] if now else None
+        handle = self._which_window()
         job = self._job
         if job is not None and not job.done():
             await asyncio.wrap_future(job)
@@ -221,3 +254,20 @@ class ScreenEyes:
         if snap is None or time.monotonic() - snap[0] > FRESH_S or snap[1] != handle:
             snap = await asyncio.get_running_loop().run_in_executor(self._pool, self._do_read)
         return snap[2]
+
+
+def screen_reader():
+    """This system's reader of the named elements in front."""
+    if sys.platform == "darwin":
+        from ..act.ax import read_front_app
+
+        return read_front_app
+    if sys.platform == "win32":
+        from ..act.uia_win import read_foreground
+
+        return read_foreground
+    return lambda: []
+
+
+def can_see_screen() -> bool:
+    return sys.platform in ("win32", "darwin")

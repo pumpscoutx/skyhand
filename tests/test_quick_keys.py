@@ -60,7 +60,7 @@ def test_click_target():
 
 
 def test_find_target_only_when_sure():
-    from skyhand.act.uia_win import Element
+    from skyhand.act.ax import SeenElement as Element
     from skyhand.desktop.quick import find_target
 
     def el(name, x=0, actionable=True):
@@ -90,3 +90,23 @@ def test_screen_is_read_ahead_and_reused():
 
     assert asyncio.run(go()) == ["x"]
     assert len(reads) == 1  # read while talking, used when done
+
+
+def test_page_keys():
+    assert quick_keys("page down") == ["pagedown"]
+    assert quick_keys("Hey Sky, page up twice") == ["pageup", "pageup"]
+
+
+def test_mac_guard(monkeypatch):
+    import os
+
+    from skyhand.act import ax
+    from skyhand.desktop import quick
+
+    monkeypatch.setattr(quick.sys, "platform", "darwin")
+    monkeypatch.setattr(ax, "front_app", lambda: (42, "com.apple.Terminal"))
+    assert QuickKeys().why_not()
+    monkeypatch.setattr(ax, "front_app", lambda: (os.getpid(), "app.skyhand"))
+    assert QuickKeys().why_not()
+    monkeypatch.setattr(ax, "front_app", lambda: (42, "com.google.Chrome"))
+    assert QuickKeys().why_not() is None
