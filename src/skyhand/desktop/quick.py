@@ -75,6 +75,15 @@ class QuickKeys:
             return "Skyhand's own window is in front."
         return (self._refusal or focus.terminal_refusal)("press", now, "")
 
+    def click(self, x: float, y: float) -> None:
+        from ..act.events import OSEvent
+
+        with self._lock:
+            b = self._get_backend()
+            b.post(OSEvent(kind="mouse_move", x=x, y=y))
+            b.post(OSEvent(kind="mouse_down", x=x, y=y))
+            b.post(OSEvent(kind="mouse_up", x=x, y=y))
+
     def press(self, keys: list[str]) -> None:
         from ..act.events import OSEvent
 
@@ -96,3 +105,119 @@ def is_stop(text: str) -> bool:
     """ "Stop", "hey Sky, stop it", "that's enough": end the running task now."""
     words = "".join(c if c.isalnum() or c == "'" else " " for c in (text or "").lower()).split()
     return any(w in STOP_WORDS for w in words) and all(w in STOP_WORDS or w in STOP_FILLER for w in words)
+
+
+# ---------------------------------------------------------------- instant clicks
+# "Click try again", "press sign in", "tap Next": when exactly one thing on screen has
+# that name, it is clicked at once from the accessibility tree, with no model call.
+# Anything unsure (no match, two matches) goes to the model as before.
+CLICK_VERBS = {"click", "tap", "press", "hit", "select", "choose", "push"}
+_WAKE = {"hey", "hay", "hi", "a", "ok", "okay", "sky", "skye", "ski", "skyhand", "please", "now", "just", "and"}
+_LEAD = {"on", "the", "a", "an"}
+_TAIL = {"button", "link", "please", "now"}
+MAX_TARGET_WORDS = 6
+FRESH_S = 1.5  # a screen read this recent is used as is
+
+
+def _words(text: str) -> list[str]:
+    return "".join(c if c.isalnum() or c == "'" else " " for c in (text or "").lower()).split()
+
+
+def _squash(text: str) -> str:
+    return "".join(c for c in (text or "").lower() if c.isalnum())
+
+
+def click_target(text: str) -> str | None:
+    """ "Hey Sky, click try again" -> "try again"; None when it isn't a click on a name."""
+    w = _words(text)
+    while w and w[0] in _WAKE:
+        w = w[1:]
+    if len(w) < 2 or w[0] not in CLICK_VERBS:
+        return None
+    w = w[1:]
+    while w and w[0] in _LEAD:
+        w = w[1:]
+    while w and w[-1] in _TAIL:
+        w = w[:-1]
+    if not w or len(w) > MAX_TARGET_WORDS:
+        return None
+    if all(x in KEY_WORDS for x in w):
+        return None  # "press enter": a key, not a button
+    return " ".join(w)
+
+
+def find_target(target: str, elements) -> object | None:
+    """The one element named `target`, or None when there is none or more than one."""
+    t = _squash(target)
+    if not t:
+        return None
+    live = [e for e in elements if e.enabled and e.name]
+
+    def one(found):
+        spots = {(e.x, e.y, e.w, e.h) for e in found}
+        return found[0] if len(spots) == 1 else None  # the same thing reported twice is one thing
+
+    for pool in ([e for e in live if e.actionable], live):
+        exact = [e for e in pool if _squash(e.name) == t]
+        if exact:
+            return one(exact)
+    # "sign in" for a button named "Sign in to GitHub": whole words, only one such button
+    if len(t) >= 4:
+        tw = target.split()
+        near = [e for e in live if e.actionable and _contains(_words(e.name), tw)]
+        if near:
+            return one(near)
+    return None
+
+
+def _contains(words: list[str], part: list[str]) -> bool:
+    n = len(part)
+    return any(words[i:i + n] == part for i in range(len(words) - n + 1))
+
+
+class ScreenEyes:
+    """Reads the window in front on its own thread, ahead of need: reading starts while
+    you're still talking, so when you finish the list of what's on screen is ready."""
+
+    def __init__(self, read=None, front=None):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="skyhand-eyes")
+        self._read = read
+        self._front = front
+        self._job = None
+        self.snapshot = None  # (time, window handle, elements)
+
+    def _do_read(self):
+        from ..act import focus
+
+        if self._read is None:
+            from ..act.uia_win import read_foreground
+
+            self._read = read_foreground
+        now = (self._front or focus.front_window)()
+        els = self._read()
+        self.snapshot = (time.monotonic(), now[0] if now else None, els)
+        return self.snapshot
+
+    def prefetch(self) -> None:
+        if self._job is not None and not self._job.done():
+            return
+        if self.snapshot and time.monotonic() - self.snapshot[0] < 0.3:
+            return
+        self._job = self._pool.submit(self._do_read)
+
+    async def elements(self):
+        import asyncio
+
+        from ..act import focus
+
+        now = (self._front or focus.front_window)()
+        handle = now[0] if now else None
+        job = self._job
+        if job is not None and not job.done():
+            await asyncio.wrap_future(job)
+        snap = self.snapshot
+        if snap is None or time.monotonic() - snap[0] > FRESH_S or snap[1] != handle:
+            snap = await asyncio.get_running_loop().run_in_executor(self._pool, self._do_read)
+        return snap[2]

@@ -84,6 +84,7 @@ def app(tmp_path, monkeypatch):
 
     a.start_task = fake_start
     a.quick = FakeQuick()  # never press real keys in tests
+    a.eyes = FakeEyes([])  # nor read the real screen
     return a, started, brain
 
 
@@ -96,6 +97,9 @@ class FakeQuick:
 
     def press(self, keys):
         self.pressed.append(keys)
+
+    def click(self, x, y):
+        self.pressed.append(("click", x, y))
 
 
 def test_task_starts_before_speech_ends_and_later_words_correct_it(app, monkeypatch):
@@ -286,3 +290,41 @@ def test_key_words_when_idle_press_without_a_task(app):
     asyncio.run(run())
     assert a.quick.pressed == [["up", "up"]]
     assert started == []
+
+
+class FakeEyes:
+    def __init__(self, elements):
+        self.els = elements
+
+    def prefetch(self):
+        pass
+
+    async def elements(self):
+        return self.els
+
+
+def _el(name, x=100, y=200, role="button"):
+    from skyhand.act.uia_win import Element
+
+    return Element(role, name, "", x, y, 80, 30, True, True)
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="clicks by name read UI Automation")
+def test_click_by_name_happens_at_once_or_goes_to_the_model(app):
+    a, started, brain = app
+    a.eyes = FakeEyes([_el("New Game", 10, 10), _el("Try again", 100, 200)])
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        a._voice_intent("Hey Sky, click try again")
+        a._voice_final("Hey Sky, click try again")
+        await asyncio.sleep(0.1)
+        a._voice_intent("click the blue square")
+        a._voice_final("click the blue square")
+        await asyncio.sleep(0.1)
+        if a.runner:
+            a.runner.cancel()
+
+    asyncio.run(run())
+    assert a.quick.pressed == [("click", 140.0, 215.0)]
+    assert started == ["click the blue square"]  # nothing on screen has that name: the model decides

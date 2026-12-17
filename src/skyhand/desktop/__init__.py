@@ -101,6 +101,7 @@ class DesktopApp:
 
         self.speaker = Speaker()
         self.quick = None  # instant keys ("left", "up"), made on first use
+        self.eyes = None  # the screen's elements, read ahead for instant clicks
         self.task_by_voice = False
         self._confirms: dict[int, asyncio.Future] = {}
         self._cids = itertools.count(1)
@@ -381,13 +382,57 @@ class DesktopApp:
             self.broadcast()
         return True
 
+    def _quick_on(self) -> bool:
+        return self.prefs.get("mode") == "live" and bool(self.prefs.get("quick_keys", True))
+
+    def _quick_click(self, text: str) -> bool:
+        """ "Click try again": when exactly one thing on screen has that name, click it now.
+        Otherwise (none, two, or the wrong window in front) the model takes the request as usual."""
+        from .quick import QuickKeys, click_target, find_target
+
+        target = click_target(text)
+        if target is None or not self._quick_on() or sys.platform != "win32":
+            return False
+        if self.quick is None:
+            self.quick = QuickKeys()
+        if self.quick.why_not():
+            return False
+
+        async def go():
+            el = None
+            try:
+                el = find_target(target, await self._screen().elements())
+            except Exception:
+                el = None
+            if el is None:
+                self._voice_final_model(text)
+                return
+            await asyncio.get_running_loop().run_in_executor(None, self.quick.click, el.x + el.w / 2, el.y + el.h / 2)
+            if self.task and self._busy():
+                self.task.apply({"kind": "note", "text": f"Clicked “{el.name[:60]}”"})
+                self.broadcast()
+
+        asyncio.ensure_future(go())
+        return True
+
+    def _screen(self):
+        from .quick import ScreenEyes
+
+        if self.eyes is None:
+            self.eyes = ScreenEyes()
+        return self.eyes
+
     def _voice_intent(self, text: str) -> None:
         """The words so far are already a complete request: start now."""
         if self.voice_for is not None:
             return self.voice_for._voice_intent(text)
+        from .quick import click_target
+
         if self._quick(text):
             self.hold["quick_done"] = text
             return
+        if click_target(text) is not None and self._quick_on():
+            return  # "click try again": the finished words decide (a click now, or the model)
         if self._busy():
             return
         try:
@@ -414,10 +459,12 @@ class DesktopApp:
     def _voice_partial(self, text: str) -> None:
         if self.voice_for is not None:
             return self.voice_for._voice_partial(text)
-        from .quick import is_stop, quick_keys
+        from .quick import click_target, is_stop, quick_keys
 
-        if quick_keys(text) is not None or is_stop(text):
-            return  # "left": pressed at once when it's finished, never added to a running task
+        if self._quick_on() and sys.platform == "win32":
+            self._screen().prefetch()  # what's on screen, read while you talk: ready when you finish
+        if quick_keys(text) is not None or is_stop(text) or (click_target(text) is not None and self._quick_on()):
+            return  # "left", "click Next": done at once when it's finished, never added to a running task
         started = self.hold.get("voice_started")
         if started:
             if len(text) > len(started) + 3:
@@ -435,8 +482,12 @@ class DesktopApp:
     def _voice_final(self, text: str) -> None:
         if self.voice_for is not None:
             return self.voice_for._voice_final(text)
-        if self.hold.pop("quick_done", None) is not None or self._quick(text):
+        if self.hold.pop("quick_done", None) is not None or self._quick(text) or self._quick_click(text):
             return
+        self._voice_final_model(text)
+
+    def _voice_final_model(self, text: str) -> None:
+        """A finished request for the model: a new task, or more for the running one."""
         started = self.hold.pop("voice_started", None)
         if started is not None:
             # Never run the same request twice. If its task already ended, it acted on what it heard by then.
