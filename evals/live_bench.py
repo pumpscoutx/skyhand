@@ -32,7 +32,8 @@ RESULTS = HERE / "live_results.jsonl"
 _src = next((sys.argv[i + 1] for i, x in enumerate(sys.argv[:-1]) if x == "--src"), str(HERE.parent / "src"))
 sys.path.insert(0, _src)  # --src: run another checkout's Skyhand (a "before" baseline) on the same tasks
 
-LOG: list[dict] = []  # what the pages saw: {"get": path} or a posted record
+LOG: list[dict] = []
+LAST_DOWNLOADS: Path | None = None  # the test window's own downloads folder  # what the pages saw: {"get": path} or a posted record
 LOCK = threading.Lock()
 
 
@@ -111,6 +112,8 @@ def open_chrome(url: str, root: Path) -> tuple[subprocess.Popen, Path]:
     """A fresh Chrome window on `url`: its own profile, downloads into a temp folder, maximized, in front."""
     prof = Path(tempfile.mkdtemp(prefix="profile-", dir=root))
     dl = Path(tempfile.mkdtemp(prefix="downloads-", dir=root))
+    global LAST_DOWNLOADS
+    LAST_DOWNLOADS = dl
     (prof / "Default").mkdir(parents=True)
     (prof / "Default" / "Preferences").write_text(json.dumps(
         {"download": {"default_directory": str(dl), "prompt_for_download": False},
@@ -303,6 +306,8 @@ async def run_one_live(name: str, cfg, site: str, root: Path) -> dict:
             await orig(ev)
 
         agent._on_event = watch
+        host.download_dirs = [str(LAST_DOWNLOADS)] if LAST_DOWNLOADS else []
+        agent.begin(text)
         t0 = time.monotonic()
         sent_t = host.clock.now()
         await agent.backend.send_text(text)
@@ -310,13 +315,16 @@ async def run_one_live(name: str, cfg, site: str, root: Path) -> dict:
             await asyncio.sleep(0.2)
             busy = bool(agent.tasks)
             last = max(events["last"], max((c["done_t"] for c in agent.metrics.tool_calls), default=0) - sent_t + t0)
-            if not busy and events["turns"] and time.monotonic() - last > IDLE_DONE_S:
+            quiet = time.monotonic() - last
+            if not busy and events["turns"] and (quiet > IDLE_DONE_S or
+                                                 (agent.outcome and agent.outcome["status"] == "confirmed" and quiet > 1.0)):
                 break
-        total = time.monotonic() - t0 - (IDLE_DONE_S if time.monotonic() - t0 < LIVE_TIMEOUT_S else 0)
+        total = max(last - t0, 0.0) if time.monotonic() - t0 < LIVE_TIMEOUT_S else time.monotonic() - t0
         calls = agent.metrics.tool_calls
         acts = [c for c in calls if c["name"] == "act"]
         gaps = [round((b["t"] - a["done_t"]) * 1000) for a, b in zip(calls, calls[1:])]
         summary = agent.summary()
+        outcome = agent.outcome
         trace = [{k: (str(v)[:160] if k in ("args", "result") else v) for k, v in e.items()} for e in agent.trace[-40:]]
     finally:
         await close_live(host, agent)
@@ -332,7 +340,7 @@ async def run_one_live(name: str, cfg, site: str, root: Path) -> dict:
             "frames_sent": summary["frames_sent"], "first_action_s": round(acts[0]["t"] - sent_t, 2) if acts else None,
             "between_tools_ms": gaps, "ttft_ms": [], "dispatch_ms": [], "app_response_ms": [], "wait_ms": 0,
             "between_turns_ms": gaps, "interrupts": host.user_interrupts if host else 0, "failed_actions": failed[0],
-            "resolver": summary["resolver"], "cost_usd": summary["cost_usd"], "errors": summary["errors"], "trace": trace}
+            "resolver": summary["resolver"], "cost_usd": summary["cost_usd"], "outcome": outcome, "errors": summary["errors"], "trace": trace}
 
 
 def pct(xs, q):

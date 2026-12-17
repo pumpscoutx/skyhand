@@ -46,6 +46,7 @@ P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE
 # Chromium's <select> (Chrome, Edge, Electron) says only that it has no editable text.
 P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK = 30046, 30040, 30024
 TREESCOPE_DESCENDANTS = 4
+WM_GETOBJECT, OBJID_CLIENT, UIA_ROOT_OBJECT_ID, SMTO_ABORTIFHUNG = 0x003D, -4, -25, 0x0002
 
 # vtable slots
 UNK_RELEASE = 2
@@ -169,6 +170,34 @@ class _Reader:
         finally:
             self.oleaut.VariantClear(ctypes.byref(v))
 
+    def _wake_web(self, hwnd: int) -> None:
+        """Chrome, Edge and Electron build a page's accessibility tree only once a screen reader
+        asks the page's own window for it; until then the page is missing from the read (its
+        links, fields and buttons). Ask once per page window, as a screen reader would."""
+        found: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        def each(child, _):
+            buf = ctypes.create_unicode_buffer(64)
+            self.user32.GetClassNameW(child, buf, 64)
+            if buf.value == "Chrome_RenderWidgetHostHWND":
+                found.append(child)
+            return True
+
+        self.user32.EnumChildWindows(wintypes.HWND(hwnd), each, 0)
+        woken = self.__dict__.setdefault("_woken", set())
+        for child in found:
+            if child in woken:
+                continue
+            woken.add(child)
+            result = ctypes.c_size_t()
+            for objid in (UIA_ROOT_OBJECT_ID, OBJID_CLIENT):
+                self.user32.SendMessageTimeoutW(wintypes.HWND(child), wintypes.UINT(WM_GETOBJECT), wintypes.WPARAM(0),
+                                                wintypes.LPARAM(objid), wintypes.UINT(SMTO_ABORTIFHUNG),
+                                                wintypes.UINT(200), ctypes.byref(result))
+        if len(woken) > 512:
+            woken.clear()
+
     def read(self, hwnd: int | None = None) -> list[Element]:
         with self._lock:
             return self._read(hwnd)
@@ -181,6 +210,8 @@ class _Reader:
         cls = ctypes.create_unicode_buffer(64)
         self.user32.GetClassNameW(hwnd, cls, 64)
         desktop = cls.value in ("Progman", "WorkerW")
+        if cls.value.startswith("Chrome_WidgetWin"):
+            self._wake_web(hwnd)
         if desktop:
             hwnd = self.user32.FindWindowW("Progman", None) or hwnd  # the icons live under Progman
         root, cond, req, arr = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()

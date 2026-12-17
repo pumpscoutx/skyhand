@@ -111,3 +111,98 @@ def test_a_name_beats_a_value_that_contains_the_word():
             "x": 150, "y": 40, "w": 900, "h": 20},
            {"role": "AXButton", "title": "Book", "x": 50, "y": 430, "w": 400, "h": 35}]
     assert match_ax("Book", els)[0]["title"] == "Book"
+
+
+def _finish_agent(els, decider=None, request="", dirs=()):
+    class Host:
+        download_dirs = list(dirs)
+
+        class ring:
+            @staticmethod
+            def newest():
+                return None
+
+        class clock:
+            @staticmethod
+            def now():
+                return 0.0
+
+    a = LiveAgent(Host(), None, Resolver(els), decider)
+    a.begin(request)
+    return a
+
+
+PAGE = [{"role": "AXStaticText", "title": "Blue Widget", "x": 10, "y": 100, "w": 60, "h": 10},
+        {"role": "AXStaticText", "title": "$42.50", "x": 300, "y": 100, "w": 40, "h": 10}]
+
+
+def test_finish_refuses_a_value_that_is_not_on_screen():
+    a = _finish_agent(PAGE, request="tell me the price of the blue widget")
+    r = asyncio.run(a.tool_finish("found it", answer="$15"))
+    assert r["status"] == "not_done" and "15" in r["why"]
+
+
+def test_finish_confirms_a_value_that_is_on_screen_and_a_done_screen():
+    from skyhand.decide.fake import FakeDecider
+
+    a = _finish_agent(PAGE, decider=FakeDecider({"step_done": 0.9}), request="tell me the price of the blue widget")
+    assert asyncio.run(a.tool_finish("found it", answer="$42.50"))["status"] == "confirmed"
+
+
+def test_finish_says_not_done_when_the_screen_disagrees():
+    from skyhand.decide.fake import FakeDecider
+
+    a = _finish_agent(PAGE, decider=FakeDecider({"step_done": 0.2}), request="book a table")
+    assert asyncio.run(a.tool_finish("booked"))["status"] == "not_done"
+
+
+def test_finish_needs_a_new_file_for_a_download(tmp_path):
+    from skyhand.decide.fake import FakeDecider
+
+    (tmp_path / "old.csv").write_text("x")
+    a = _finish_agent(PAGE, decider=FakeDecider({"step_done": 0.9}), request="download the report", dirs=[tmp_path])
+    assert asyncio.run(a.tool_finish("downloaded"))["status"] == "not_done"
+    (tmp_path / "report.csv.crdownload").write_text("x")
+    assert asyncio.run(a.tool_finish("downloaded"))["status"] == "not_done"  # still downloading
+    (tmp_path / "report.csv").write_text("x")
+    assert asyncio.run(a.tool_finish("downloaded"))["status"] == "confirmed"
+
+
+def _act_agent(request, role_by_name):
+    from skyhand.live.resolve import Found
+
+    sent = []
+
+    class Host:
+        class ring:
+            @staticmethod
+            def newest():
+                return None
+
+        class clock:
+            @staticmethod
+            def now():
+                return 0.0
+
+        async def live_act(self, lines):
+            sent.append(lines)
+            return [f"{l} (ok)" for l in lines]
+
+    class Res:
+        async def find(self, desc, wait_s=1.5):
+            return Found(10, 10, role_by_name.get(desc, desc), "ax", 1.0, role="AXTextField")
+
+    a = LiveAgent(Host(), None, Res(), None)
+    a.begin(request)
+    return a, sent
+
+
+def test_no_web_search_from_the_address_bar_unless_asked():
+    names = {"address bar": "AXTextField 'Address and search bar'"}
+    a, sent = _act_agent("search this site for blue widget", names)
+    r = asyncio.run(a.tool_act(['click @"address bar"', 'type "blue widget"', "press enter"]))
+    assert not r["ok"] and "not an address" in r["error"] and ['type "blue widget"'] not in sent
+    r = asyncio.run(a.tool_act(["press ctrl+l", 'type "127.0.0.1:5000/search.html"', "press enter"]))
+    assert r["ok"]
+    a, sent = _act_agent("search google for blue widget", names)
+    assert asyncio.run(a.tool_act(['click @"address bar"', 'type "blue widget"']))["ok"]

@@ -45,6 +45,7 @@ Tools:
 - read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name) and to find the words to target; never guess text you can't read.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
+- finish(summary, answer): call it when you believe the request is done. Skyhand checks it independently: "confirmed", "not_done" (keep working) or "unverified" (it could not confirm). Put any value the user asked for in answer, exactly as the screen shows it ("$42.50", "8123"). Only tell the user it is done after finish says confirmed; otherwise say what is still unknown or unconfirmed. Never state a value you have not read on screen.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
 The request is about what is on screen now: work in the app and page in front, and don't ask for details the screen or the request already give.
@@ -80,6 +81,13 @@ TOOLS = [
         "read",
         "The exact text of the window in front: its elements' names and values, top to bottom, from accessibility.",
         {"type": "object", "properties": {}},
+    ),
+    ToolSpec(
+        "finish",
+        "Report the request as done. Skyhand verifies it on its own and answers confirmed, not_done or unverified.",
+        {"type": "object", "properties": {"summary": {"type": "string", "description": "What was done."},
+                                          "answer": {"type": "string", "description": "Any value asked for, exactly as shown on screen."}},
+         "required": ["summary"]},
     ),
     ToolSpec(
         "say",
@@ -120,6 +128,41 @@ class LiveMetrics:
     interrupts: int = 0
     errors: list[str] = field(default_factory=list)
     speech_events: list[tuple[float, bool]] = field(default_factory=list)
+
+
+FINISH_THRESHOLD = 0.7
+ADDRESS_BAR = re.compile(r"address (?:and search )?bar|location bar|omnibox", re.I)
+WEB_SEARCH = re.compile(r"\b(google|bing|duckduckgo|the web|the internet|online|search engine)\b", re.I)
+
+
+def looks_like_address(line: str) -> bool:
+    """`type "example.com/x"` or a URL, not `type "blue widget"`."""
+    m = re.search(r'"(.*)"', line)
+    text = (m.group(1) if m else line).strip().removesuffix("\\n").strip()
+    return bool(re.match(r"^(\w+://|about:|file:|localhost|\d{1,3}(\.\d{1,3}){3}|[\w-]+(\.[\w-]+)+)(\S*)$", text))
+DOWNLOAD = re.compile(r"\bdownload", re.I)
+PARTIAL = (".crdownload", ".part", ".tmp", ".partial", ".download")
+VALUE = re.compile(r"\d+(?:[.,:]\d+)*")
+
+
+def values(text: str) -> list[str]:
+    """The numbers in a claim: "$42.50" -> 42.50, "port 8123" -> 8123."""
+    return [v for v in VALUE.findall(text or "")]
+
+
+def on_screen(value: str, screen: str) -> bool:
+    """Is this number in the screen's text (1,299.00 and 1299.00 count as the same)?"""
+    plain = re.escape(value.replace(",", ""))
+    return re.search(rf"(?<![\d.]){plain}(?![\d]|[.,]\d)", screen.replace(",", "")) is not None
+
+
+def _listing(folder: str) -> set[str]:
+    import os
+
+    try:
+        return {f for f in os.listdir(folder)}
+    except OSError:
+        return set()
 
 
 VIEW_WORDS = {"page", "webpage", "web", "screen", "window", "document", "content", "site", "view", "body", "main"}
@@ -198,6 +241,10 @@ class LiveAgent:
         self.user_text = ""
         self.closed = False
         self._last_found: Found | None = None
+        self.request = ""  # what the user asked for (begin()), checked by finish
+        self.seen_text = ""  # every text read() returned since begin()
+        self.outcome: dict | None = None  # the last finish verdict
+        self._downloads_before: dict[str, set[str]] = {}
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -348,7 +395,7 @@ class LiveAgent:
         t0 = self.s.clock.now()
         self.last_tool_t = t0
         handler = {"act": self.tool_act, "find": self.tool_find, "check": self.tool_check, "say": self.tool_say,
-                   "task": self.tool_task, "read": self.tool_read}.get(ev.name)
+                   "task": self.tool_task, "read": self.tool_read, "finish": self.tool_finish}.get(ev.name)
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
         except asyncio.CancelledError:
@@ -423,6 +470,7 @@ class LiveAgent:
             return {"ok": False, "error": "no lines"}
         done: list[str] = []
         picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
+        in_address_bar = False  # the browser's address bar has the keyboard
         async with self.act_lock:
             for line in lines[:12]:
                 self._last_found = None
@@ -430,6 +478,17 @@ class LiveAgent:
                 if err:
                     return {"ok": False, "done": done, "error": err}
                 verb = resolved.split(" ", 1)[0].lower()
+                if verb == "type" and in_address_bar and not looks_like_address(resolved) and not WEB_SEARCH.search(
+                        self.request or self.user_text):
+                    return {"ok": False, "done": done, "error": "that is not an address: typed into the address bar it "
+                            "becomes a web search, which this request did not ask for. Use the site's own search "
+                            "(a Search link or field on the page), or type the site's address."}
+                if verb == "click":
+                    in_address_bar = self._last_found is not None and ADDRESS_BAR.search(self._last_found.label)
+                elif verb == "press" and resolved.lower().split()[-1] in ("ctrl+l", "cmd+l", "alt+d", "f6"):
+                    in_address_bar = True
+                elif verb not in ("press", "type", "wait"):
+                    in_address_bar = False
                 if picking and verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
                     continue  # "select all" means nothing in an open list
                 batch = [resolved]
@@ -477,7 +536,54 @@ class LiveAgent:
                 seen.add(text)
                 lines.append(text)
         out = "\n".join(lines)
+        self.seen_text = (getattr(self, "seen_text", "") + "\n" + out)[-200_000:]  # what the screen showed, for finish
         return {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
+
+    def begin(self, request: str) -> None:
+        """A new request: what finish checks against, and the state it compares with."""
+        self.request = request
+        self.seen_text = ""
+        self.outcome = None
+        self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
+
+    async def tool_finish(self, summary: str = "", answer: str = "") -> dict:
+        """Independent of the model's claim: values must be on screen, a download must exist,
+        and a separate check must see the request done on the screen and in its text."""
+        request = self.request or self.user_text
+        problems: list[str] = []
+        fresh = await self.tool_read(max_chars=200_000)
+        screen = self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
+        missing = [v for v in values(answer + " " + summary) if v not in values(request) and not on_screen(v, screen)]
+        if missing:
+            problems.append(f"not seen in the screen's text: {', '.join(missing[:5])} (read() it, don't guess)")
+        if DOWNLOAD.search(request) and getattr(self.s, "download_dirs", None):
+            new = [f for d, before in self._downloads_before.items() for f in _listing(d) - before
+                   if not f.endswith(PARTIAL)]
+            if not new:
+                problems.append("no new downloaded file has appeared")
+        p = None
+        if not problems and self.decider is not None:
+            frame = self.s.ring.newest()
+            q = Question(name="step_done", kind="predicate",
+                         instructions="Looking at the latest screenshot and the screen's text, is everything the request "
+                                      "asks for complete (submitted, chosen, opened, downloaded), not only attempted?")
+            text = (f"Request: {request}\nThe assistant says: {summary} {answer}".strip()
+                    + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}")
+            try:
+                answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []), 10)
+                p = answers[0].probability if answers else None
+                self.metrics.decisions += 1
+            except Exception:
+                p = None
+            if p is not None and p < FINISH_THRESHOLD:
+                problems.append("the screen does not show the request complete yet")
+        if problems:
+            status = "not_done" if p is not None or any("download" in x or "not seen" in x for x in problems) else "unverified"
+        else:
+            status = "confirmed" if p is not None or self.decider is None else "unverified"
+        self.outcome = {"status": status, "summary": summary, "answer": answer, "problems": problems, "p": p}
+        self.trace.append({"t": round(self.s.clock.now(), 3), "finish": self.outcome})
+        return {"ok": True, "status": status, "why": "; ".join(problems)}
 
     async def tool_say(self, text: str = "") -> dict:
         await self.s.emit("say", text=text[:300])

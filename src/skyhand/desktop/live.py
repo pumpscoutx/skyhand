@@ -35,6 +35,9 @@ class WindowsLiveHost:
         self.on_audio = on_audio
         self.job = None  # a delegated planner task (not on this host yet)
         self.can_delegate = False
+        from pathlib import Path as _P
+
+        self.download_dirs = [str(_P.home() / "Downloads")]  # where finish looks for a new download
         self.agent = None
         self.capturer = self.executor = self.monitor = self.brain = None
         self.clock = self.ring = self.tasks = None
