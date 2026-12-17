@@ -122,6 +122,8 @@ class Config:
     live_provider: str = "gemini-live:gemini-4-live"
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
+    # How sharp the screen video is for the live model: low can't read ordinary page text.
+    live_media_resolution: str = "MEDIA_RESOLUTION_MEDIUM"
 
     # storage
     runs_dir: str = "runs"

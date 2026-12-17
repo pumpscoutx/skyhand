@@ -76,11 +76,22 @@ def describe(c: dict) -> str:
 
 
 def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) -> float:
-    cw = set(words(candidate_text(c)))
+    name = set(words(" ".join(str(c.get(k) or "") for k in ("title", "label", "placeholder", "id"))))
+    value = set(words(str(c.get("value") or "")))
     if not target_words:
         s = 0.6 if roles else 0.0
     else:
-        hit = sum(1 for w in target_words if w in cw or any(x.startswith(w) or w.startswith(x) for x in cw if len(x) > 2))
+        # A whole word beats a prefix ("Book" is the Book button before the "Table booking" tab), and
+        # an element's name beats its value (not the address bar holding ".../book.html").
+        def hit(w: str) -> float:
+            for pool, whole, part in ((name, 1.0, 0.8), (value, 0.7, 0.5)):
+                if w in pool:
+                    return whole
+                if any(x.startswith(w) or w.startswith(x) for x in pool if len(x) > 2):
+                    return part
+            return 0.0
+
+        hit = sum(hit(w) for w in target_words)
         s = hit / len(target_words)
     role = c.get("role", "")
     if roles:
@@ -91,7 +102,7 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
         s *= 0.6
     if c.get("w", 1) <= 0 or c.get("h", 1) <= 0:
         s = 0.0
-    return min(s, 1.0)
+    return s  # uncapped: a better match must still win when both are good
 
 
 def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tuple[dict, float] | None:

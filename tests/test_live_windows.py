@@ -1,0 +1,113 @@
+"""Live mode on a host without a planner (desktop.live.WindowsLiveHost) and the read tool."""
+import asyncio
+
+from skyhand.live.agent import LiveAgent, _whole_view
+
+
+class Resolver:
+    def __init__(self, els):
+        self.els = els
+
+    async def ax_query(self):
+        return self.els
+
+
+def agent_with(els):
+    a = LiveAgent.__new__(LiveAgent)
+    a.resolver = Resolver(els)
+    return a
+
+
+def test_read_gives_the_exact_text_in_reading_order():
+    a = agent_with([
+        {"role": "AXStaticText", "title": "$42.50", "x": 300, "y": 101, "w": 40, "h": 10},
+        {"role": "AXStaticText", "title": "Blue Widget", "x": 10, "y": 100, "w": 60, "h": 10},
+        {"role": "AXLink", "title": "Pricing", "x": 10, "y": 10, "w": 40, "h": 10},
+        {"role": "AXTextField", "title": "Search", "value": "blue widget", "x": 10, "y": 50, "w": 90, "h": 10},
+    ])
+    r = asyncio.run(a.tool_read())
+    assert r["ok"] and r["text"].splitlines() == ["Pricing", "Search: blue widget", "Blue Widget", "$42.50"]
+
+
+def test_read_without_an_element_list_says_so():
+    assert asyncio.run(agent_with(None).tool_read())["ok"] is False
+
+
+def test_scrolling_the_page_needs_no_element():
+    assert _whole_view("the page") and _whole_view("webpage") and not _whole_view("results list")
+
+
+def test_no_delegate_tool_where_the_host_cannot_delegate():
+    seen = {}
+
+    class Backend:
+        async def connect(self, prompt, tools):
+            seen["prompt"], seen["tools"] = prompt, [t.name for t in tools]
+
+        async def events(self):
+            if False:
+                yield
+
+    class Host:
+        can_delegate = False
+
+        class clock:
+            @staticmethod
+            def now():
+                return 0.0
+
+    a = LiveAgent(Host(), Backend(), Resolver([]), None)
+    a._frames = a._audio = a._events = lambda: asyncio.sleep(0)
+    asyncio.run(a.start())
+    assert "task" not in seen["tools"] and "read" in seen["tools"]
+    assert "- task(op" not in seen["prompt"]
+
+
+def test_typing_into_a_dropdown_chooses_with_enter():
+    from skyhand.live.resolve import Found
+
+    sent = []
+
+    class Host:
+        class ring:
+            @staticmethod
+            def newest():
+                return None
+
+        class clock:
+            @staticmethod
+            def now():
+                return 0.0
+
+        async def live_act(self, lines):
+            sent.append(lines)
+            return [f"{l} (ok)" for l in lines]
+
+    class Res:
+        async def find(self, desc, wait_s=1.5):
+            role = "AXPopUpButton" if desc == "Day" else "AXTextField"
+            return Found(10, 10, desc, "ax", 1.0, role=role)
+
+    a = LiveAgent(Host(), None, Res(), None)
+    r = asyncio.run(a.tool_act(['click @"Day"', "press ctrl+a", 'type "Friday"', 'click @"Name"', 'type "Ada"']))
+    assert r["ok"]
+    assert sent == [["click 10 10"], ['type "Friday"', "press enter"], ["click 10 10"], ['type "Ada"']]
+
+
+def test_an_exact_name_beats_a_longer_one_that_starts_the_same():
+    from skyhand.live.resolve import match_ax
+
+    els = [{"role": "AXTab", "title": "Table booking", "x": 100, "y": 10, "w": 90, "h": 20},
+           {"role": "AXButton", "title": "Book", "x": 100, "y": 400, "w": 60, "h": 30}]
+    assert match_ax("Book", els)[0]["title"] == "Book"
+    assert match_ax("Book button", els)[0]["title"] == "Book"
+    assert match_ax("booking tab", els)[0]["title"] == "Table booking"
+
+
+def test_a_name_beats_a_value_that_contains_the_word():
+    from skyhand.live.resolve import match_ax
+
+    els = [{"role": "AXTextField", "title": "Address and search bar", "value": "http://x/book.html",
+            "x": 150, "y": 40, "w": 900, "h": 20},
+           {"role": "AXButton", "title": "Book", "x": 50, "y": 430, "w": 400, "h": 35}]
+    assert match_ax("Book", els)[0]["title"] == "Book"

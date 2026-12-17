@@ -412,10 +412,29 @@ def test_a_wait_with_no_reaction_yet_still_waits():
 
 
 def test_the_early_check_knows_an_answer_was_not_said_yet():
-    """'Tell me the port': the page showing it is not the end, the answer must be said."""
+    """The early check is told what was said (a task that asks to be told something needs it said)."""
     brain, provider, backend, decider = make(['click 10 10\n', 'say "8123"\ndone "8123"\n'],
                                              decider=FakeDecider({"risk": 0, "step_done": 0.1}),
                                              dry_run=False, app_response_timeout_s=0.01)
-    asyncio.run(brain.run("tell me the default port"))
+    asyncio.run(brain.run("open the settings page"))
     early = [c["text"] for c in decider.calls if c["questions"] == ["step_done"] and "said so far" in c["text"]]
     assert early and "said so far: nothing yet" in early[0]
+
+
+def test_a_done_that_says_work_is_left_is_not_done():
+    scripts = ['click 10 10\ndone "Opened Configuration; still need to read the port"\n', 'say "8123"\ndone "The port is 8123"\n']
+    brain, provider, backend, decider = make(scripts, decider=FakeDecider({"risk": 0, "step_done": 0.9}),
+                                             max_turns=3, dry_run=False, app_response_timeout_s=0.01)
+    result = asyncio.run(brain.run("open the docs and tell me the default port"))
+    assert len(provider.calls) == 2
+    assert "summary says part of the task is left" in provider.calls[1]["messages"][1].content
+    assert result.status == "done" and result.summary == "The port is 8123"
+
+
+def test_a_question_is_not_ended_early_by_the_screen():
+    """'Tell me the price': the early check would end it with a bare Done, so it doesn't run."""
+    brain, provider, backend, decider = make(['click 10 10\n', 'say "$42.50"\ndone "$42.50"\n'],
+                                             decider=FakeDecider({"risk": 0, "step_done": 0.95}),
+                                             max_turns=3, dry_run=False, app_response_timeout_s=0.01)
+    result = asyncio.run(brain.run("search for blue widget and tell me its price"))
+    assert result.summary == "$42.50" and len(provider.calls) == 2

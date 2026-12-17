@@ -84,7 +84,7 @@ TASKS = {
     "nav": (None, "Open {site}/index.html and go to the Pricing page.",
             lambda out: gets("/pricing.html")),
     "search": ("index.html", "Search this site for blue widget and tell me its price.",
-               lambda out: gets("/search.html?q=") and said(out, "42.50")),
+               lambda out: gets("/search.html?q=") and (said(out, "42.50") or said(out, "42 dollars and 50"))),
     "form": ("book.html", "Book a table for 4 people on Friday at 7:30 pm under the name Ada, with a window seat, "
                           "and add the note birthday dinner.",
              lambda out: posted(lambda r: r.get("page") == "book" and r.get("name") == "Ada" and r.get("guests") == "4"
@@ -118,9 +118,24 @@ def open_chrome(url: str, root: Path) -> tuple[subprocess.Popen, Path]:
     p = subprocess.Popen([CHROME, f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
                           "--disable-sync", "--lang=en-US", "--start-maximized", "--new-window", url])
     time.sleep(3.0)
-    _to_front(TITLES.get(url.rsplit("/", 1)[-1], "about:blank"))
-    time.sleep(0.5)
-    return p, prof
+    title = TITLES.get(url.rsplit("/", 1)[-1], "about:blank")
+    for _ in range(3):
+        _to_front(title)
+        time.sleep(0.5)
+        if title in _front_title():
+            return p, prof
+    close_chrome(prof)
+    # Never run a task against whatever else is in front (your own browser).
+    raise RuntimeError(f"the test window ({title}) did not come to the front; is someone using the computer?")
+
+
+def _front_title() -> str:
+    import ctypes
+
+    u = ctypes.windll.user32
+    buf = ctypes.create_unicode_buffer(256)
+    u.GetWindowTextW(u.GetForegroundWindow(), buf, 256)
+    return buf.value
 
 
 TITLES = {"index.html": "Northwind Tools", "book.html": "Table booking", "shop.html": "Gearbox shop"}
@@ -232,11 +247,92 @@ async def run_one(name: str, cfg, site: str, root: Path) -> dict:
     new = sorted(set(Path(cfg.runs_dir).glob("*.jsonl")) - before, key=lambda p: p.stat().st_mtime)
     out = {"summary": res.get("summary", ""), "said": said_lines}
     success = bool(ok(out))
+    with LOCK:
+        received = [e for e in LOG if "get" not in e][-3:]  # what the page was sent (forms), for failures
     close_chrome(prof)
     m = metrics(new[-1] if new else None)
     m["failed_actions"] = failed[0]
     return {"task": name, "success": success, "status": res.get("status"), "total_s": round(total, 2),
-            "summary": out["summary"][:200], "said": said_lines[-3:], "log": str(new[-1]) if new else None, **m}
+            "summary": out["summary"][:200], "said": said_lines[-3:], "received": received, "log": str(new[-1]) if new else None, **m}
+
+
+IDLE_DONE_S = 4.0  # live mode: the model has been quiet this long after acting -> it has finished
+LIVE_TIMEOUT_S = 60.0
+
+
+async def run_one_live(name: str, cfg, site: str, root: Path) -> dict:
+    """The same task, spoken to the realtime model as text; it watches the screen stream and acts."""
+    from skyhand.desktop.live import close_live, open_live
+
+    start, text, ok = TASKS[name]
+    text = text.format(site=site)
+    chrome, prof = open_chrome(f"{site}/{start}" if start else "about:blank", root)
+    with LOCK:
+        LOG.clear()
+    said: list[str] = []
+    failed = [0]
+
+    def emit(ev):
+        if ev.get("kind") == "action.done" and ev.get("error"):
+            failed[0] += 1
+
+    host = agent = None
+    t0 = time.monotonic()
+    events = {"last": t0, "turns": 0}
+    try:
+        host, agent = await open_live(cfg, emit)
+        if os.environ.get("BENCH_DEBUG"):
+            read = host.ax_query
+
+            async def logged():
+                els = await read()
+                print(f"  ax {host.clock.now():.1f}s: {len(els or [])} elements, links "
+                      f"{[e.get('title') for e in els or [] if e.get('role') == 'AXLink'][:5]}", flush=True)
+                return els
+
+            host.ax_query = logged
+            agent.resolver.ax_query = logged
+        orig = agent._on_event
+
+        async def watch(ev):
+            events["last"] = time.monotonic()
+            if ev.kind == "turn_complete":
+                events["turns"] += 1
+                if agent.agent_text.strip():
+                    said.append(agent.agent_text.strip())
+            await orig(ev)
+
+        agent._on_event = watch
+        t0 = time.monotonic()
+        sent_t = host.clock.now()
+        await agent.backend.send_text(text)
+        while time.monotonic() - t0 < LIVE_TIMEOUT_S:
+            await asyncio.sleep(0.2)
+            busy = bool(agent.tasks)
+            last = max(events["last"], max((c["done_t"] for c in agent.metrics.tool_calls), default=0) - sent_t + t0)
+            if not busy and events["turns"] and time.monotonic() - last > IDLE_DONE_S:
+                break
+        total = time.monotonic() - t0 - (IDLE_DONE_S if time.monotonic() - t0 < LIVE_TIMEOUT_S else 0)
+        calls = agent.metrics.tool_calls
+        acts = [c for c in calls if c["name"] == "act"]
+        gaps = [round((b["t"] - a["done_t"]) * 1000) for a, b in zip(calls, calls[1:])]
+        summary = agent.summary()
+        trace = [{k: (str(v)[:160] if k in ("args", "result") else v) for k, v in e.items()} for e in agent.trace[-40:]]
+    finally:
+        await close_live(host, agent)
+    time.sleep(0.5)
+    out = {"summary": " ".join(said), "said": said}
+    success = bool(ok(out))
+    with LOCK:
+        received = [e for e in LOG if "get" not in e][-3:]  # what the page was sent (forms), for failures
+    close_chrome(prof)
+    return {"task": name, "success": success, "status": "live", "total_s": round(total, 2), "summary": out["summary"][:200], "received": received,
+            "said": said[-3:], "log": None, "turns": events["turns"], "model_calls": len(calls),
+            "tool_calls": [c["name"] for c in calls], "decisions": summary["decisions"],
+            "frames_sent": summary["frames_sent"], "first_action_s": round(acts[0]["t"] - sent_t, 2) if acts else None,
+            "between_tools_ms": gaps, "ttft_ms": [], "dispatch_ms": [], "app_response_ms": [], "wait_ms": 0,
+            "between_turns_ms": gaps, "interrupts": host.user_interrupts if host else 0, "failed_actions": failed[0],
+            "resolver": summary["resolver"], "cost_usd": summary["cost_usd"], "errors": summary["errors"], "trace": trace}
 
 
 def pct(xs, q):
@@ -280,6 +376,8 @@ async def main() -> int:
     ap.add_argument("--tasks", default=",".join(TASKS))
     ap.add_argument("--provider")
     ap.add_argument("--report", action="store_true")
+    ap.add_argument("--mode", choices=["loop", "live"], default="loop",
+                    help="loop: screenshot -> reply -> act (the task runner); live: the realtime model streams the screen")
     ap.add_argument("--src", help="the Skyhand source folder to run (default: this checkout)")
     a = ap.parse_args()
     if a.report:
@@ -303,8 +401,12 @@ async def main() -> int:
     try:
         for i in range(a.runs):
             for name in names:
-                r = await run_one(name, cfg, site, root)
-                r.update(label=a.label, run=i + 1, provider=cfg.provider, t=time.time())
+                if a.mode == "live":
+                    r = await run_one_live(name, cfg, site, root)
+                    r.update(label=a.label, run=i + 1, provider=cfg.live_provider, t=time.time())
+                else:
+                    r = await run_one(name, cfg, site, root)
+                    r.update(label=a.label, run=i + 1, provider=cfg.provider, t=time.time())
                 with RESULTS.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(r) + "\n")
                 print(f"{a.label} {name} #{i + 1}: {'ok' if r['success'] else 'FAIL'} {r['total_s']} s, "

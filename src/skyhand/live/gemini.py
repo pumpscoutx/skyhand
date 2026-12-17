@@ -175,5 +175,5 @@ def create(model: str, config, **kw) -> GeminiLiveBackend:
         model or "gemini-4-live",
         api_key=config.api_key("gemini"),
         base_url=config.base_url("gemini") or DEFAULT_BASE_URL,
-        **kw,
+        **{"media_resolution": getattr(config, "live_media_resolution", None) or "MEDIA_RESOLUTION_MEDIUM", **kw},
     )

@@ -50,6 +50,12 @@ def _transient(exc: BaseException) -> bool:
                                    "server disconnected", " 502", " 503", " 504", "error 502", "error 503", "error 504"))
 
 
+# A "done" whose own summary says part of the task is left ("still need to read the port").
+UNFINISHED = re.compile(r"\b(still (?:need|have|has) to|not (?:yet|done|finished|complete)|next:|to follow|"
+                        r"haven'?t|couldn'?t|could not|can'?t|cannot|unable to|failed to|stopped)\b", re.I)
+# A task that asks for an answer: the screen showing it is not the end, saying it is.
+ASKS = re.compile(r"\b(tell me|what(?:'s| is| are)?|which|how (?:much|many|long|old)|who|when|where|find out|"
+                  r"let me know|read (?:me|out)|look up|check (?:if|whether))\b|\?", re.I)
 MAX_DONE_REJECTIONS = 3  # the model said done and the check disagreed this often: stop, don't loop
 SETTLE_STILL_S = 0.2  # after an action, the screen is "done" once it has not changed for this long
 SETTLE_MAX_S = 1.0  # ...or after this long at most (a video or animation never stops)
@@ -999,6 +1005,7 @@ class Brain:
             early = None
             if (
                 self._turn_mutated
+                and not ASKS.search(self.task or "")
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
                 and not self.cfg.dry_run
@@ -1058,6 +1065,20 @@ class Brain:
             if self._done_summary is not None and await self._more_said():
                 self.print("you said more: continuing with the full request")
                 self._done_summary = None
+                await self._settle()
+                continue
+            if self._done_summary is not None and not self.cfg.dry_run and UNFINISHED.search(self._done_summary):
+                # The model's own summary says it isn't finished: no check needed to know that.
+                self._rejected = getattr(self, "_rejected", 0) + 1
+                left = self._done_summary
+                self._done_summary = None
+                if self._rejected >= MAX_DONE_REJECTIONS or turn >= self.cfg.max_turns:
+                    result.status, result.summary = "unverified", left
+                    result.error = "the model said done, but its summary says part of the task is left"
+                    break
+                self.print(f"not done yet: the summary says something is left ({left[:80]})")
+                self.feedback.append(f"You wrote done, but your summary says part of the task is left: {left[:200]}. "
+                                     "Do that part now; write done only when all of the task is done.")
                 await self._settle()
                 continue
             if self._done_summary is not None:

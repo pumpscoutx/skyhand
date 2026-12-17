@@ -39,17 +39,22 @@ Tools:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
-  To fill a field: click @"the field", then type "text", then press enter if it should submit.
+  To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. To go to an address in a browser: press cmd+l, type the address, press enter. The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page).
+  Describe targets with the words shown on screen (their language), never in another language.
 - find(target): check whether an element exists and where; returns a ref like t1.
+- read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name) and to find the words to target; never guess text you can't read.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
+The request is about what is on screen now: work in the app and page in front, and don't ask for details the screen or the request already give.
+Keep going until the request is fully done: after each tool result, look at the newest frame and make the next call in the same turn. Never end your turn with what you are about to do ("I'll look for it"): do it. When the user asked a question, finish by saying the answer.
+To scroll, use scroll @"the page" 0 5 (down) or 0 -5 (up); to find text on a page, look at the frames first.
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word."""
 
 if IS_WINDOWS:
     LIVE_PROMPT = LIVE_PROMPT.replace("on the user's Mac", "on the user's Windows PC").replace(
-        "press cmd+a", "press ctrl+a")
+        "press cmd+a", "press ctrl+a").replace("press cmd+l", "press ctrl+l")
 
 TOOLS = [
     ToolSpec(
@@ -72,6 +77,11 @@ TOOLS = [
         {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
     ),
     ToolSpec(
+        "read",
+        "The exact text of the window in front: its elements' names and values, top to bottom, from accessibility.",
+        {"type": "object", "properties": {}},
+    ),
+    ToolSpec(
         "say",
         "Show a short message to the user on screen.",
         {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
@@ -92,6 +102,8 @@ TOOLS = [
 
 REF = re.compile(r'@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
 RAW_TOLERANCE_PX = 16
+READ_MAX_CHARS = 4000
+DROPDOWN_ROLES = {"AXPopUpButton"}  # a pick-list (an HTML <select>): clicking opens its list
 
 
 @dataclass
@@ -108,6 +120,15 @@ class LiveMetrics:
     interrupts: int = 0
     errors: list[str] = field(default_factory=list)
     speech_events: list[tuple[float, bool]] = field(default_factory=list)
+
+
+VIEW_WORDS = {"page", "webpage", "web", "screen", "window", "document", "content", "site", "view", "body", "main"}
+
+
+def _whole_view(desc: str) -> bool:
+    """"the page", "webpage", "main content": the view itself, not an element on it."""
+    toks = re.findall(r"[a-z]+", desc.lower())
+    return bool(toks) and all(t in VIEW_WORDS or t in {"the", "a", "this", "current", "whole", "area"} for t in toks)
 
 
 def voiced(pcm: bytes, threshold: float = 0.01) -> bool:
@@ -176,10 +197,16 @@ class LiveAgent:
         self.agent_text = ""
         self.user_text = ""
         self.closed = False
+        self._last_found: Found | None = None
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        prompt, tools = LIVE_PROMPT, TOOLS
+        if not getattr(self.s, "can_delegate", True):
+            # A host with no planner to hand off to: no tool that would only fail.
+            tools = [t for t in TOOLS if t.name != "task"]
+            prompt = re.sub(r"\n- task\(op, text\):[^\n]*", "", prompt)
+        await self.backend.connect(prompt, tools)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -320,7 +347,8 @@ class LiveAgent:
     async def _tool(self, ev: LiveEvent) -> None:
         t0 = self.s.clock.now()
         self.last_tool_t = t0
-        handler = {"act": self.tool_act, "find": self.tool_find, "check": self.tool_check, "say": self.tool_say, "task": self.tool_task}.get(ev.name)
+        handler = {"act": self.tool_act, "find": self.tool_find, "check": self.tool_check, "say": self.tool_say,
+                   "task": self.tool_task, "read": self.tool_read}.get(ev.name)
         try:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
         except asyncio.CancelledError:
@@ -360,6 +388,10 @@ class LiveAgent:
         m = REF.search(line)
         if m:
             desc = m.group(1) or m.group(2)
+            frame = self.s.ring.newest()
+            if desc and line.lstrip().lower().startswith("scroll") and frame is not None and _whole_view(desc):
+                # "scroll the page": nothing to look for, the middle of the screen scrolls it
+                return line[: m.start()] + f"{frame.width // 2} {frame.height // 2}" + line[m.end():], None
             if desc:
                 f = await self.resolver.find(desc)
                 if f is None:
@@ -369,6 +401,7 @@ class LiveAgent:
                 f = self.refs.get(m.group(3))
                 if f is None:
                     return None, f"unknown ref {m.group(3)}"
+            self._last_found = f
             return line[: m.start()] + f"{f.x} {f.y}" + line[m.end():], None
         frame = self.s.ring.newest()
         p = parse_line(line, width=frame.width if frame else None, height=frame.height if frame else None)
@@ -389,18 +422,28 @@ class LiveAgent:
         if not lines:
             return {"ok": False, "error": "no lines"}
         done: list[str] = []
+        picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
         async with self.act_lock:
             for line in lines[:12]:
+                self._last_found = None
                 resolved, err = await self._resolve_line(line.strip())
                 if err:
                     return {"ok": False, "done": done, "error": err}
-                out = await self.s.live_act([resolved])
+                verb = resolved.split(" ", 1)[0].lower()
+                if picking and verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
+                    continue  # "select all" means nothing in an open list
+                batch = [resolved]
+                if picking and verb == "type":
+                    batch.append("press enter")
+                picking = verb == "click" and self._last_found is not None and self._last_found.role in DROPDOWN_ROLES
+                out = await self.s.live_act(batch)
                 status = out[-1] if out else "no result"
                 done.append(status)
                 self.last_act_t = self.s.clock.now()
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
-        return {"ok": True, "done": done}
+        # The screen has changed since the model's last look: an answer from it needs a fresh read.
+        return {"ok": True, "done": done, "note": "the screen changed: call read() before you answer from it"}
 
     async def tool_check(self, question: str = "") -> dict:
         if self.last_act_t is not None:
@@ -416,6 +459,25 @@ class LiveAgent:
         if p is None:
             return {"ok": False, "error": "no answer"}
         return {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
+
+    async def tool_read(self, max_chars: int = READ_MAX_CHARS) -> dict:
+        """What the window says, exactly: element names and values in reading order."""
+        query = self.resolver.ax_query
+        els = await query() if query is not None else None
+        if not els:
+            return {"ok": False, "error": "this screen's text can't be read here; look at the frames"}
+        rows = sorted((e for e in els if e.get("w", 1) > 0 and e.get("h", 1) > 0),
+                      key=lambda e: (round(e.get("y", 0) / 12), e.get("x", 0)))
+        lines, seen = [], set()
+        for e in rows:
+            name = str(e.get("title") or e.get("label") or "").strip()
+            value = str(e.get("value") or "").strip()
+            text = f"{name}: {value}" if name and value and value != name else (name or value)
+            if text and text not in seen:
+                seen.add(text)
+                lines.append(text)
+        out = "\n".join(lines)
+        return {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
 
     async def tool_say(self, text: str = "") -> dict:
         await self.s.emit("say", text=text[:300])
