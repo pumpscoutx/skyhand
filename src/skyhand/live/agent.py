@@ -45,6 +45,8 @@ Tools:
 - read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name) and to find the words to target; never guess text you can't read.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
+- Several controls with the same name (an "Add to cart" on every product): name the one you mean by the text beside it, click @"Add to cart near Pulse Mini".
+- Dropdowns: to choose, act ['click @"<the dropdown's name>"', 'type "<the option>"'] (Skyhand presses Enter). Don't click an option's text.
 - finish(summary, answer): call it when you believe the request is done. Skyhand checks it independently: "confirmed", "not_done" (keep working) or "unverified" (it could not confirm). Put any value the user asked for in answer, exactly as the screen shows it ("$42.50", "8123"). Only tell the user it is done after finish says confirmed; otherwise say what is still unknown or unconfirmed. Never state a value you have not read on screen.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
@@ -131,6 +133,25 @@ class LiveMetrics:
 
 
 FINISH_THRESHOLD = 0.7
+
+
+def _same_choice(want: str, shown: str) -> bool:
+    """Did the dropdown take the option? ("friday" ~ "Friday", "4" ~ "4 people")."""
+    w, sh = want.strip().lower(), shown.strip().lower()
+    return bool(sh) and (sh.startswith(w) or w.startswith(sh) or w in sh)
+
+
+def option_aimed_at(line: str, found_label: str) -> str:
+    """`click @"Friday"` that resolved to the dropdown "Day": the option the model meant, else ""."""
+    m = re.search(r'@"([^"]+)"', line)
+    if not m:
+        return ""
+    target = m.group(1).strip()
+    name = re.sub(r"^\S+ ", "", found_label).strip("'").lower()
+    tw = set(re.findall(r"\w+", target.lower()))
+    if not tw or tw & set(re.findall(r"\w+", name)) or re.search(r"dropdown|menu|list|select|picker", target, re.I):
+        return ""
+    return target
 ADDRESS_BAR = re.compile(r"address (?:and search )?bar|location bar|omnibox", re.I)
 WEB_SEARCH = re.compile(r"\b(google|bing|duckduckgo|the web|the internet|online|search engine)\b", re.I)
 
@@ -152,7 +173,7 @@ def values(text: str) -> list[str]:
 
 def on_screen(value: str, screen: str) -> bool:
     """Is this number in the screen's text (1,299.00 and 1299.00 count as the same)?"""
-    plain = re.escape(value.replace(",", ""))
+    plain = re.escape(value.replace(",", "")).replace(":", ".").replace(r"\.", "[.:]")
     return re.search(rf"(?<![\d.]){plain}(?![\d]|[.,]\d)", screen.replace(",", "")) is not None
 
 
@@ -244,11 +265,14 @@ class LiveAgent:
         self.request = ""  # what the user asked for (begin()), checked by finish
         self.seen_text = ""  # every text read() returned since begin()
         self.outcome: dict | None = None  # the last finish verdict
+        self.acted: list[str] = []  # what act carried out since begin(), with results: evidence for finish
         self._downloads_before: dict[str, set[str]] = {}
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
         prompt, tools = LIVE_PROMPT, TOOLS
+        if getattr(self.s, "prompt_note", ""):  # what is different about this host (a tab with no address bar)
+            prompt = prompt + "\n" + self.s.prompt_note
         if not getattr(self.s, "can_delegate", True):
             # A host with no planner to hand off to: no tool that would only fail.
             tools = [t for t in TOOLS if t.name != "task"]
@@ -470,6 +494,7 @@ class LiveAgent:
             return {"ok": False, "error": "no lines"}
         done: list[str] = []
         picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
+        dropdown = None  # the dropdown that click opened
         in_address_bar = False  # the browser's address bar has the keyboard
         async with self.act_lock:
             for line in lines[:12]:
@@ -495,9 +520,25 @@ class LiveAgent:
                 if picking and verb == "type":
                     batch.append("press enter")
                 picking = verb == "click" and self._last_found is not None and self._last_found.role in DROPDOWN_ROLES
+                option = picking and option_aimed_at(line, self._last_found.label)
+                if option:  # click @"Friday" landed on the Day dropdown: choose Friday in it
+                    batch += [f'type "{option}"', "press enter"]
+                    picking = False
+                chose = option or (batch[-1] == "press enter" and verb == "type" and re.search(r'"(.*)"', resolved))
+                dropdown = self._last_found if option else (dropdown if verb == "type" else self._last_found)
                 out = await self.s.live_act(batch)
                 status = out[-1] if out else "no result"
+                if chose and dropdown is not None:
+                    want = option or re.search(r'"(.*)"', resolved).group(1)
+                    shown = await self._value_at(dropdown)
+                    if shown is not None and not _same_choice(want, shown):
+                        done.append(status)
+                        return {"ok": False, "done": done, "error": f"{dropdown.label} now shows {shown!r}, not {want!r}: "
+                                "type the option exactly as the list writes it (read() lists the options where it can)."}
+                    if shown is not None:
+                        status += f" (now shows {shown!r})"
                 done.append(status)
+                self.acted.append(f"{line.strip()} -> {status}"[:200])
                 self.last_act_t = self.s.clock.now()
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
@@ -523,8 +564,11 @@ class LiveAgent:
         """What the window says, exactly: element names and values in reading order."""
         query = self.resolver.ax_query
         els = await query() if query is not None else None
-        if not els:
+        page_text = getattr(getattr(self, "s", None), "page_text", None)
+        extra = page_text() if callable(page_text) else ""
+        if not els and not extra:
             return {"ok": False, "error": "this screen's text can't be read here; look at the frames"}
+        els = els or []
         rows = sorted((e for e in els if e.get("w", 1) > 0 and e.get("h", 1) > 0),
                       key=lambda e: (round(e.get("y", 0) / 12), e.get("x", 0)))
         lines, seen = [], set()
@@ -532,9 +576,16 @@ class LiveAgent:
             name = str(e.get("title") or e.get("label") or "").strip()
             value = str(e.get("value") or "").strip()
             text = f"{name}: {value}" if name and value and value != name else (name or value)
-            if text and text not in seen:
+            if e.get("options"):
+                text += f" (options: {', '.join(map(str, e['options']))})"
+            if text and (text not in seen or e.get("role") != "AXStaticText"):  # repeated buttons all count
                 seen.add(text)
                 lines.append(text)
+        for t in (extra or "").splitlines():  # text that isn't a control (a confirmation, a price)
+            t = t.strip()
+            if t and t not in seen:
+                seen.add(t)
+                lines.append(t)
         out = "\n".join(lines)
         self.seen_text = (getattr(self, "seen_text", "") + "\n" + out)[-200_000:]  # what the screen showed, for finish
         return {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
@@ -544,6 +595,7 @@ class LiveAgent:
         self.request = request
         self.seen_text = ""
         self.outcome = None
+        self.acted = []
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
 
     async def tool_finish(self, summary: str = "", answer: str = "") -> dict:
@@ -551,24 +603,46 @@ class LiveAgent:
         and a separate check must see the request done on the screen and in its text."""
         request = self.request or self.user_text
         problems: list[str] = []
+        downloaded: list[str] = []  # a download shows nothing on screen: the file is the evidence
         fresh = await self.tool_read(max_chars=200_000)
         screen = self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
-        missing = [v for v in values(answer + " " + summary) if v not in values(request) and not on_screen(v, screen)]
+        missing = [v for v in values(answer + " " + summary) if not on_screen(v, request) and not on_screen(v, screen)]
         if missing:
             problems.append(f"not seen in the screen's text: {', '.join(missing[:5])} (read() it, don't guess)")
         if DOWNLOAD.search(request) and getattr(self.s, "download_dirs", None):
-            new = [f for d, before in self._downloads_before.items() for f in _listing(d) - before
-                   if not f.endswith(PARTIAL)]
+            def arrived() -> tuple[list[str], list[str]]:
+                fresh_files = [f for d, before in self._downloads_before.items() for f in _listing(d) - before]
+                return [f for f in fresh_files if not f.endswith(PARTIAL)], [f for f in fresh_files if f.endswith(PARTIAL)]
+
+            # A download that was just clicked takes a moment to start, and a big one to finish.
+            end = time.monotonic() + 3.0
+            new, partial = arrived()
+            while not new and (time.monotonic() < end or (partial and time.monotonic() < end + 12.0)):
+                await asyncio.sleep(0.25)
+                new, partial = arrived()
             if not new:
                 problems.append("no new downloaded file has appeared")
+            else:
+                downloaded = new
         p = None
-        if not problems and self.decider is not None:
+        evidence = ""
+        if downloaded and not problems:
+            summary = f"{summary} (downloaded: {', '.join(sorted(downloaded)[:3])})".strip()
+        elif not problems and self.decider is not None:
+            if self.last_act_t is not None:  # judge a screenshot taken after the last action, not before it
+                await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
             frame = self.s.ring.newest()
             q = Question(name="step_done", kind="predicate",
-                         instructions="Looking at the latest screenshot and the screen's text, is everything the request "
-                                      "asks for complete (submitted, chosen, opened, downloaded), not only attempted?")
-            text = (f"Request: {request}\nThe assistant says: {summary} {answer}".strip()
+                         instructions="Was the request completed? Use the latest screenshot, the screen text and the "
+                                      "list of actions carried out as evidence.")
+            acted = "\n".join(self.acted[-30:]) or "(none)"
+            # The model's own claim stays out: the check sees only the request, the actions and the screen.
+            text = (f"Request: {request}"
+                    + f"\nActions Skyhand actually carried out, in order (with the values they produced):\n{acted}"
+                    + "\nJudge from the final screen together with these actions: fields filled earlier may no longer be "
+                      "visible after a submit."
                     + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}")
+            evidence = text
             try:
                 answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []), 10)
                 p = answers[0].probability if answers else None
@@ -580,10 +654,32 @@ class LiveAgent:
         if problems:
             status = "not_done" if p is not None or any("download" in x or "not seen" in x for x in problems) else "unverified"
         else:
-            status = "confirmed" if p is not None or self.decider is None else "unverified"
-        self.outcome = {"status": status, "summary": summary, "answer": answer, "problems": problems, "p": p}
+            status = "confirmed" if p is not None or self.decider is None or downloaded else "unverified"
+        self.outcome = {"status": status, "summary": summary, "answer": answer, "problems": problems, "p": p,
+                        "evidence": evidence[:2500]}
         self.trace.append({"t": round(self.s.clock.now(), 3), "finish": self.outcome})
-        return {"ok": True, "status": status, "why": "; ".join(problems)}
+        res = {"ok": True, "status": status, "why": "; ".join(problems)}
+        if status == "confirmed" and answer.strip():
+            await self.s.emit("say", text=answer.strip()[:300])  # the user sees the checked answer itself
+            res["next"] = "Confirmed. Tell the user the answer in a few words."
+        if status != "confirmed":
+            res["next"] = ("It is NOT done: do not tell the user it is. Fix what is wrong and call finish again, or "
+                           "tell the user plainly what is still not done or not confirmed." if status == "not_done" else
+                           "Skyhand could not confirm it: tell the user it may be done but is unconfirmed.")
+        return res
+
+    async def _value_at(self, found) -> str | None:
+        """What the element under this point shows now (a dropdown's chosen option)."""
+        query = getattr(self.resolver, "ax_query", None)
+        try:
+            els = await query() if query is not None else None
+        except Exception:
+            return None
+        for e in els or []:
+            if e.get("x", 0) <= found.x <= e.get("x", 0) + e.get("w", 0) and \
+                    e.get("y", 0) <= found.y <= e.get("y", 0) + e.get("h", 0) and e.get("role") in DROPDOWN_ROLES:
+                return str(e.get("value") or "")
+        return None
 
     async def tool_say(self, text: str = "") -> dict:
         await self.s.emit("say", text=text[:300])

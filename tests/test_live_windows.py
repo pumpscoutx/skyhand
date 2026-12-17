@@ -116,6 +116,10 @@ def test_a_name_beats_a_value_that_contains_the_word():
 def _finish_agent(els, decider=None, request="", dirs=()):
     class Host:
         download_dirs = list(dirs)
+        shown = []
+
+        async def emit(self, kind, **kw):
+            self.shown.append(kw.get("text"))
 
         class ring:
             @staticmethod
@@ -206,3 +210,22 @@ def test_no_web_search_from_the_address_bar_unless_asked():
     assert r["ok"]
     a, sent = _act_agent("search google for blue widget", names)
     assert asyncio.run(a.tool_act(['click @"address bar"', 'type "blue widget"']))["ok"]
+
+
+SHOP = [{"role": "AXStaticText", "title": "Arc Pro Wireless", "x": 10, "y": 100, "w": 100, "h": 12},
+        {"role": "AXButton", "title": "Add to cart", "x": 10, "y": 140, "w": 80, "h": 20},
+        {"role": "AXStaticText", "title": "Pulse Mini", "x": 300, "y": 100, "w": 100, "h": 12},
+        {"role": "AXButton", "title": "Add to cart", "x": 300, "y": 140, "w": 80, "h": 20},
+        {"role": "AXStaticText", "title": "Studio Max", "x": 10, "y": 300, "w": 100, "h": 12},
+        {"role": "AXButton", "title": "Add to cart", "x": 10, "y": 340, "w": 80, "h": 20}]
+
+
+def test_same_named_buttons_told_apart_by_the_text_beside_them():
+    from skyhand.live.resolve import match_ax
+
+    for target in ("Add to cart near Pulse Mini", "Pulse Mini Add to cart", "Add to cart for Studio Max"):
+        c, _ = match_ax(target, SHOP)
+        want = 300 if "Pulse" in target else 10
+        assert c["role"] == "AXButton" and c["x"] == want, target
+    assert match_ax("Add to cart near Studio Max", SHOP)[0]["y"] == 340
+    assert match_ax("Pulse Mini", SHOP)[0]["role"] == "AXStaticText"  # plain names still match as before

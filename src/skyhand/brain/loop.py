@@ -52,7 +52,9 @@ def _transient(exc: BaseException) -> bool:
 
 # A "done" whose own summary says part of the task is left ("still need to read the port").
 UNFINISHED = re.compile(r"\b(still (?:need|have|has) to|not (?:yet|done|finished|complete)|next:|to follow|"
-                        r"haven'?t|couldn'?t|could not|can'?t|cannot|unable to|failed to|stopped)\b", re.I)
+                        r"haven'?t|couldn'?t|could not|can'?t|cannot|unable to|failed to|stopped|"
+                        r"(?:is|are|was)n'?t (?:open|done|there|shown|visible|loaded|finished|complete)|"
+                        r"(?:is|are) still to|yet to|next step|stop here|still (?:loading|waiting)|waiting for|continuing to)\b", re.I)
 # A task that asks for an answer: the screen showing it is not the end, saying it is.
 ASKS = re.compile(r"\b(tell me|what(?:'s| is| are)?|which|how (?:much|many|long|old)|who|when|where|find out|"
                   r"let me know|read (?:me|out)|look up|check (?:if|whether))\b|\?", re.I)

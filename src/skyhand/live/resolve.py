@@ -105,8 +105,51 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     return s  # uncapped: a better match must still win when both are good
 
 
-def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tuple[dict, float] | None:
+NEAR = re.compile(r"\s+(?:near|next to|beside|by|for|under|below|of)\s+", re.I)
+
+
+def _centre(c: dict) -> tuple[float, float]:
+    return c.get("x", 0) + c.get("w", 0) / 2, c.get("y", 0) + c.get("h", 0) / 2
+
+
+def match_near(target: str, candidates: list[dict], threshold: float = 0.5) -> tuple[dict, float] | None:
+    """One of several same-named controls, told apart by text beside it:
+    "Add to cart near Pulse Mini", or "Pulse Mini Add to cart"."""
+    controls = [c for c in candidates if c.get("role") != "AXStaticText"]
+    pairs: list[tuple[str, str]] = []
+    parts = NEAR.split(target, maxsplit=1)
+    if len(parts) == 2:
+        pairs.append((parts[0], parts[1]))
+    toks = set(words(target))
+    for c in controls:  # a control whose whole name is in the description; the rest is context
+        name = [w for w in words(" ".join(str(c.get(k) or "") for k in ("title", "label"))) if w not in STOP]
+        if name and set(name) <= toks:
+            rest = " ".join(w for w in words(target)
+                            if w not in name and w not in STOP and w not in ROLE_WORDS and w not in ORDINALS)
+            if rest.strip():
+                pairs.append((" ".join(name), rest))
+    for control, context in pairs:
+        m = match_ax(control, controls, threshold, near=False)
+        if not m:
+            continue
+        best = m[1]
+        same = [c for c in controls if score_candidate([w for w in words(control) if w not in STOP], None, c) >= best - 0.05]
+        anchor = match_ax(context, [c for c in candidates if c not in same], threshold, near=False)
+        if anchor is None:
+            continue
+        ax, ay = _centre(anchor[0])
+        # The control in the same card: close, and preferably beside or below its text.
+        pick = min(same, key=lambda c: abs(_centre(c)[0] - ax) + 2 * abs(_centre(c)[1] - ay) + (40 if _centre(c)[1] < ay - 4 else 0))
+        return pick, best
+    return None
+
+
+def match_ax(target: str, candidates: list[dict], threshold: float = 0.5, near: bool = True) -> tuple[dict, float] | None:
     """Best AX candidate for a description, with ordinals ("second result")."""
+    if near:
+        m = match_near(target, candidates, threshold)
+        if m:
+            return m
     toks = words(target)
     ordinal = next((ORDINALS[t] for t in toks if t in ORDINALS), None)
     roles: set[str] | None = None

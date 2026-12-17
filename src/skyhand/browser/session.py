@@ -56,11 +56,17 @@ ELEMENTS_JS = r"""
     }
     return 'clickable';
   };
+  // A <label> wrapping its control: its text minus the control's own (a select's options).
+  const labelText = (el, lab) => {
+    let t = lab.innerText || '';
+    for (const o of (el.options ? [...el.options].map(o => o.text) : [el.innerText || ''])) if (o) t = t.replace(o, ' ');
+    return t;
+  };
   const nameOf = el => {
     const by = el.getAttribute('aria-labelledby');
     const lab = el.getAttribute('aria-label') ||
       (by && by.split(/\s+/).map(i => document.getElementById(i)?.innerText || '').join(' ')) ||
-      (el.labels && el.labels[0] && el.labels[0].innerText) || '';
+      (el.labels && el.labels[0] && labelText(el, el.labels[0])) || '';
     if (txt(lab)) return txt(lab);
     const t = el.tagName.toLowerCase();
     if (t !== 'input' && t !== 'textarea' && t !== 'select') {
@@ -102,6 +108,7 @@ ELEMENTS_JS = r"""
     const name = nameOf(el); if (name) o.label = name;
     const v = valueOf(el); if (v && v !== name) o.value = v;
     if (el.placeholder) o.placeholder = txt(el.placeholder);
+    if (el.options && el.tagName === 'SELECT') o.options = [...el.options].slice(0, 30).map(x => txt(x.text));
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') o.enabled = false;
     out.push(o);
   };
