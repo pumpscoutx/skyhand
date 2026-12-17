@@ -308,3 +308,19 @@ def test_a_follow_up_joins_the_running_task_and_replans_at_once():
     assert brain.task == "open youtube\nThen (added while you worked): and play some music"
     assert brain._done_summary is None and brain.interrupted.is_set()
     assert "and play some music" in brain.feedback[-1] and brain.transcript[-1] == "and play some music"
+
+
+def test_done_after_a_look_at_the_result_is_not_checked_again():
+    """Turn 1 acts, turn 2 looks at the settled screen and says done: no second look (~1 s)."""
+    asked = []
+
+    class Counting(FakeDecider):
+        async def decide(self, questions, **kwargs):
+            asked.extend(q.name for q in questions)
+            return await super().decide(questions, **kwargs)
+
+    brain, provider, backend, _ = make(['click 10 10\n', 'done "opened"\n'], decider=Counting({"risk": 0, "step_done": 0.1}),
+                                       dry_run=False, app_response_timeout_s=0.01, early_done_threshold=None)
+    result = asyncio.run(brain.run("open it"))
+    assert result.status == "done" and result.summary == "opened"
+    assert "step_done" not in asked

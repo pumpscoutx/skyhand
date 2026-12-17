@@ -41,6 +41,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
 CONFIRM_TIMEOUT_S = 30
 MAX_HISTORY = 60
 MODEL_STATE_TTL_S = 1.0  # the window's model status is at most this old
+MODEL_WARM_S = 60.0  # the model replies fast this long after its last call
 DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
                  "listen_on_open": True, "ask_first": False, "speak_replies": True,
@@ -102,6 +103,7 @@ class DesktopApp:
         self.speaker = Speaker()
         self.quick = None  # instant keys ("left", "up"), made on first use
         self.eyes = None  # the screen's elements, read ahead for instant clicks
+        self._model_used_at = -1e9  # last model call (a task or a warm-up), for _warm_model
         self.task_by_voice = False
         self._confirms: dict[int, asyncio.Future] = {}
         self._cids = itertools.count(1)
@@ -259,6 +261,7 @@ class DesktopApp:
                 await asyncio.to_thread(self.shell.task_starting)  # hide the window before the first screenshot
             msg = await run_screen_task(self.cfg, text, live, self.on_event, self.confirm, self.hold, prefs=self.prefs,
                                         hud=self.shell.hud if self.shell else None)
+            self._model_used_at = time.monotonic()  # the task kept the model warm
             item = self.task.finish(msg)
             if self.task_by_voice and self.prefs.get("speak_replies", True):
                 self.speaker.say(spoken_result(item))
@@ -469,9 +472,34 @@ class DesktopApp:
             self.task.apply({"kind": "note", "text": f"You said: “{text}”"})
             self.broadcast()
 
+    def _warm_model(self) -> None:
+        """You started talking: if the model sat idle, wake it with a tiny request now, so the real
+        one finds it warm. After a few idle minutes the first reply took ~4.5 s, the next ~0.7 s."""
+        now = time.monotonic()
+        if self._busy() or now - self._model_used_at < MODEL_WARM_S:
+            return
+        self._model_used_at = now
+
+        async def go():
+            from ..providers import get_provider
+            from ..providers.base import Message
+
+            try:
+                p = get_provider(self.cfg.provider, self.cfg)
+                if not str(getattr(p, "base_url", "")).startswith("http"):
+                    return  # a local app or CLI: nothing to wake over the network
+                async for _ in p.stream([Message("system", "Reply with one word."), Message("user", "ok")],
+                                        max_tokens=8):
+                    break
+            except Exception:
+                pass
+
+        asyncio.ensure_future(go())
+
     def _voice_partial(self, text: str) -> None:
         if self.voice_for is not None:
             return self.voice_for._voice_partial(text)
+        self._warm_model()
         from .quick import click_target, is_stop, quick_keys
 
         if self._quick_on() and sys.platform == "win32":

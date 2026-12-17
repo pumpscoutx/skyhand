@@ -176,6 +176,7 @@ class Brain:
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
+        self._done_seen = False  # the last done came from a turn that only looked
         self.last_point = None  # PointResult of the last `point` line
         self.front = None  # () -> window in front; set for live runs (act.focus): keys only go where we looked
         self._own_focus_t: float | None = None
@@ -359,6 +360,10 @@ class Brain:
             self._inspect(cmd, frame)
         elif cmd.verb == "done":
             self._done_summary = cmd.args["text"] or "done"
+            # Said with nothing done before it in this turn: the model judged a screenshot taken after the
+            # last action settled, the same one a verifier would see. A second look adds ~1 s and nothing else.
+            # (Only once something was done: a first-look "done" is still checked, as it may be a guess.)
+            self._done_seen = not self._turn_mutated and bool(self._acted)
 
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
@@ -980,9 +985,10 @@ class Brain:
                 continue
             if self._done_summary is not None:
                 summary = self._done_summary
-                p = await self._verify_done(summary) if self.cfg.verify_done else None
+                check = self.cfg.verify_done and not (self._done_seen and not self.cfg.dry_run)
+                p = await self._verify_done(summary) if check else None
                 result.verified_p = p
-                if self.cfg.verify_done and not self.cfg.dry_run and p is None:
+                if check and not self.cfg.dry_run and p is None:
                     # The action may have succeeded. A missing verdict is no reason to repeat it.
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but step_done returned no verdict"

@@ -85,6 +85,7 @@ def app(tmp_path, monkeypatch):
     a.start_task = fake_start
     a.quick = FakeQuick()  # never press real keys in tests
     a.eyes = FakeEyes([])  # nor read the real screen
+    a._model_used_at = float("inf")  # nor wake a real model
     return a, started, brain
 
 
@@ -328,3 +329,27 @@ def test_click_by_name_happens_at_once_or_goes_to_the_model(app):
     asyncio.run(run())
     assert a.quick.pressed == [("click", 140.0, 215.0)]
     assert started == ["click the blue square"]  # nothing on screen has that name: the model decides
+
+
+def test_talking_wakes_an_idle_model_once(app, monkeypatch):
+    a, started, brain = app
+    calls = []
+
+    class P:
+        base_url = "https://example.invalid/v1"
+
+        async def stream(self, messages, max_tokens=0, **kw):
+            calls.append(max_tokens)
+            yield "ok"
+
+    monkeypatch.setattr("skyhand.providers.get_provider", lambda spec, cfg: P())
+    a._model_used_at = -1e9
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        a._voice_partial("open the")
+        a._voice_partial("open the settings")  # still warm: no second request
+        await asyncio.sleep(0.05)
+
+    asyncio.run(run())
+    assert calls == [8]
