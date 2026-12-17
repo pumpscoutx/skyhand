@@ -20,7 +20,8 @@ from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
-from ..commands import MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, parse_line
+from ..commands import (MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, element_name, element_role,
+                        parse_line)
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..providers.base import Message, Provider
@@ -54,10 +55,19 @@ def _transient(exc: BaseException) -> bool:
 UNFINISHED = re.compile(r"\b(still (?:need|have|has) to|not (?:yet|done|finished|complete)|next:|to follow|"
                         r"haven'?t|couldn'?t|could not|can'?t|cannot|unable to|failed to|stopped|"
                         r"(?:is|are|was)n'?t (?:open|done|there|shown|visible|loaded|finished|complete)|"
-                        r"(?:is|are) still to|yet to|next step|stop here|still (?:loading|waiting)|waiting for|continuing to)\b", re.I)
+                        r"(?:is|are) still to|yet to|next step|stop here|still (?:loading|waiting)|waiting for|continuing to|"
+                        r"not (?:completed|placed|submitted|sent|saved|read)|(?:still )?pending|(?:are|is) loading|"
+                        r"to be (?:read|done|completed|opened|placed)|read next)\b", re.I)
 # A task that asks for an answer: the screen showing it is not the end, saying it is.
 ASKS = re.compile(r"\b(tell me|what(?:'s| is| are)?|which|how (?:much|many|long|old)|who|when|where|find out|"
                   r"let me know|read (?:me|out)|look up|check (?:if|whether))\b|\?", re.I)
+def element_line(el: dict) -> str:
+    """`button "Cart (1)"` or `textbox "Email" = "ada@example.com"`: how an element reads, for change reports."""
+    name, value = element_name(el)[:60], str(el.get("value") or "")[:60]
+    line = f'{element_role(el)} "{name}"'
+    return line + (f' = "{value}"' if value and value != name else "")
+
+
 MAX_DONE_REJECTIONS = 3  # the model said done and the check disagreed this often: stop, don't loop
 SETTLE_STILL_S = 0.2  # after an action, the screen is "done" once it has not changed for this long
 SETTLE_MAX_S = 1.0  # ...or after this long at most (a video or animation never stops)
@@ -408,6 +418,7 @@ class Brain:
                 self._look_closely()
             if res.error is None and not self.cfg.dry_run:
                 self._acted = getattr(self, "_acted", 0) + 1
+                self._acted_since_look = True
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -556,6 +567,9 @@ class Brain:
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         table = self.table
+        if table is not None:  # what the screen showed during the task: an answer's values must come from it
+            self._seen_text = (getattr(self, "_seen_text", "") + "\n" + table.text + "\n" + table.state_text(150))[-200_000:]
+        self._report_changes(table, frame)
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -826,6 +840,42 @@ class Brain:
         state = table.state_text() if table and table.frame_seq >= frame.seq else ""
         return f"\nApp state from accessibility (untrusted app text): {state}" if state else ""
 
+    def _report_changes(self, table, frame) -> None:
+        """Tell the model what its last actions changed on screen ("Cart (0)" is now "Cart (1)"):
+        a click whose effect it can't see gets clicked again (two of the same item in a cart)."""
+        if table is None or table.frame_seq < frame.seq:
+            # A list read before this screenshot may predate the action's effect: "nothing changed"
+            # from it is how one click became three items in a cart. Report next turn instead.
+            return
+        now = {element_line(el) for el in table.elements.values()}
+        before, self._last_seen_els = getattr(self, "_last_seen_els", None), now
+        if before is None or not getattr(self, "_acted_since_look", False):
+            return
+        self._acted_since_look = False
+        appeared, gone = sorted(now - before), sorted(before - now)
+        if not appeared and not gone:
+            self.feedback.append("Your last actions changed nothing on screen that the element list shows.")
+        elif len(appeared) + len(gone) <= 12:
+            parts = []
+            if appeared:
+                parts.append("now shows " + "; ".join(appeared[:8]))
+            if gone:
+                parts.append("no longer shows " + "; ".join(gone[:6]))
+            self.feedback.append("Your last actions worked: the screen " + ", and ".join(parts)
+                                 + ". Don't repeat an action that already took effect.")
+        else:
+            self.feedback.append("Your last actions changed the screen a lot (a new page or view).")
+
+    def _unseen_values(self) -> list[str]:
+        """Numbers in the answer (summary and what was said) that were never on screen nor in the task."""
+        if not ASKS.search(self.task or "") or not getattr(self, "_seen_text", ""):
+            return []
+        from ..live.agent import on_screen, values
+
+        said = " ".join([self._done_summary or "", *getattr(self, "_told", [])])
+        return [v for v in dict.fromkeys(values(said))
+                if not on_screen(v, self.task or "") and not on_screen(v, self._seen_text)]
+
     def _done_so_far(self, limit: int = 12) -> str:
         """The actions this task carried out, for a check that sees only the screen now: a step
         the task needed along the way (open a page first) may no longer be visible."""
@@ -884,9 +934,13 @@ class Brain:
         answers = await self._decide(
             # Judged against the task, not the model's own account: "opened the site; Pricing to
             # follow" is a true summary of an unfinished task.
-            [dq.step_done()], text=f"Task: {self.task}\nThe model says it finished: {summary}\n"
-            "Expected effect: everything the task asks for is complete, not only what the model says it did."
-            + self._done_so_far()
+            # The model's own claim stays out: told "booked", a judge believes it. It sees the task,
+            # what was actually done and the screen, and nothing else.
+            [dq.Question(name="step_done", kind="predicate",
+                         instructions="Was the task completed? Use the latest screenshot, the app state and the list "
+                                      "of actions carried out as evidence.")],
+            text=f"Task: {self.task}" + self._done_so_far()
+            + (f"\nSaid to the user: {'; '.join(getattr(self, '_told', [])[-3:])}" if ASKS.search(self.task or "") else "")
             + await self._app_state(frame),
             images=[frame],
         )
@@ -894,6 +948,9 @@ class Brain:
             return None
         p = answers[0].probability
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
+        if str(answers[0].backend).startswith("local") and p >= 0.5:
+            # The offline guesser says 0.5 to everything: it can't judge, so it passes as it always did.
+            return max(p, self.cfg.done_threshold)
         return p
 
     # -------------------------------------------------------------------- run
@@ -1083,9 +1140,22 @@ class Brain:
                                      "Do that part now; write done only when all of the task is done.")
                 await self._settle()
                 continue
+            unseen = self._unseen_values() if self._done_summary is not None and not self.cfg.dry_run else []
+            if unseen:
+                self._rejected = getattr(self, "_rejected", 0) + 1
+                left, self._done_summary = self._done_summary, None
+                if self._rejected >= MAX_DONE_REJECTIONS or turn >= self.cfg.max_turns:
+                    result.status, result.summary = "unverified", left
+                    result.error = f"the answer has values never shown on screen: {', '.join(unseen[:5])}"
+                    break
+                self.print(f"not done: {', '.join(unseen[:5])} never appeared on screen")
+                self.feedback.append(f"{', '.join(unseen[:5])} never appeared on the screen: don't guess. Find the "
+                                     "value on screen, say it exactly as shown, then write done.")
+                await self._settle()
+                continue
             if self._done_summary is not None:
                 summary = self._done_summary
-                check = self.cfg.verify_done and not (self._done_seen and not self.cfg.dry_run)
+                check = self.cfg.verify_done
                 p = await self._verify_done(summary) if check else None
                 result.verified_p = p
                 if check and not self.cfg.dry_run and p is None:

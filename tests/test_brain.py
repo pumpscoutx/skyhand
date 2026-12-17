@@ -310,8 +310,9 @@ def test_a_follow_up_joins_the_running_task_and_replans_at_once():
     assert "and play some music" in brain.feedback[-1] and brain.transcript[-1] == "and play some music"
 
 
-def test_done_after_a_look_at_the_result_is_not_checked_again():
-    """Turn 1 acts, turn 2 looks at the settled screen and says done: no second look (~1 s)."""
+def test_done_after_a_look_is_still_checked_independently():
+    """Turn 1 acts, turn 2 only looks and says done: the check still runs (a look-only done was
+    how "added to cart; checkout not completed" ended tasks unchecked)."""
     asked = []
 
     class Counting(FakeDecider):
@@ -319,11 +320,20 @@ def test_done_after_a_look_at_the_result_is_not_checked_again():
             asked.extend(q.name for q in questions)
             return await super().decide(questions, **kwargs)
 
-    brain, provider, backend, _ = make(['click 10 10\n', 'done "opened"\n'], decider=Counting({"risk": 0, "step_done": 0.1}),
+    brain, provider, backend, _ = make(['click 10 10\n', 'done "opened"\n'], decider=Counting({"risk": 0, "step_done": 0.9}),
                                        dry_run=False, app_response_timeout_s=0.01, early_done_threshold=None)
     result = asyncio.run(brain.run("open it"))
-    assert result.status == "done" and result.summary == "opened"
-    assert "step_done" not in asked
+    assert result.status == "done" and "step_done" in asked
+
+
+def test_an_answer_with_a_value_never_on_screen_is_not_done():
+    brain, *_ = make('done "the price is $15"\n', dry_run=False)
+    brain.task = "tell me the price of the blue widget"
+    brain._seen_text = "Blue Widget $42.50"
+    brain._done_summary = "the price is $15"
+    assert brain._unseen_values() == ["15"]
+    brain._done_summary = "the price is $42.50"
+    assert brain._unseen_values() == []
 
 
 def test_after_an_action_it_looks_once_the_screen_is_still():
@@ -438,3 +448,18 @@ def test_a_question_is_not_ended_early_by_the_screen():
                                              max_turns=3, dry_run=False, app_response_timeout_s=0.01)
     result = asyncio.run(brain.run("search for blue widget and tell me its price"))
     assert result.summary == "$42.50" and len(provider.calls) == 2
+
+
+def test_changes_are_reported_only_from_an_element_list_read_after_the_action():
+    from types import SimpleNamespace as NS
+
+    brain, *_ = make('done "x"\n')
+    t0 = NS(frame_seq=1, elements={1: {"role": "AXButton", "title": "Cart (0)"}})
+    brain._report_changes(t0, NS(seq=1))
+    brain._acted_since_look = True
+    stale = NS(frame_seq=1, elements={1: {"role": "AXButton", "title": "Cart (0)"}})
+    brain._report_changes(stale, NS(seq=2))  # read before the click's effect: says nothing
+    assert not brain.feedback
+    fresh = NS(frame_seq=2, elements={1: {"role": "AXButton", "title": "Cart (1)"}})
+    brain._report_changes(fresh, NS(seq=2))
+    assert "Cart (1)" in brain.feedback[-1] and "Don't repeat" in brain.feedback[-1]

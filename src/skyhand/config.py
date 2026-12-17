@@ -96,6 +96,7 @@ class Config:
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation
+    done_threshold: float = 0.7  # the independent done check must be this sure, or the task goes on
     risk_timeout_s: float = 2.5
     risk_check: str = "mutating"  # "mutating" | "off"
 

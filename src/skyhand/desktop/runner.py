@@ -192,7 +192,7 @@ async def run_screen_task(cfg, text: str, live: bool, emit: Emit,
             provider=provider, elements=elements, decider=decider, ring=capturer.ring, executor=executor, gate=gate, clock=clock,
             telemetry=tele, tasks=TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id, fresh=True),
             killswitch=killswitch, printer=printer, cursor=cursor_position, ax_chain=element_chain,
-            config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
+            config=BrainConfig(max_turns=cfg.max_turns, done_threshold=cfg.done_threshold, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                                frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
                                coordinate_space=cfg.coordinate_space, dry_run=not live),
         )

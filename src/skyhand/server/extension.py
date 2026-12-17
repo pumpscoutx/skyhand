@@ -478,7 +478,7 @@ class ExtensionLink:
                 provider=provider, decider=decider, ring=capturer.ring, executor=executor, gate=gate, clock=clock,
                 telemetry=tele, tasks=TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id, fresh=True),
                 killswitch=self.killswitch, printer=self._printer, elements=store,
-                config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
+                config=BrainConfig(max_turns=cfg.max_turns, done_threshold=cfg.done_threshold, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                                    frames_per_turn=cfg.frames_per_turn,
                                    app_response_timeout_s=cfg.app_response_timeout_s,
                                    coordinate_space=cfg.coordinate_space, browser=True, dry_run=not live),

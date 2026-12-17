@@ -499,7 +499,7 @@ async def _run_async(args, cfg: Config) -> int:
         telemetry=tele, tasks=tasks, killswitch=killswitch, printer=out,
         cursor=None if browser else cursor_position, ax_chain=None if browser else element_chain,
         elements=elements,
-        config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
+        config=BrainConfig(max_turns=cfg.max_turns, done_threshold=cfg.done_threshold, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                            frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
                            coordinate_space=cfg.coordinate_space, browser=browser,
                            dry_run=not live, show_events=not args.quiet),
