@@ -290,7 +290,7 @@ class DesktopApp:
             asyncio.ensure_future(self.voice.stop())
         self.voice = VoiceSession(self.cfg, self._voice_changed, self._voice_intent, self._voice_final,
                                   on_partial=self._voice_partial, muted=lambda: self.speaker.speaking,
-                                  wake=wake, direct=direct, context=self._doing)
+                                  wake=wake, direct=direct, context=self._doing, quick_end=self._complete_command)
         self.voice.start()
         if self.prefs.get("speak_replies", True):
             self.speaker.warm()  # so the first spoken reply starts at once
@@ -414,6 +414,19 @@ class DesktopApp:
 
         asyncio.ensure_future(go())
         return True
+
+    def _complete_command(self, text: str) -> bool:
+        """The words so far are a whole instant command, so a short pause ends them:
+        keys ("left"), "stop", or a click on a name that is on screen exactly as said."""
+        from .quick import click_target, find_target, is_stop, quick_keys
+
+        if not self._quick_on():
+            return False
+        if quick_keys(text) is not None or (self._busy() and is_stop(text)):
+            return True
+        target = click_target(text)
+        snap = self.eyes.snapshot if self.eyes is not None else None
+        return bool(target and snap and find_target(target, snap[2], exact=True) is not None)
 
     def _screen(self):
         from .quick import ScreenEyes

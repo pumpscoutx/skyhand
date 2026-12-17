@@ -76,6 +76,27 @@ class EnergyVAD:
             self._pre = []
         return out
 
+    @property
+    def silent_ms(self) -> float:
+        """Silence since the last speech in the open utterance (0 when none is open)."""
+        return self._silent_samples * 1000 / self.rate if self._active else 0.0
+
+    @property
+    def pcm(self) -> bytes:
+        """The open utterance so far."""
+        return bytes(self._buf) if self._active else b""
+
+    def end_now(self) -> list[VADEvent]:
+        """Close the open utterance now: what was said is already complete."""
+        if not self._active:
+            return []
+        pcm = bytes(self._buf)
+        self._active = False
+        self._voiced_samples = 0
+        self._buf = bytearray()
+        self._pre = []
+        return [VADEvent("end", pcm, self._t)]
+
     def flush(self) -> list[VADEvent]:
         if self._active and self._buf:
             self._active = False

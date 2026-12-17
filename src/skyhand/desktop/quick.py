@@ -146,7 +146,7 @@ def click_target(text: str) -> str | None:
     return " ".join(w)
 
 
-def find_target(target: str, elements) -> object | None:
+def find_target(target: str, elements, exact: bool = False) -> object | None:
     """The one element named `target`, or None when there is none or more than one."""
     t = _squash(target)
     if not t:
@@ -162,7 +162,7 @@ def find_target(target: str, elements) -> object | None:
         if exact:
             return one(exact)
     # "sign in" for a button named "Sign in to GitHub": whole words, only one such button
-    if len(t) >= 4:
+    if len(t) >= 4 and not exact:
         tw = target.split()
         near = [e for e in live if e.actionable and _contains(_words(e.name), tw)]
         if near:

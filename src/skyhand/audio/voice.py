@@ -114,6 +114,11 @@ class VoicePipeline:
     # What the assistant is doing now ("" when idle): judging "now the second one"
     # needs it, and while a task runs the bar for "talking to me" is higher.
     context: Callable[[], str] | None = None
+    # Words that are already a whole command ("left", "stop", "click Next" with Next on screen):
+    # the utterance closes after `quick_end_ms` of silence instead of the usual wait.
+    quick_end: Callable[[str], bool] | None = None
+    quick_end_ms: int = 160
+    quick_end_max_s: float = 3.0  # only short utterances are finished early
 
     def _begin(self) -> None:
         if self.gate is not None:
@@ -144,6 +149,19 @@ class VoicePipeline:
             return (min(probs) if probs else None), (time.perf_counter() - t0) * 1000
         except Exception:
             return None, (time.perf_counter() - t0) * 1000
+
+    def _worth_peeking(self, text: str) -> bool:
+        """The live words (about a second behind) could still be a short command."""
+        if not getattr(self.stt, "cheap_restart", False):
+            return False
+        w = text.lower().split()
+        return len(w) <= 2 or w[0].strip(",.") in {"click", "tap", "press", "hit", "select", "choose", "push"}
+
+    def _quick_end(self, text: str) -> bool:
+        try:
+            return bool(self.quick_end(text))
+        except Exception:
+            return False
 
     def _doing(self) -> str:
         try:
@@ -283,6 +301,7 @@ class VoicePipeline:
         raw = ""  # everything heard in this utterance
         checked = ""
         checking: asyncio.Task | None = None
+        peeked = False
         self._fired = False
 
         async def check(words: str) -> None:
@@ -305,7 +324,28 @@ class VoicePipeline:
             async for pcm, rate in chunks:
                 if vad is None:
                     vad = EnergyVAD(rate=rate)
-                for ev in vad.feed(pcm):
+                events = vad.feed(pcm)
+                # After a short pause in a short utterance, finish the words so far: a whole instant
+                # command ("left", "click Next") is done now, not after the usual wait. Anything else
+                # listens on where it was (the recognizer restarts on the same audio).
+                if vad.silent_ms < self.quick_end_ms:
+                    peeked = False
+                elif (not peeked and self.quick_end is not None and not any(e.kind == "end" for e in events)
+                        and self._worth_peeking(text) and len(vad.pcm) / 2 / rate <= self.quick_end_max_s):
+                    peeked = True
+                    words = await stt.finish(rate)
+                    request = self._request(words) if words else None
+                    if request and self._quick_end(request):
+                        vad.end_now()
+                        await settle_check()
+                        await self._finish_text(words, start)
+                        self._fired = False
+                        fed, text, raw = 0, "", ""
+                        continue
+                    await stt.start()
+                    if fed:
+                        await stt.feed(vad.pcm[:fed], rate)
+                for ev in events:
                     if ev.kind == "start":
                         await stt.start()
                         fed, text, raw, checked = 0, "", "", ""

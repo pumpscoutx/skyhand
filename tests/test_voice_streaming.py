@@ -19,6 +19,7 @@ class FakeStreamingSTT:
     """Hears one more word for every 200 ms of speech fed to it."""
 
     streaming = True
+    cheap_restart = True
     name = "fake:streaming"
 
     def __init__(self, sentence):
@@ -169,3 +170,35 @@ def test_what_counts_as_obvious(text, ok):
     from skyhand.audio.voice import obvious_command
 
     assert obvious_command(text) is ok
+
+
+def _quiet_chunks_until_final(sentence, quick_end):
+    """How many 20 ms chunks of silence pass before the final words arrive."""
+    quiet = [0]
+    finals = []
+
+    async def mic():
+        for _ in range(20):  # 0.4 s of speech: one or two words
+            yield LOUD, RATE
+            await asyncio.sleep(0)
+        for _ in range(50):
+            if not finals:
+                quiet[0] += 1
+            yield QUIET, RATE
+            await asyncio.sleep(0)
+
+    pipe = VoicePipeline(FakeStreamingSTT(sentence), None, on_final=finals.append, quick_end=quick_end)
+    asyncio.run(pipe.run(mic()))
+    return finals, quiet[0]
+
+
+def test_a_whole_instant_command_ends_after_a_short_pause():
+    finals, quiet = _quiet_chunks_until_final("left", lambda words: words == "left")
+    assert finals == ["left"]
+    assert quiet <= 10  # ~160 ms, not the usual 500
+
+
+def test_other_words_wait_the_usual_pause():
+    finals, quiet = _quiet_chunks_until_final("left menu", lambda words: words == "left")
+    assert finals == ["left menu"]
+    assert quiet >= 24  # "left" was heard first, but more followed: the usual wait

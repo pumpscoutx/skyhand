@@ -148,6 +148,7 @@ class LocalStreamingSTT:
     """
 
     streaming = True
+    cheap_restart = True  # on this computer: finishing early and feeding the audio again costs ms
 
     def __init__(self, path: str | os.PathLike, threads: int = 2):
         import sherpa_onnx
