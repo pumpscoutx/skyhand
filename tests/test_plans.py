@@ -154,3 +154,36 @@ def test_a_plan_judges_tasks_when_there_is_no_key(monkeypatch):
     cfg = Config(provider="claude-plan:haiku", decider="local")
     monkeypatch.setattr(cfg, "api_key", lambda vendor: None)
     assert task_decider_spec(cfg) == "structured:claude-plan:haiku"
+
+
+def test_ending_a_plan_program_never_blocks_the_caller():
+    """A cancelled voice check used to wait up to 2 s for the program on the event loop,
+    freezing listening; now a thread waits."""
+    import subprocess
+    import threading
+    import time
+
+    from skyhand.providers.claude_plan import reap
+
+    done = threading.Event()
+
+    class Slow:
+        killed = False
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout=None):
+            if not self.killed:
+                time.sleep(timeout)
+                raise subprocess.TimeoutExpired("x", timeout)
+
+    p = Slow()
+    t = time.perf_counter()
+    reap(p, 2.0, after=done.set)
+    assert time.perf_counter() - t < 0.1
+    assert done.wait(5) and p.killed
+    q = Slow()
+    reap(q, 2.0, stop_now=True)
+    time.sleep(0.05)
+    assert q.killed  # not wanted any more: stopped at once

@@ -804,8 +804,20 @@ class Brain:
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
         return answers[0].probability
 
+    async def _quiet(self, still_s: float = 0.4, max_s: float = 2.0) -> None:
+        """Wait (bounded) until the screen has stopped changing: after Enter on an address the
+        first change is the address bar, and the page itself comes a moment later."""
+        end = self.clock.now() + max_s
+        while self.clock.now() < end and not self.killswitch.stopped:
+            last = getattr(self.ring, "last_changed_t", None)
+            if last is None or self.clock.now() - last >= still_s:
+                return
+            await asyncio.sleep(0.05)
+
     async def _verify_done(self, summary: str) -> float | None:
         await self._settle()  # the done turn may have acted: judge the frame that shows it
+        if not self.cfg.dry_run:
+            await self._quiet()  # and judge the result, not the moment it started to appear
         frame = self.ring.newest()
         if frame is None:
             return None

@@ -148,7 +148,6 @@ class LocalStreamingSTT:
     """
 
     streaming = True
-    cheap_restart = True  # on this computer: finishing early and feeding the audio again costs ms
 
     def __init__(self, path: str | os.PathLike, threads: int = 2):
         import sherpa_onnx
@@ -189,6 +188,23 @@ class LocalStreamingSTT:
             return text
 
     # async -----------------------------------------------------------
+    async def split(self, rate: int = RATE) -> str:
+        """At a pause: the words so far, finished, while listening goes on in a fresh stream at once.
+        (The live stream shows the last word ~1 s late; finishing shows it now.)"""
+        with self._lock:
+            old, self.stream = self.stream, self.rec.create_stream()
+
+        def finish_old() -> str:
+            if old is None:
+                return ""
+            old.accept_waveform(rate, [0.0] * int(rate * FLUSH_S))
+            old.input_finished()
+            while self.rec.is_ready(old):
+                self.rec.decode_stream(old)
+            return self.rec.get_result(old).strip()
+
+        return await asyncio.to_thread(finish_old)
+
     async def start(self) -> None:
         await asyncio.to_thread(self.start_sync)
 

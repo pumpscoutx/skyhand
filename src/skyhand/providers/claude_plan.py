@@ -21,6 +21,27 @@ from ..commands import PIXELS
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 from . import plans
 
+
+def reap(proc: subprocess.Popen, grace_s: float, stop_now: bool = False, after=None) -> None:
+    """End a plan's program without ever blocking the event loop (a blocked loop froze
+    listening for up to 2 s). A thread gives it `grace_s` to exit (none when `stop_now`:
+    the answer is no longer wanted), kills it if needed, then runs `after`."""
+    def run() -> None:
+        try:
+            if stop_now:
+                proc.kill()
+            try:
+                proc.wait(grace_s)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(5)
+        except Exception:
+            pass
+        if after is not None:
+            after()
+
+    threading.Thread(target=run, daemon=True, name="skyhand-reap").start()
+
 PLAN = "claude-plan"
 _lock = threading.Lock()
 _warm: dict[tuple[str, str, str], subprocess.Popen] = {}  # (program, model, system hash) -> started, waiting process
@@ -150,6 +171,7 @@ class ClaudePlanProvider:
         self.timing.mark_headers()
         streamed = False
         error = ""
+        finished = False  # the answer was read to its end (else it was cancelled or failed)
         try:
             while True:
                 raw = await q.get()
@@ -186,16 +208,14 @@ class ClaudePlanProvider:
                     if ev.get("is_error") or ev.get("subtype") not in (None, "success"):
                         error = str(ev.get("result") or ev.get("subtype") or "error")
                     break
+            finished = True
         finally:
             self.timing.mark_done()
             _all.discard(proc)
             if proc.poll() is None:
-                try:
-                    proc.wait(2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                reap(proc, 2.0, stop_now=not finished)
         if error or not streamed:
-            if not error:
+            if not error and proc.poll() is not None:  # reading a running program's output would block
                 try:
                     error = (proc.stderr.read() or b"").decode("utf-8", "replace")[-500:]
                 except (OSError, ValueError):

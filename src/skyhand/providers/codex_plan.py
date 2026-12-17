@@ -18,7 +18,7 @@ from typing import AsyncIterator, Sequence
 from ..commands import PIXELS
 from . import plans
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
-from .claude_plan import flatten
+from .claude_plan import flatten, reap
 
 PLAN = "chatgpt-plan"
 TEXT_ONLY = ("You are the planner inside Skyhand, a separate app that controls this computer itself. Do not run "
@@ -77,6 +77,7 @@ class CodexPlanProvider:
         threading.Thread(target=pump, daemon=True).start()
         self.timing.mark_headers()
         answer, error = "", ""
+        finished = False  # the answer was read to its end (else it was cancelled or failed)
         try:
             while True:
                 raw = await q.get()
@@ -102,20 +103,22 @@ class CodexPlanProvider:
                     err = ev.get("error") or {}
                     error = str(err.get("message") if isinstance(err, dict) else err or ev.get("message") or kind)
                     break
+            finished = True
         finally:
             self.timing.mark_done()
+
+            def clean() -> None:
+                for path in paths:
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+
+            clean()  # now; a file the program still holds open goes once it exits
             if proc.poll() is None:
-                try:
-                    proc.wait(3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-            for path in paths:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+                reap(proc, 3.0, stop_now=not finished, after=clean)  # never blocks listening
         if error or not answer:
-            if not error:
+            if not error and proc.poll() is not None:  # reading a running program's output would block
                 try:
                     error = (proc.stderr.read() or b"").decode("utf-8", "replace")[-500:]
                 except (OSError, ValueError):

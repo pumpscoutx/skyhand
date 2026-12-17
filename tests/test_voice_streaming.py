@@ -19,11 +19,11 @@ class FakeStreamingSTT:
     """Hears one more word for every 200 ms of speech fed to it."""
 
     streaming = True
-    cheap_restart = True
     name = "fake:streaming"
 
     def __init__(self, sentence):
         self.words = sentence.split()
+        self.pos = 0  # words already finished
         self.samples = 0
         self.starts = self.finishes = 0
 
@@ -33,11 +33,18 @@ class FakeStreamingSTT:
 
     async def feed(self, pcm, rate):
         self.samples += len(pcm) // 2
-        return " ".join(self.words[: min(len(self.words), self.samples // (rate // 5))])
+        return " ".join(self.words[self.pos: min(len(self.words), self.pos + self.samples // (rate // 5))])
+
+    async def split(self, rate):  # the words so far, finished; listening goes on afresh
+        self.samples = 0
+        return await self.finish(rate)
 
     async def finish(self, rate):
         self.finishes += 1
-        return " ".join(self.words)  # the flush brings out the last words
+        # the flush brings out the last words; a fresh stream goes on after the words already finished
+        heard = self.words[self.pos:]
+        self.pos = len(self.words)
+        return " ".join(heard)
 
     async def transcribe(self, pcm, rate):  # pragma: no cover - not used when streaming
         raise AssertionError("streaming recognizers are fed chunk by chunk")
@@ -202,3 +209,19 @@ def test_other_words_wait_the_usual_pause():
     finals, quiet = _quiet_chunks_until_final("left menu", lambda words: words == "left")
     assert finals == ["left menu"]
     assert quiet >= 24  # "left" was heard first, but more followed: the usual wait
+
+
+def test_words_before_a_pause_are_kept_once():
+    """ "Hey Sky, [pause] open the settings": the words finished at the pause start the final, once."""
+    finals = []
+
+    async def mic():
+        for n, loud in ((10, True), (10, False), (20, True), (40, False)):
+            for _ in range(n):
+                yield (LOUD if loud else QUIET), RATE
+                await asyncio.sleep(0)
+
+    pipe = VoicePipeline(FakeStreamingSTT("open the settings"), None, on_final=finals.append,
+                         quick_end=lambda words: False)
+    asyncio.run(pipe.run(mic()))
+    assert finals == ["open the settings"]

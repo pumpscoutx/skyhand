@@ -118,7 +118,7 @@ class VoicePipeline:
     # the utterance closes after `quick_end_ms` of silence instead of the usual wait.
     quick_end: Callable[[str], bool] | None = None
     quick_end_ms: int = 160
-    quick_end_max_s: float = 3.0  # only short utterances are finished early
+    quick_end_max_s: float = 3.0  # only short stretches of speech (since the last pause) are finished early
 
     def _begin(self) -> None:
         if self.gate is not None:
@@ -152,10 +152,10 @@ class VoicePipeline:
 
     def _worth_peeking(self, text: str) -> bool:
         """The live words (about a second behind) could still be a short command."""
-        if not getattr(self.stt, "cheap_restart", False):
+        if getattr(self.stt, "split", None) is None:
             return False
         w = text.lower().split()
-        return len(w) <= 2 or w[0].strip(",.") in {"click", "tap", "press", "hit", "select", "choose", "push"}
+        return len(w) <= 2 or self._quick_end(text) or w[0].strip(",.") in {"click", "tap", "press", "hit", "select", "choose", "push"}
 
     def _quick_end(self, text: str) -> bool:
         try:
@@ -302,7 +302,22 @@ class VoicePipeline:
         checked = ""
         checking: asyncio.Task | None = None
         peeked = False
+        seg_from = 0  # where in the utterance the recognizer's current stream began (bytes)
+        before = ""  # words finished at an earlier pause of this utterance (the recognizer went on afresh)
         self._fired = False
+
+        splitting: asyncio.Task | None = None
+
+        async def take_split() -> str:
+            nonlocal splitting
+            job, splitting = splitting, None
+            try:
+                return await job if job is not None else ""
+            except Exception:
+                return ""
+
+        def joined(words: str) -> str:
+            return f"{before} {words}".strip() if before and words else (words or before)
 
         async def check(words: str) -> None:
             p, dms = await self._addressed(words, partial=True)
@@ -325,30 +340,34 @@ class VoicePipeline:
                 if vad is None:
                     vad = EnergyVAD(rate=rate)
                 events = vad.feed(pcm)
-                # After a short pause in a short utterance, finish the words so far: a whole instant
-                # command ("left", "click Next") is done now, not after the usual wait. Anything else
-                # listens on where it was (the recognizer restarts on the same audio).
+                # After a short pause in a short utterance, the words so far are finished on the side
+                # while a fresh recognizer stream listens on (a pause is a break between words): a whole
+                # instant command ("left", "click Next") is done now, not after the usual wait; anything
+                # else keeps those words. Nothing is decoded twice and listening never waits.
                 if vad.silent_ms < self.quick_end_ms:
                     peeked = False
-                elif (not peeked and self.quick_end is not None and not any(e.kind == "end" for e in events)
-                        and self._worth_peeking(text) and len(vad.pcm) / 2 / rate <= self.quick_end_max_s):
+                elif (not peeked and splitting is None and self.quick_end is not None
+                        and not any(e.kind == "end" for e in events)
+                        and self._worth_peeking(text) and (len(vad.pcm) - seg_from) / 2 / rate <= self.quick_end_max_s):
                     peeked = True
-                    words = await stt.finish(rate)
+                    seg_from = len(vad.pcm)
+                    splitting = asyncio.create_task(stt.split(rate))
+                if splitting is not None and splitting.done():
+                    words = joined(await take_split())
                     request = self._request(words) if words else None
-                    if request and self._quick_end(request):
+                    if (request and self._quick_end(request) and vad.silent_ms >= self.quick_end_ms
+                            and not any(e.kind == "end" for e in events)):
                         vad.end_now()
                         await settle_check()
                         await self._finish_text(words, start)
                         self._fired = False
-                        fed, text, raw = 0, "", ""
+                        fed, text, raw, before = 0, "", "", ""
                         continue
-                    await stt.start()
-                    if fed:
-                        await stt.feed(vad.pcm[:fed], rate)
+                    before = words
                 for ev in events:
                     if ev.kind == "start":
                         await stt.start()
-                        fed, text, raw, checked = 0, "", "", ""
+                        fed, text, raw, checked, before, seg_from = 0, "", "", "", "", 0
                         self._fired = False
                         self._begin()
                         continue
@@ -357,7 +376,7 @@ class VoicePipeline:
                         if not new:
                             continue
                         t0 = time.perf_counter()
-                        words = await stt.feed(new, rate)
+                        words = joined(await stt.feed(new, rate))
                         if words and words != raw:
                             raw = words
                             request = self._request(words)
@@ -375,14 +394,21 @@ class VoicePipeline:
                         if new:
                             await stt.feed(new, rate)
                         t0 = time.perf_counter()
-                        final = await stt.finish(rate)
+                        if splitting is not None:  # words finished at the last pause come first; both at once
+                            first, rest = await asyncio.gather(take_split(), stt.finish(rate))
+                            before = joined(first)
+                            final = joined(rest)
+                        else:
+                            final = joined(await stt.finish(rate))
                         await settle_check()
                         await self._finish_text(final or raw, start, (time.perf_counter() - t0) * 1000)
                         self._fired = False
-                        fed, text, raw = 0, "", ""
+                        fed, text, raw, before = 0, "", "", ""
             if vad is not None:
                 for ev in vad.flush():
-                    final = await stt.finish(vad.rate)
+                    if splitting is not None:
+                        before = joined(await take_split())
+                    final = joined(await stt.finish(vad.rate))
                     await settle_check()
                     await self._finish_text(final or raw, start)
             return self.events
@@ -390,3 +416,5 @@ class VoicePipeline:
             if checking is not None and not checking.done():
                 checking.cancel()
                 await asyncio.gather(checking, return_exceptions=True)
+            if splitting is not None:
+                await asyncio.gather(splitting, return_exceptions=True)

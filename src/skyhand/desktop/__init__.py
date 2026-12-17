@@ -41,6 +41,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
 CONFIRM_TIMEOUT_S = 30
 MAX_HISTORY = 60
 MODEL_STATE_TTL_S = 1.0  # the window's model status is at most this old
+CLICK_SEEN_S = 10.0  # "click X" ends early when X was on screen this recently
 MODEL_WARM_S = 60.0  # the model replies fast this long after its last call
 DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
@@ -428,8 +429,14 @@ class DesktopApp:
         if quick_keys(text) is not None or (self._busy() and is_stop(text)):
             return True
         target = click_target(text)
-        snap = self.eyes.snapshot if self.eyes is not None else None
-        return bool(target and snap and find_target(target, snap[2], exact=True) is not None)
+        if not target or self.eyes is None:
+            return False
+        snap = self.eyes.snapshot
+        # To stop listening, a recent read is enough (the click itself reads the screen fresh).
+        if snap is None or time.monotonic() - snap[0] > CLICK_SEEN_S:
+            return False
+        self.eyes.prefetch()  # fresh by the time the click looks
+        return find_target(target, snap[2], exact=True) is not None
 
     def _screen(self):
         from .quick import ScreenEyes
