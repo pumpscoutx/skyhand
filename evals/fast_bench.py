@@ -53,8 +53,20 @@ TASKS = {
                  lambda log, out: _posted(log, lambda r: r.get("page") == "shop" and r.get("items") == ["Pulse Mini"]
                                           and r.get("name") == "Ada Lovelace" and r.get("email") == "ada@example.com"
                                           and str(r.get("ship", "")).startswith("Express"))),
+    "long": ("index.html", "Check the docs for the default port. Then book a table for 4 people on Friday at 7:30 pm "
+                           "under the name Ada with a window seat and the note birthday dinner. Then buy the cheapest "
+                           "headphones with express delivery for Ada Lovelace, email ada@example.com. Finally tell me "
+                           "the default port.",
+             lambda log, out: _gets(log, "/docs-config.html") and _said(out, "8123")
+             and _posted(log, lambda r: r.get("page") == "book" and r.get("name") == "Ada" and r.get("guests") == "4"
+                         and r.get("day") == "Friday" and r.get("time") == "19:30" and r.get("window") is True)
+             and _posted(log, lambda r: r.get("page") == "shop" and r.get("items") == ["Pulse Mini"]
+                         and str(r.get("ship", "")).startswith("Express"))),
+    "chess": ("chess.html", "Play this chess game as White against the computer until the game is over. Try to win.",
+              lambda log, out: _posted(log, lambda r: r.get("page") == "chess")),
 }
-LIVE_TIMEOUT_S = 60.0
+LIVE_TIMEOUT_S = 150.0
+TIMEOUTS = {"chess": 360.0}  # a whole game
 IDLE_DONE_S = 4.0
 
 
@@ -219,7 +231,7 @@ async def run_loop(worker: Worker, cfg, name: str) -> dict:
                   gate=SafetyGate(decider, mode="off", live=True), clock=clock, telemetry=tele, killswitch=ks,
                   tasks=TaskStore(Path(tempfile.mkdtemp(dir=worker.root)) / "t.sqlite", session=tele.session_id, fresh=True),
                   printer=printer, elements=store,
-                  config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
+                  config=BrainConfig(max_turns=cfg.max_turns, done_threshold=cfg.done_threshold, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
                                      frames_per_turn=cfg.frames_per_turn, app_response_timeout_s=cfg.app_response_timeout_s,
                                      coordinate_space=cfg.coordinate_space, browser=True, dry_run=False))
     executor.on_note = lambda note: brain.feedback.append(note)
@@ -282,14 +294,16 @@ async def run_live(worker: Worker, cfg, name: str, model: str) -> dict:
         sent_t = clock.now()
         await backend.send_text(text)
         last = t0
-        while time.monotonic() - t0 < LIVE_TIMEOUT_S:
+        limit = TIMEOUTS.get(name, LIVE_TIMEOUT_S)
+        while time.monotonic() - t0 < limit:
             await asyncio.sleep(0.2)
             last = max(events["last"], max((c["done_t"] for c in agent.metrics.tool_calls), default=0) - sent_t + t0)
             quiet = time.monotonic() - last
             confirmed = agent.outcome and agent.outcome["status"] == "confirmed"
-            if not agent.tasks and events["turns"] and (quiet > IDLE_DONE_S or (confirmed and quiet > 1.0)):
+            if not agent.tasks and events["turns"] and ((quiet > IDLE_DONE_S and not agent.driving)
+                                                        or (confirmed and quiet > 1.0)):
                 break
-        timed_out = time.monotonic() - t0 >= LIVE_TIMEOUT_S
+        timed_out = time.monotonic() - t0 >= limit
         total = (time.monotonic() - t0) if timed_out else max(last - t0, 0.0)
         calls = agent.metrics.tool_calls
         acts = [c for c in calls if c["name"] == "act"]
@@ -313,6 +327,7 @@ async def run_live(worker: Worker, cfg, name: str, model: str) -> dict:
             "received": [e for e in worker.site.log if "get" not in e][-2:], "first_action_s": first_action,
             "model_calls": len(calls), "tools": [c["name"] for c in calls], "turns": events["turns"],
             "cost_usd": summary.get("cost_usd"), "resolver": summary.get("resolver"), "outcome": outcome,
+            "drive_steps": agent.drive_steps, "drive_stopped": agent.drive_stopped,
             "trace": trace}
 
 
@@ -392,6 +407,11 @@ class BrowserLiveHost:
             rows.append({"role": AX_ROLES.get(role, role), "title": e.get("label") or e.get("placeholder") or "",
                          "value": e.get("value", ""), "options": e.get("options"), "x": round(e["x"] * sx), "y": round(e["y"] * sy),
                          "w": max(1, round(e["w"] * sx)), "h": max(1, round(e["h"] * sy))})
+        try:  # the address a real window shows in its address bar
+            rows.insert(0, {"role": "AXStaticText", "title": f"Page address: {await asyncio.to_thread(self.tab.url)}",
+                            "value": "", "x": 0, "y": 0, "w": 1, "h": 1})
+        except Exception:
+            pass
         try:  # visible text that isn't a control, with where it is (what UI Automation also gives)
             texts = await asyncio.to_thread(self.tab.evaluate, TEXT_JS)
         except Exception:

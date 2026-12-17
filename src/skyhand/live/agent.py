@@ -133,6 +133,14 @@ class LiveMetrics:
 
 
 FINISH_THRESHOLD = 0.7
+# Driving a request to the end: when the model goes quiet with the request not confirmed done,
+# Skyhand restates it with the progress so far and asks for the next step (a realtime session
+# compresses its oldest turns away, request included, so a long task is otherwise forgotten).
+DRIVE_QUIET_S = 1.5  # quiet this long, nothing running: ask for the next step
+DRIVE_MAX_STEPS = 120
+DRIVE_MAX_S = 20 * 60
+MAX_FINISH_REJECTIONS = 2  # finish said not_done this often: stop rather than redo (a second order, a second booking)
+STOP_WORDS = re.compile(r"^\s*(stop|cancel|wait|hold on|pause|never ?mind|that'?s (?:it|all|enough))\b", re.I)
 
 
 def _same_choice(want: str, shown: str) -> bool:
@@ -267,6 +275,14 @@ class LiveAgent:
         self.outcome: dict | None = None  # the last finish verdict
         self.acted: list[str] = []  # what act carried out since begin(), with results: evidence for finish
         self._downloads_before: dict[str, set[str]] = {}
+        self.driving = False  # Skyhand keeps the request going until finish confirms it (see _drive)
+        self.drive_steps = 0
+        self.finish_rejections = 0
+        self.drive_stopped = ""  # why driving stopped, for the trace and the user
+        self._drive_t0 = 0.0
+        self._last_event_t = -1e9
+        self._turn_ended = False  # the model finished a turn since the last nudge
+        self._changes: list[str] = []  # what the latest actions changed on screen
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -283,10 +299,12 @@ class LiveAgent:
             asyncio.create_task(self._events()),
             asyncio.create_task(self._frames()),
             asyncio.create_task(self._audio()),
+            asyncio.create_task(self._drive()),
         ]
 
     async def close(self) -> None:
         self.closed = True
+        self.stop_driving("the session closed")
         self.cancel_tools()
         for t in self.loops:
             t.cancel()
@@ -294,6 +312,8 @@ class LiveAgent:
         await self.backend.close()
 
     def cancel_tools(self) -> None:
+        """The user took over (mouse, keyboard) or the session closes: stop acting and driving."""
+        self.stop_driving("the user took over")
         for t in list(self.tasks):
             t.cancel()
 
@@ -382,12 +402,17 @@ class LiveAgent:
 
     async def _on_event(self, ev: LiveEvent) -> None:
         s = self.s
+        self._last_event_t = s.clock.now()
         if ev.kind == "tool_call":
             t = asyncio.create_task(self._tool(ev))
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
         elif ev.kind == "transcript_in":
             self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
+            if ev.final and STOP_WORDS.search(self.user_text):
+                self.stop_driving("the user said stop")
+            elif ev.final and len(self.user_text.split()) >= 3:
+                self.begin(self.user_text)  # a spoken request: drive it to the end
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
@@ -405,6 +430,9 @@ class LiveAgent:
             self.metrics.interrupts += 1
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
+            self._turn_ended = True
+            if self.agent_text.strip().endswith("?"):
+                self.stop_driving("waiting for the user's answer")
             if self.agent_text.strip():
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
                 await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
@@ -496,6 +524,7 @@ class LiveAgent:
         picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
         dropdown = None  # the dropdown that click opened
         in_address_bar = False  # the browser's address bar has the keyboard
+        before = await self._snapshot()
         async with self.act_lock:
             for line in lines[:12]:
                 self._last_found = None
@@ -542,8 +571,46 @@ class LiveAgent:
                 self.last_act_t = self.s.clock.now()
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
-        # The screen has changed since the model's last look: an answer from it needs a fresh read.
-        return {"ok": True, "done": done, "note": "the screen changed: call read() before you answer from it"}
+        res = {"ok": True, "done": done, "note": "the screen changed: call read() before you answer from it"}
+        changed = await self._what_changed(before)
+        if changed:
+            res["changed"] = changed
+            self._changes.append(changed)
+        return res
+
+    async def _snapshot(self) -> set[str] | None:
+        query = getattr(self.resolver, "ax_query", None)
+        try:
+            els = await query() if query is not None else None
+        except Exception:
+            return None
+        if els is None:
+            return None
+        return {f"{e.get('role', '')} '{e.get('title') or e.get('label') or ''}'"
+                + (f" = '{e['value']}'" if e.get("value") else "") for e in els}
+
+    async def _what_changed(self, before: set[str] | None) -> str:
+        """What the actions changed on screen, from an element list read after they took effect:
+        "nothing changed" tells the model a move didn't work before it builds on it."""
+        if before is None or self.last_act_t is None:
+            return ""
+        ring = self.s.ring
+        try:  # the first change after the action, then a moment for it to finish drawing
+            await ring.wait_for(lambda f: f.t > self.last_act_t + 0.05, timeout=0.6)
+        except Exception:
+            pass
+        await asyncio.sleep(0.15)
+        after = await self._snapshot()
+        if after is None:
+            return ""
+        new, gone = sorted(after - before), sorted(before - after)
+        if not new and not gone:
+            return ("Nothing on screen changed after these actions: if the screen already showed what you "
+                    "wanted, move on; otherwise they didn't work, so try another way.")
+        if len(new) + len(gone) > 14:
+            return "The screen changed a lot (a new page or view)."
+        parts = ([f"now shows {'; '.join(new[:8])}"] if new else []) + ([f"no longer shows {'; '.join(gone[:6])}"] if gone else [])
+        return "The screen " + ", and ".join(parts) + "."
 
     async def tool_check(self, question: str = "") -> dict:
         if self.last_act_t is not None:
@@ -597,6 +664,55 @@ class LiveAgent:
         self.outcome = None
         self.acted = []
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
+        self.driving, self.drive_steps, self.drive_stopped = bool(request.strip()), 0, ""
+        self.finish_rejections = 0
+        self._drive_t0 = self.s.clock.now()
+        self._turn_ended = False
+        self._changes = []
+
+    def stop_driving(self, why: str) -> None:
+        if self.driving:
+            self.driving = False
+            self.drive_stopped = why
+            self.trace.append({"t": round(self.s.clock.now(), 3), "drive_stopped": why})
+
+    async def _drive(self) -> None:
+        """Keep a request going until it is confirmed done, the model asks the user something, the
+        user takes over, or the step/time budget runs out. Each nudge restates the request and
+        the progress, so a long task survives the session forgetting its first turns."""
+        while not self.closed:
+            await asyncio.sleep(0.25)
+            if not self.driving or self.tasks or not self._turn_ended:
+                continue
+            now = self.s.clock.now()
+            if now - max(self._last_event_t, self.last_tool_t) < DRIVE_QUIET_S:
+                continue
+            if self.outcome and self.outcome["status"] in ("confirmed", "unverified"):
+                self.stop_driving(f"finish: {self.outcome['status']}")
+                continue
+            if self.finish_rejections >= MAX_FINISH_REJECTIONS:
+                # Pushing on could redo something done once already (an order, a booking).
+                self.stop_driving("the finish check disagreed twice")
+                await self.s.emit("note", text="I may have finished, but I couldn't confirm it. Please check the screen.")
+                continue
+            if self.drive_steps >= DRIVE_MAX_STEPS or now - self._drive_t0 > DRIVE_MAX_S:
+                self.stop_driving("step or time budget used up")
+                await self.s.emit("note", text="Stopped: this request took too many steps. Tell me if I should go on.")
+                continue
+            self.drive_steps += 1
+            self._turn_ended = False
+            await self.backend.send_text(self.next_step_text())
+
+    def next_step_text(self) -> str:
+        done = "; ".join(self.acted[-5:]) or "nothing yet"
+        changed = " ".join(self._changes[-2:])
+        problem = ""
+        if self.outcome and self.outcome["status"] == "not_done":
+            problem = f" The last finish check said not done: {'; '.join(self.outcome.get('problems') or [])}."
+        return (f"[Skyhand] Keep going with the request: \"{self.request[:600]}\". Last actions: {done}."
+                + (f" {changed}" if changed else "") + problem
+                + " Look at the newest frame and make the next move now. When the request is fully done call "
+                  "finish; if you truly need the user, ask them a question.")
 
     async def tool_finish(self, summary: str = "", answer: str = "") -> dict:
         """Independent of the model's claim: values must be on screen, a download must exist,
@@ -655,6 +771,8 @@ class LiveAgent:
             status = "not_done" if p is not None or any("download" in x or "not seen" in x for x in problems) else "unverified"
         else:
             status = "confirmed" if p is not None or self.decider is None or downloaded else "unverified"
+        if status == "not_done":
+            self.finish_rejections = getattr(self, "finish_rejections", 0) + 1
         self.outcome = {"status": status, "summary": summary, "answer": answer, "problems": problems, "p": p,
                         "evidence": evidence[:2500]}
         self.trace.append({"t": round(self.s.clock.now(), 3), "finish": self.outcome})

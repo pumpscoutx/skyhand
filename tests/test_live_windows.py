@@ -2,6 +2,7 @@
 import asyncio
 
 from skyhand.live.agent import LiveAgent, _whole_view
+from skyhand.live.base import LiveEvent
 
 
 class Resolver:
@@ -229,3 +230,98 @@ def test_same_named_buttons_told_apart_by_the_text_beside_them():
         assert c["role"] == "AXButton" and c["x"] == want, target
     assert match_ax("Add to cart near Studio Max", SHOP)[0]["y"] == 340
     assert match_ax("Pulse Mini", SHOP)[0]["role"] == "AXStaticText"  # plain names still match as before
+
+
+def _driving_agent(monkeypatch):
+    import time as _t
+
+    import skyhand.live.agent as A
+
+    monkeypatch.setattr(A, "DRIVE_QUIET_S", 0.05)
+    sent = []
+
+    class Backend:
+        async def send_text(self, text):
+            sent.append(text)
+
+    class Host:
+        download_dirs = []
+
+        class clock:
+            @staticmethod
+            def now():
+                return _t.monotonic()
+
+        async def emit(self, kind, **kw):
+            pass
+
+    a = LiveAgent(Host(), Backend(), Resolver([]), None)
+    return a, sent
+
+
+def test_a_quiet_model_is_asked_for_the_next_step_with_the_request_restated(monkeypatch):
+    a, sent = _driving_agent(monkeypatch)
+
+    async def go():
+        a.begin("play chess until the game is over")
+        task = asyncio.create_task(a._drive())
+        await a._on_event(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.5)
+        a.closed = True
+        await task
+
+    asyncio.run(go())
+    assert len(sent) == 1 and "play chess until the game is over" in sent[0] and "next move" in sent[0]
+
+
+def test_driving_stops_when_confirmed_asked_or_taken_over(monkeypatch):
+    a, sent = _driving_agent(monkeypatch)
+
+    async def go(setup):
+        a.begin("book a table")
+        setup()
+        task = asyncio.create_task(a._drive())
+        await a._on_event(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.4)
+        a.closed = True
+        await task
+        a.closed = False
+
+    asyncio.run(go(lambda: setattr(a, "outcome", {"status": "confirmed"})))
+    assert not sent and not a.driving
+    a.outcome = None
+    a.agent_text = "Which day should I book?"
+    asyncio.run(go(lambda: None))
+    assert not sent and a.drive_stopped == "waiting for the user's answer"
+    a.agent_text = ""
+    asyncio.run(go(a.cancel_tools))
+    assert not sent and a.drive_stopped == "the user took over"
+
+
+def test_a_spoken_request_is_driven_and_stop_ends_it(monkeypatch):
+    a, _ = _driving_agent(monkeypatch)
+
+    async def go():
+        await a._on_event(LiveEvent("transcript_in", text="open the pricing page please", final=True))
+        assert a.driving and a.request == "open the pricing page please"
+        await a._on_event(LiveEvent("transcript_in", text="stop", final=True))
+        assert not a.driving
+
+    asyncio.run(go())
+
+
+def test_driving_stops_after_the_finish_check_disagrees_twice(monkeypatch):
+    a, sent = _driving_agent(monkeypatch)
+
+    async def go():
+        a.begin("buy the headphones")
+        a.finish_rejections = 2
+        a.outcome = {"status": "not_done", "problems": ["the screen does not show it"]}
+        task = asyncio.create_task(a._drive())
+        await a._on_event(LiveEvent("turn_complete"))
+        await asyncio.sleep(0.4)
+        a.closed = True
+        await task
+
+    asyncio.run(go())
+    assert not sent and a.drive_stopped == "the finish check disagreed twice"

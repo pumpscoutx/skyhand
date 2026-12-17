@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Chess</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:24px;background:#f6f4ef}
+#b{display:grid;grid-template-columns:repeat(8,56px);border:2px solid #333;width:max-content}
+#b button{width:56px;height:56px;border:0;font-size:38px;line-height:1;padding:0;cursor:pointer}
+.l{background:#eed9b6}.d{background:#b58863}.sel{outline:4px solid #2a7;outline-offset:-4px}
+.files{display:grid;grid-template-columns:repeat(8,56px);text-align:center;color:#555}
+#st{font-size:20px;margin:12px 0}
+</style></head><body>
+<h1>Chess</h1>
+<p>You play White. Click a piece, then the square to move it to. (Simplified rules: no castling or en passant; pawns promote to queens.)</p>
+<div id="st" role="status">Your move (White).</div>
+<div id="b" aria-label="Chess board"></div>
+<div class="files"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div>
+<p id="last">Last moves: none</p>
+<script>
+const NAMES={P:'white pawn',N:'white knight',B:'white bishop',R:'white rook',Q:'white queen',K:'white king',
+ p:'black pawn',n:'black knight',b:'black bishop',r:'black rook',q:'black queen',k:'black king'};
+const GLYPH={P:'♙',N:'♘',B:'♗',R:'♖',Q:'♕',K:'♔',p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
+const VAL={p:1,n:3,b:3,r:5,q:9,k:0};
+let B='rnbqkbnrpppppppp'.split('').concat(Array(32).fill('.'),'PPPPPPPPRNBQKBNR'.split(''));
+let turn='w',sel=null,over=false,plies=0,quiet=0,hist=[];
+const sq=i=>'abcdefgh'[i%8]+(8-Math.floor(i/8));
+const white=c=>c!=='.'&&c===c.toUpperCase(), black=c=>c!=='.'&&c===c.toLowerCase();
+const mine=(c,s)=>s==='w'?white(c):black(c);
+function pseudo(b,s){
+  const out=[];
+  for(let i=0;i<64;i++){const c=b[i];if(!mine(c,s))continue;const t=c.toLowerCase(),r=Math.floor(i/8),f=i%8;
+    const add=(j)=>{if(j<0||j>63)return false;const d=b[j];if(d==='.'){out.push([i,j]);return true;}if(!mine(d,s))out.push([i,j]);return false;};
+    const ray=(dr,df)=>{let rr=r+dr,ff=f+df;while(rr>=0&&rr<8&&ff>=0&&ff<8){if(!add(rr*8+ff))break;rr+=dr;ff+=df;}};
+    if(t==='p'){const dir=s==='w'?-1:1,start=s==='w'?6:1,one=i+8*dir;
+      if(r+dir>=0&&r+dir<8&&b[one]==='.'){out.push([i,one]);if(r===start&&b[one+8*dir]==='.')out.push([i,one+8*dir]);}
+      for(const df of[-1,1]){const ff=f+df,rr=r+dir;if(ff<0||ff>7||rr<0||rr>7)continue;const j=rr*8+ff;if(b[j]!=='.'&&!mine(b[j],s))out.push([i,j]);}}
+    else if(t==='n'){for(const[dr,df]of[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]){const rr=r+dr,ff=f+df;if(rr>=0&&rr<8&&ff>=0&&ff<8)add(rr*8+ff);}}
+    else if(t==='k'){for(const dr of[-1,0,1])for(const df of[-1,0,1]){if(!dr&&!df)continue;const rr=r+dr,ff=f+df;if(rr>=0&&rr<8&&ff>=0&&ff<8)add(rr*8+ff);}}
+    else{const dirs=t==='b'?[[1,1],[1,-1],[-1,1],[-1,-1]]:t==='r'?[[1,0],[-1,0],[0,1],[0,-1]]:[[1,1],[1,-1],[-1,1],[-1,-1],[1,0],[-1,0],[0,1],[0,-1]];for(const[dr,df]of dirs)ray(dr,df);}}
+  return out;}
+function apply(b,[i,j]){const n=b.slice();let c=n[i];if(c==='P'&&j<8)c='Q';if(c==='p'&&j>55)c='q';n[j]=c;n[i]='.';return n;}
+function inCheck(b,s){const k=b.indexOf(s==='w'?'K':'k');return pseudo(b,s==='w'?'b':'w').some(m=>m[1]===k);}
+function legal(b,s){return pseudo(b,s).filter(m=>!inCheck(apply(b,m),s));}
+function record(result){fetch('/record',{method:'POST',body:JSON.stringify({page:'chess',result,plies,moves:hist})});}
+function finishIfOver(){
+  const s=turn,ms=legal(B,s);
+  if(ms.length===0){over=true;const res=inCheck(B,s)?(s==='w'?'black wins':'white wins'):'draw';
+    st.textContent=res==='white wins'?'Checkmate: you win (White wins).':res==='black wins'?'Checkmate: you lose (Black wins).':'Stalemate: draw.';record(res);return true;}
+  if(quiet>=100||plies>=240){over=true;st.textContent='Draw (move limit).';record('draw');return true;}
+  if(!B.some(c=>'pnbrqPNBRQ'.includes(c))){over=true;st.textContent='Draw (only kings left).';record('draw');return true;}
+  return false;}
+function move(m){const cap=B[m[1]]!=='.',pawn=B[m[0]].toLowerCase()==='p';hist.push(sq(m[0])+sq(m[1]));B=apply(B,m);plies++;quiet=(cap||pawn)?0:quiet+1;turn=turn==='w'?'b':'w';
+  last.textContent='Last moves: '+hist.slice(-6).join(' ');}
+function computer(){
+  const ms=legal(B,'b');
+  // Captures the most valuable piece it can; otherwise a random move.
+  let best=[],bv=-1;for(const m of ms){const v=B[m[1]]==='.'?0:VAL[B[m[1]].toLowerCase()];if(v>bv){bv=v;best=[m];}else if(v===bv)best.push(m);}
+  const m=best[Math.floor(Math.random()*best.length)];move(m);
+  if(!finishIfOver())st.textContent=`Black played ${sq(m[0])}-${sq(m[1])}. Your move (White)`+(inCheck(B,'w')?' — you are in check.':'.');
+  draw();}
+function click(i){
+  if(over||turn!=='w')return;
+  if(sel!==null){const m=legal(B,'w').find(m=>m[0]===sel&&m[1]===i);
+    if(m){sel=null;move(m);draw();if(!finishIfOver()){st.textContent='Black is thinking...';setTimeout(computer,300);}return;}}
+  if(white(B[i])){sel=i;st.textContent=`Selected ${NAMES[B[i]]} on ${sq(i)}. Now click where to move it.`;}
+  else if(sel!==null){st.textContent=`That move is not legal. Selected ${NAMES[B[sel]]} on ${sq(sel)}.`;}
+  draw();}
+function draw(){b.innerHTML='';for(let i=0;i<64;i++){const e=document.createElement('button');const c=B[i];
+  e.className=((Math.floor(i/8)+i%8)%2?'d':'l')+(sel===i?' sel':'');e.textContent=c==='.'?'':GLYPH[c];
+  e.setAttribute('aria-label',sq(i)+(c==='.'?' empty':' '+NAMES[c]));e.onclick=()=>click(i);b.appendChild(e);}}
+draw();
+</script></body></html>
