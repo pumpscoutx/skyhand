@@ -83,7 +83,19 @@ def app(tmp_path, monkeypatch):
         a.runner = asyncio.ensure_future(work())
 
     a.start_task = fake_start
+    a.quick = FakeQuick()  # never press real keys in tests
     return a, started, brain
+
+
+class FakeQuick:
+    def __init__(self):
+        self.pressed = []
+
+    def why_not(self):
+        return None
+
+    def press(self, keys):
+        self.pressed.append(keys)
 
 
 def test_task_starts_before_speech_ends_and_later_words_correct_it(app, monkeypatch):
@@ -239,9 +251,9 @@ def test_words_said_while_the_model_loads_are_kept(monkeypatch):
     assert finals == [sentence]  # and the start of the sentence wasn't lost
 
 
-def test_single_words_after_a_request_join_it_as_instructions(app):
-    """ "Hey Sky, open the 2048 game" then "left", "right": the task reads them as more
-    instructions ("..., left, right"), not as part of the game's name."""
+def test_key_words_press_at_once_and_other_words_join_the_task(app):
+    """ "Hey Sky, open the 2048 game", then "left", "right": each is pressed the moment it's said,
+    with no model call; "click try again" is more for the task, added to the request."""
     a, started, brain = app
 
     async def run():
@@ -249,9 +261,28 @@ def test_single_words_after_a_request_join_it_as_instructions(app):
         a._voice_intent("open the 2048 game")
         a._voice_final("open the 2048 game")
         await asyncio.sleep(0.05)
-        a._voice_final("left")
-        a._voice_final("right")
+        for said in ("left", "right"):
+            a._voice_intent(said)
+            a._voice_final(said)
+        a._voice_final("click try again")
+        await asyncio.sleep(0.1)
         a.runner.cancel()
 
     asyncio.run(run())
-    assert brain.updates[-1][0] == "open the 2048 game, left, right"
+    assert a.quick.pressed == [["left"], ["right"]]
+    assert started == ["open the 2048 game"]
+    assert brain.updates[-1][0] == "open the 2048 game, click try again"
+
+
+def test_key_words_when_idle_press_without_a_task(app):
+    a, started, brain = app
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        a._voice_intent("up up")
+        a._voice_final("up up")
+        await asyncio.sleep(0.1)
+
+    asyncio.run(run())
+    assert a.quick.pressed == [["up", "up"]]
+    assert started == []

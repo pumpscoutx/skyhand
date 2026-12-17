@@ -100,6 +100,7 @@ class DesktopApp:
         from .speaker import Speaker
 
         self.speaker = Speaker()
+        self.quick = None  # instant keys ("left", "up"), made on first use
         self.task_by_voice = False
         self._confirms: dict[int, asyncio.Future] = {}
         self._cids = itertools.count(1)
@@ -360,10 +361,33 @@ class DesktopApp:
             return ""
         return getattr(self.hold.get("brain"), "task", "") or (self.task.d.get("text", "") if self.task else "")
 
+    def _quick(self, text: str) -> bool:
+        """Only key words ("left", "up up", "press enter"): pressed at once in the window in front."""
+        from .quick import QuickKeys, is_stop, quick_keys
+
+        if self._busy() and is_stop(text):
+            self.stop_task("stopped by voice")
+            return True
+        keys = quick_keys(text)
+        if keys is None or self.prefs.get("mode") != "live" or not self.prefs.get("quick_keys", True):
+            return False
+        if self.quick is None:
+            self.quick = QuickKeys()
+        if self.quick.why_not():
+            return False  # the brain handles it: it can bring the right window forward first
+        asyncio.get_running_loop().run_in_executor(None, self.quick.press, keys)
+        if self.task and self._busy():
+            self.task.apply({"kind": "note", "text": f"Pressed {', '.join(keys)}"})
+            self.broadcast()
+        return True
+
     def _voice_intent(self, text: str) -> None:
         """The words so far are already a complete request: start now."""
         if self.voice_for is not None:
             return self.voice_for._voice_intent(text)
+        if self._quick(text):
+            self.hold["quick_done"] = text
+            return
         if self._busy():
             return
         try:
@@ -390,6 +414,10 @@ class DesktopApp:
     def _voice_partial(self, text: str) -> None:
         if self.voice_for is not None:
             return self.voice_for._voice_partial(text)
+        from .quick import is_stop, quick_keys
+
+        if quick_keys(text) is not None or is_stop(text):
+            return  # "left": pressed at once when it's finished, never added to a running task
         started = self.hold.get("voice_started")
         if started:
             if len(text) > len(started) + 3:
@@ -407,6 +435,8 @@ class DesktopApp:
     def _voice_final(self, text: str) -> None:
         if self.voice_for is not None:
             return self.voice_for._voice_final(text)
+        if self.hold.pop("quick_done", None) is not None or self._quick(text):
+            return
         started = self.hold.pop("voice_started", None)
         if started is not None:
             # Never run the same request twice. If its task already ended, it acted on what it heard by then.
