@@ -127,3 +127,36 @@ def test_ring_wait_for_change():
         assert f is not None and f.t == 2.0 and f.seq == 2
 
     run(go())
+
+
+def test_capture_looks_closely_right_after_an_action():
+    """At 2 fps a reaction could take 0.5 s to be seen; boost() captures at once and often."""
+    import time
+
+    from skyhand.capture.capturer import Capturer
+    from skyhand.clock import SessionClock
+    from skyhand.types import DisplayGeometry
+
+    grabs = []
+
+    class Backend:
+        name = "fake"
+
+        def grab(self, display, max_edge):
+            grabs.append(time.monotonic())
+            return Image.new("RGB", (64, 36), (len(grabs) * 7 % 255, 0, 0))
+
+    ring = FrameRing()
+    cap = Capturer(Backend(), DisplayGeometry(0, 0.0, 0.0, 64.0, 36.0, 1.0), SessionClock(), ring, fps=2.0).start()
+    try:
+        time.sleep(0.15)
+        before = len(grabs)
+        t0 = time.monotonic()
+        ring.boost()
+        time.sleep(0.6)
+        after = [g for g in grabs if g >= t0]
+        assert after and after[0] - t0 < 0.1  # captured at once, not at the next 0.5 s tick
+        assert len(after) >= 4  # ~10 a second while boosted
+        assert before >= 1
+    finally:
+        cap.stop()

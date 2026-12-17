@@ -324,3 +324,38 @@ def test_done_after_a_look_at_the_result_is_not_checked_again():
     result = asyncio.run(brain.run("open it"))
     assert result.status == "done" and result.summary == "opened"
     assert "step_done" not in asked
+
+
+def test_after_an_action_it_looks_once_the_screen_is_still():
+    """A page that keeps drawing for a moment after a click: the next look waits until it
+    stops changing (not the first changed frame), and the elements are read meanwhile."""
+    brain, *_ = make('done "x"\n', dry_run=False)
+    reads = []
+
+    class Elements:
+        def prefetch(self):
+            reads.append(brain.clock.now())
+
+    brain.elements = Elements()
+    boosts = []
+    brain.ring.boost = lambda: boosts.append(1)
+
+    async def go():
+        brain._last_dispatch_t = brain.clock.now()
+
+        async def page_draws():
+            for _ in range(4):  # changes every 0.1 s for 0.4 s
+                await asyncio.sleep(0.1)
+                brain.ring.push(Frame(b"\xff\xd8jpeg", 1280, 831, brain.clock.now(), display=DISPLAY, changed=True))
+
+        drawing = asyncio.create_task(page_draws())
+        t0 = brain.clock.now()
+        await brain._settle()
+        waited = brain.clock.now() - t0
+        await drawing
+        return waited, brain.ring.last_changed_t - t0
+
+    waited, last_change = asyncio.run(go())
+    assert waited >= last_change + 0.15  # looked after it went still
+    assert waited < 1.2
+    assert reads and boosts

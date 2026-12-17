@@ -13,6 +13,10 @@ from .gate import ChangeGate, encode_jpeg
 from .ring import FrameRing
 
 
+BOOST_FPS = 10.0  # right after an action (a grab takes ~60 ms)
+BOOST_S = 1.5
+
+
 class Capturer:
     """Grabs the chosen display at up to `fps`, keeps changed (or heartbeat)
     frames, encodes them to JPEG and pushes them into a FrameRing."""
@@ -40,6 +44,8 @@ class Capturer:
         self.gate = gate or ChangeGate()
         self.on_frame = on_frame
         self._stop = threading.Event()
+        self._wake = threading.Event()  # capture now, not at the next tick
+        self._boost_until = 0.0
         self._thread: threading.Thread | None = None
         self.stats = {"grabs": 0, "kept": 0, "errors": 0, "grab_ms": 0.0, "encode_ms": 0.0}
         self.last_error: str | None = None
@@ -87,8 +93,13 @@ class Capturer:
             self.on_frame(frame)
         return frame
 
+    def boost(self, seconds: float = BOOST_S) -> None:
+        """Skyhand just acted: watch closely for a moment (BOOST_FPS), starting now, so the
+        reaction is seen within ~0.1 s and a screen that has gone still is known to be still."""
+        self._boost_until = max(self._boost_until, time.monotonic() + seconds)
+        self._wake.set()
+
     def _run(self) -> None:
-        period = 1.0 / max(self.fps, 0.1)
         while not self._stop.is_set():
             start = time.monotonic()
             try:
@@ -96,10 +107,13 @@ class Capturer:
             except Exception as exc:  # keep capturing; surface the last error
                 self.stats["errors"] += 1
                 self.last_error = str(exc)
+            fps = max(self.fps, BOOST_FPS) if time.monotonic() < self._boost_until else self.fps
             elapsed = time.monotonic() - start
-            self._stop.wait(max(0.0, period - elapsed))
+            self._wake.wait(max(0.0, 1.0 / max(fps, 0.1) - elapsed))
+            self._wake.clear()
 
     def start(self) -> "Capturer":
+        self.ring.boost = self.boost  # the brain asks for a close look right after it acts
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, name="skyhand-capture", daemon=True)
             self._thread.start()
@@ -107,6 +121,7 @@ class Capturer:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         if self._thread:
             self._thread.join(timeout=2.0)
             self._thread = None

@@ -180,6 +180,9 @@ class ElementStore:
         t = self.latest
         return t if t is not None and t.fits(width, height) else None
 
+    def prefetch(self) -> None:
+        """Start reading the elements now, ahead of the next turn (where the reader supports it)."""
+
     async def wait_for(self, seq: int, width: int, height: int, timeout: float = 0.3) -> ElementTable | None:
         """The newest table for this frame size, waiting (bounded) for one
         read at or after frame `seq` when the newest is older."""

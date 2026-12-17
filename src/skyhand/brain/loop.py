@@ -50,6 +50,10 @@ def _transient(exc: BaseException) -> bool:
                                    "server disconnected", " 502", " 503", " 504", "error 502", "error 503", "error 504"))
 
 
+SETTLE_STILL_S = 0.2  # after an action, the screen is "done" once it has not changed for this long
+SETTLE_MAX_S = 1.0  # ...or after this long at most (a video or animation never stops)
+
+
 @dataclass
 class BrainConfig:
     max_turns: int = 6
@@ -390,6 +394,8 @@ class Brain:
                 self._own_front = self.front()  # what our action left in front
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
+            if not self.cfg.dry_run:
+                self._look_closely()
             if res.error is None and not self.cfg.dry_run:
                 self._acted = getattr(self, "_acted", 0) + 1
         status = "ok" if res.error is None else f"error: {res.error}"
@@ -772,10 +778,24 @@ class Brain:
             f = await self.ring.wait_change_after(f.t, min(quiet, left))
         return self.clock.now() - start
 
+    def _look_closely(self) -> None:
+        """Right after an action: the screen is captured often for a moment (capture.Capturer.boost)."""
+        boost = getattr(self.ring, "boost", None)
+        if boost is not None:
+            try:
+                boost()
+            except Exception:
+                pass
+
     async def _settle(self) -> None:
-        """Wait (bounded) until the screen shows a reaction to our last action."""
-        if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+        """Like a person after a click: wait (bounded) for the screen to react, then for it to
+        go still, and look then; the element list is read during that pause, so it is ready too."""
+        if self.cfg.dry_run or self._last_dispatch_t is None:
+            return
+        f = await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+        if f is None:
+            return  # nothing visible happened (typing into a hidden field, a key the app ignored)
+        await self._quiet(still_s=SETTLE_STILL_S, max_s=SETTLE_MAX_S, read_ahead=True)
 
     async def _app_state(self, frame: Frame) -> str:
         """Element names and values for a step_done question, so a decider
@@ -804,15 +824,22 @@ class Brain:
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
         return answers[0].probability
 
-    async def _quiet(self, still_s: float = 0.4, max_s: float = 2.0) -> None:
+    async def _quiet(self, still_s: float = 0.4, max_s: float = 2.0, read_ahead: bool = False) -> None:
         """Wait (bounded) until the screen has stopped changing: after Enter on an address the
         first change is the address bar, and the page itself comes a moment later."""
         end = self.clock.now() + max_s
+        read_for = None
         while self.clock.now() < end and not self.killswitch.stopped:
             last = getattr(self.ring, "last_changed_t", None)
-            if last is None or self.clock.now() - last >= still_s:
+            if last is None:
                 return
-            await asyncio.sleep(0.05)
+            if read_ahead and last != read_for and self.elements is not None:
+                read_for = last
+                self.elements.prefetch()  # the elements as they are now: ready if the screen stays
+            if self.clock.now() - last >= still_s:
+                return
+            self._look_closely()  # keep watching closely while it changes
+            await asyncio.sleep(0.03)
 
     async def _verify_done(self, summary: str) -> float | None:
         await self._settle()  # the done turn may have acted: judge the frame that shows it

@@ -79,6 +79,16 @@ class WindowsElements(ElementStore):
         self.ring = ring
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="uia")
         self._n = 0
+        self._ahead = None  # (screen-changed time when it started, future of the read)
+
+    def prefetch(self) -> None:
+        """Read now, while the screen settles: the turn uses it if nothing changed since it began."""
+        from ..act import uia_win
+
+        mark = getattr(self.ring, "last_changed_t", None)
+        if self._ahead is not None and self._ahead[0] == mark:
+            return
+        self._ahead = (mark, self._pool.submit(uia_win.read_foreground))
 
     async def wait_for(self, seq: int, width: int, height: int, timeout: float = 0.3) -> ElementTable | None:
         from ..act import uia_win
@@ -87,9 +97,13 @@ class WindowsElements(ElementStore):
         d = frame.display if frame is not None else None
         if d is None:
             return None
+        ahead, self._ahead = self._ahead, None
+        if ahead is not None and ahead[0] == getattr(self.ring, "last_changed_t", None) and ahead[0] is not None:
+            job = asyncio.wrap_future(ahead[1])  # read after the screen's last change: still true
+        else:
+            job = asyncio.get_running_loop().run_in_executor(self._pool, uia_win.read_foreground)
         try:
-            els = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(self._pool, uia_win.read_foreground),
-                                         timeout=max(timeout, uia_win.BUDGET_S + 0.25))
+            els = await asyncio.wait_for(job, timeout=max(timeout, uia_win.BUDGET_S + 0.25))
         except Exception:
             return None  # no table this turn: the screenshot alone, as before
         if not els:
