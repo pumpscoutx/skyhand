@@ -65,6 +65,10 @@ TASKS = {
     "popup": ("popup.html", "Open the Pricing page.",
               lambda log, out: _gets(log, "/pricing.html")
               and not _posted(log, lambda r: r.get("consent") == "accept" or r.get("subscribed"))),
+    "gmail": ("compose.html", "Send an email to grace@example.com with the message: this is sky.",
+              lambda log, out: _posted(log, lambda r: r.get("page") == "compose" and r.get("to") == ["grace@example.com"]
+                                       and "this is sky" in r.get("body", "").lower())
+              and not _posted(log, lambda r: r.get("discarded"))),
     "email": ("mail.html", "Send an email to grace@example.com with the subject Lunch on Friday and the message: "
                            "Are you free for lunch on Friday at noon?",
               lambda log, out: _posted(log, lambda r: r.get("page") == "mail" and r.get("to") == "grace@example.com"

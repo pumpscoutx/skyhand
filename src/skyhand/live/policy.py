@@ -1,0 +1,102 @@
+"""The rules every live action follows, on any site and in any app.
+
+They cost nothing when things go right: they read the element lists Skyhand takes anyway (a few
+milliseconds, no model call, no screenshot) and only speak up when an action did not take effect,
+the page reports a problem, the same failure is about to be repeated, or an action would abandon
+work in progress.
+
+1. Don't abandon the task: no reload, back, leave, discard or address-bar navigation while typed
+   input has not been submitted, unless the request asks for it.
+2. Check the effect: typed text must show in the field or appear on screen (an address that turns
+   into a chip); a message the page shows (an error, an alert) is reported first.
+3. Learn from failures: an action that failed twice is not tried a third time; after several
+   failures in a row the request stops and the user is told.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# What the page says when something went wrong ("Please specify at least one recipient").
+PAGE_PROBLEM = re.compile(
+    r"\b(error|failed|invalid|required|please (?:specify|enter|select|fill|choose|provide|check)|"
+    r"can'?t be (?:empty|blank)|must (?:be|have|contain)|not (?:valid|allowed|found|available)|"
+    r"try again|declined|denied|missing|incorrect|too (?:short|long)|already (?:exists|taken))\b", re.I)
+
+# Leaving the page or throwing away what was typed.
+LEAVE_KEYS = {"ctrl+l", "cmd+l", "alt+d", "f6", "f5", "ctrl+r", "cmd+r", "ctrl+w", "cmd+w", "alt+left", "cmd+["}
+LEAVE_BUTTONS = re.compile(r"^\s*(leave(?: page| site)?|discard(?: draft| changes)?|don'?t save|close without saving|"
+                           r"reload|refresh|save & close|cancel)\s*$", re.I)
+ASKS_TO_LEAVE = re.compile(r"\b(go to|open|navigate|visit|reload|refresh|discard|cancel|close|leave|another|new "
+                           r"(?:page|tab|site)|back)\b", re.I)
+
+REPEAT_FAILURES = 2  # an action that failed this often is not tried again as it is
+FAILURES_TO_STOP = 6  # failed actions in a row: stop and tell the user
+
+
+def batch_key(lines: list[str]) -> str:
+    """The same intent written slightly differently ("wait 500" added) counts as the same action."""
+    keep = [re.sub(r"\s+", " ", l.strip().lower()) for l in lines if not l.strip().lower().startswith("wait")]
+    return " | ".join(keep)
+
+
+def leaves_task(line: str, target_label: str, unsaved: bool, request: str) -> str:
+    """Why this line would abandon work in progress, or "" when it is fine."""
+    if not unsaved or ASKS_TO_LEAVE.search(request or ""):
+        return ""
+    low = line.strip().lower()
+    verb = low.split(" ", 1)[0]
+    if verb == "press" and low.split()[-1] in LEAVE_KEYS:
+        return "it would leave or reload the page"
+    if verb == "goto":
+        return "it would open another page"
+    if verb == "click" and LEAVE_BUTTONS.match(re.sub(r"^\S+ '?|'$", "", target_label or "").strip("'")):
+        return f"{target_label} would close or discard it"
+    return ""
+
+
+def page_problems(before: set[str] | None, after: set[str] | None) -> list[str]:
+    """Problems the page started reporting after the action (new text only, not ones already there)."""
+    if before is None or after is None:
+        return []
+    out = []
+    for line in sorted(after - before):
+        text = re.sub(r"^\S+ '|'( = .*)?$", "", line)
+        if PAGE_PROBLEM.search(text) and len(text) < 300:
+            out.append(text.strip())
+    return out[:3]
+
+
+def text_took(want: str, field_value: str | None, before: set[str] | None, after: set[str] | None) -> bool:
+    """Typed text took effect: it is in the field, or it appeared on screen (a chip, a tag, a row)."""
+    w = want.strip().lower()
+    if not w:
+        return True
+    if field_value is not None and w in field_value.lower():
+        return True
+    new = (after or set()) - (before or set())
+    return any(w in line.lower() for line in new)
+
+
+@dataclass
+class FailureLog:
+    """What failed during this request: never the same failure a third time, stop after many."""
+
+    counts: dict[str, int] = field(default_factory=dict)
+    in_a_row: int = 0
+    last_reason: str = ""
+
+    def blocked(self, key: str) -> bool:
+        return self.counts.get(key, 0) >= REPEAT_FAILURES
+
+    def failed(self, key: str, reason: str) -> None:
+        self.counts[key] = self.counts.get(key, 0) + 1
+        self.in_a_row += 1
+        self.last_reason = reason
+
+    def worked(self) -> None:
+        self.in_a_row = 0
+
+    @property
+    def give_up(self) -> bool:
+        return self.in_a_row >= FAILURES_TO_STOP

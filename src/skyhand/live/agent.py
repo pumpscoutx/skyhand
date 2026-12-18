@@ -28,6 +28,7 @@ from ..decide.base import Question
 from ..osinfo import IS_WINDOWS
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
+from . import policy
 from .resolve import TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
@@ -339,6 +340,8 @@ class LiveAgent:
         self._last_event_t = -1e9
         self._turn_ended = False  # the model finished a turn since the last nudge
         self._changes: list[str] = []  # what the latest actions changed on screen
+        self.failures = policy.FailureLog()
+        self.unsaved = False
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -572,14 +575,37 @@ class LiveAgent:
         return line, None
 
     async def tool_act(self, lines: list[str] | str = ()) -> dict:
+        """Every action follows policy.py: don't abandon the task, check the effect, and never
+        repeat a failure a third time. Silent when things go right."""
         if isinstance(lines, str):
             lines = [l for l in lines.splitlines() if l.strip()]
         if not lines:
             return {"ok": False, "error": "no lines"}
+        failures = getattr(self, "failures", None) or policy.FailureLog()
+        self.failures = failures
+        key = policy.batch_key(lines)
+        if failures.blocked(key):
+            return {"ok": False, "error": f"this failed {policy.REPEAT_FAILURES} times already ({failures.last_reason[:160]}). "
+                    "Don't repeat it: read() the screen, look at what the page says, and try a different way."}
+        res = await self._act(lines)
+        if res.get("ok"):
+            failures.worked()
+        else:
+            failures.failed(key, str(res.get("error", ""))[:200])
+            if failures.give_up:
+                self.stop_driving("too many failed actions in a row")
+                res["error"] = str(res.get("error", "")) + (" — that is several failures in a row: stop and tell the user "
+                                                              "plainly what is in the way.")
+                await self.s.emit("note", text="Stopped: several actions in a row didn't work.")
+        return res
+
+    async def _act(self, lines: list[str]) -> dict:
         done: list[str] = []
+        typed: list[tuple] = []  # (field, text) typed in this batch since its last submit
         picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
         dropdown = None  # the dropdown that click opened
         editing = selected = False  # a text field was just clicked / its text selected
+        field_at = None  # the field the last click landed on (where typing goes)
         in_address_bar = False  # the browser's address bar has the keyboard
         now = self.s.clock.now()
         last = getattr(self, "_last_batch", None)
@@ -603,6 +629,13 @@ class LiveAgent:
                     return {"ok": False, "done": done, "error": "that is not an address: typed into the address bar it "
                             "becomes a web search, which this request did not ask for. Use the site's own search "
                             "(a Search link or field on the page), or type the site's address."}
+                label = self._last_found.label if (verb == "click" and self._last_found) else ""
+                why = policy.leaves_task(resolved, label, getattr(self, "unsaved", False), self.request or self.user_text)
+                if why:
+                    return {"ok": False, "done": done, "error": f"not done: {why}, and what you typed hasn't been "
+                            "submitted yet. Finish and submit it first (or fix what the page says)."}
+                if verb == "click" and label and SUBMIT.search(label):
+                    self.unsaved, typed = False, []  # submitted: what was typed is no longer at risk
                 if verb == "click":
                     in_address_bar = self._last_found is not None and ADDRESS_BAR.search(self._last_found.label)
                 elif verb == "press" and resolved.lower().split()[-1] in ("ctrl+l", "cmd+l", "alt+d", "f6"):
@@ -618,8 +651,14 @@ class LiveAgent:
                     # Typing into a field Skyhand just clicked replaces what it held: a repeated
                     # batch must not turn "Ada" into "AdaAda".
                     batch.insert(0, "press cmd+a" if not IS_WINDOWS else "press ctrl+a")
+                if verb == "type" and not in_address_bar:
+                    self.unsaved = True
+                    m_t = re.search(r'"(.*)"', resolved)
+                    if m_t and field_at is not None:
+                        typed.append((field_at, m_t.group(1).replace("\\n", "").strip()))
                 if verb == "click":
                     editing = self._last_found is not None and self._last_found.role in TEXT_ROLES
+                    field_at = self._last_found
                     selected = False
                 elif verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
                     selected = True
@@ -637,6 +676,9 @@ class LiveAgent:
                 if chose and dropdown is not None:
                     want = option or re.search(r'"(.*)"', resolved).group(1)
                     shown = await self._value_at(dropdown)
+                    if shown is not None and not _same_choice(want, shown) and \
+                            policy.text_took(want, None, before, await self._snapshot()):
+                        shown = None  # an autocomplete box: the entry became a chip or a row, not a value
                     if shown is not None and not _same_choice(want, shown):
                         done.append(status)
                         return {"ok": False, "done": done, "error": f"{dropdown.label} now shows {shown!r}, not {want!r}: "
@@ -655,6 +697,18 @@ class LiveAgent:
         if changed:
             res["changed"] = changed
             self._changes.append(changed)
+        after = getattr(self, "_after", None)
+        if before is None or after is None or any("simulated" in d for d in done):
+            typed = []  # nothing to check against (a preview, or a screen that can't be read)
+        problems = policy.page_problems(before, after)
+        if problems:  # the page answered with a problem: say it first, so it gets fixed, not repeated
+            res.update(ok=False, error="The page says: " + " | ".join(problems))
+        else:
+            for f, text in typed:
+                if not policy.text_took(text, await self._field_value(f), before, after):
+                    res.update(ok=False, error=f"typed {text!r} into {f.label}, but it doesn't show there or anywhere "
+                                               "on screen: the field may not have had the keyboard. Click it and type again.")
+                    break
         worked = changed if changed and not changed.startswith("Nothing") else ""
         self._last_batch = (list(lines), self.s.clock.now(), worked)
         return res
@@ -699,6 +753,7 @@ class LiveAgent:
     async def _what_changed(self, before: set[str] | None) -> str:
         """What the actions changed on screen, from an element list read after they took effect:
         "nothing changed" tells the model a move didn't work before it builds on it."""
+        self._after = None
         if before is None or self.last_act_t is None:
             return ""
         # Element reads are cheap (milliseconds): poll them, answer as soon as something differs
@@ -712,6 +767,7 @@ class LiveAgent:
         if after is not None and after != before:
             await asyncio.sleep(0.06)
             after = await self._snapshot() or after
+        self._after = after
         if after is None:
             return ""
         new, gone = sorted(after - before), sorted(before - after)
@@ -776,6 +832,8 @@ class LiveAgent:
         self.acted = []
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
         self._dismissed = set()
+        self.failures = policy.FailureLog()
+        self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
         self.driving, self.drive_steps, self.drive_stopped = bool(request.strip()), 0, ""
         self.finish_rejections = 0
         self._drive_t0 = self.s.clock.now()
@@ -856,7 +914,10 @@ class LiveAgent:
         evidence = ""
         if downloaded and not problems:
             summary = f"{summary} (downloaded: {', '.join(sorted(downloaded)[:3])})".strip()
-        elif not problems and confirmation(self.acted, fresh.get("text") or "", request):
+        elif not problems and not getattr(self, "failures", policy.FailureLog()).counts and \
+                confirmation(self.acted, fresh.get("text") or "", request):
+            # (Only on a clean run: after a failed step, something may have been left out that a
+            # confirmation doesn't show, like a note. Then the judge reviews the whole record.)
             # A submit, then a success message whose numbers all match what was entered: confirmed
             # without a model call (~1 s saved, and no false "not done" on a plain confirmation).
             p = 1.0
@@ -907,6 +968,19 @@ class LiveAgent:
                            "tell the user plainly what is still not done or not confirmed." if status == "not_done" else
                            "Skyhand could not confirm it: tell the user it may be done but is unconfirmed.")
         return res
+
+    async def _field_value(self, found) -> str | None:
+        """The value of whatever element is under this point now (a text field's text)."""
+        query = getattr(self.resolver, "ax_query", None)
+        try:
+            els = await query() if query is not None else None
+        except Exception:
+            return None
+        hits = [e for e in els or [] if e.get("x", 0) <= found.x <= e.get("x", 0) + e.get("w", 0)
+                and e.get("y", 0) <= found.y <= e.get("y", 0) + e.get("h", 0) and e.get("role") != "AXStaticText"]
+        if not hits:
+            return None
+        return str(min(hits, key=lambda e: e.get("w", 0) * e.get("h", 0)).get("value") or "")
 
     async def _value_at(self, found) -> str | None:
         """What the element under this point shows now (a dropdown's chosen option)."""

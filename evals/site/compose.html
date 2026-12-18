@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Inbox - Mail</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;display:flex;height:100vh}nav{width:180px;background:#f1f3f4;padding:16px}
+main{flex:1;padding:16px}#box{position:fixed;right:24px;bottom:0;width:480px;background:#fff;border:1px solid #ccc;padding:12px;box-shadow:0 4px 16px #0003}
+.chip{display:inline-block;background:#e8eaed;border-radius:12px;padding:2px 8px;margin:2px}#rcpt{display:flex;flex-wrap:wrap;align-items:center;border-bottom:1px solid #ddd}
+#to{border:0;flex:1;padding:6px;min-width:120px}#subject,#body{width:100%;box-sizing:border-box;border:0;border-bottom:1px solid #ddd;padding:6px}#body{height:150px}
+#dlg{display:none;position:fixed;top:35%;left:50%;transform:translateX(-50%);background:#fff;padding:20px;border:1px solid #999;z-index:9;box-shadow:0 8px 24px #0005}</style></head>
+<body><nav><button>Compose</button><p>Inbox</p></nav><main><h2>Inbox</h2><p>Grace Hopper — Meeting moved</p><p id="toast" role="status"></p></main>
+<div id="box" role="dialog" aria-label="New Message"><b>New Message</b>
+<div id="rcpt"><span id="chips"></span><input id="to" role="combobox" aria-label="To recipients" aria-autocomplete="list"></div>
+<input id="subject" aria-label="Subject" placeholder="Subject"><textarea id="body" aria-label="Message Body"></textarea>
+<button onclick="send()">Send</button> <button onclick="discard()" aria-label="Discard draft">Discard</button></div>
+<div id="dlg" role="alertdialog"><p>Please specify at least one recipient.</p><button onclick="dlg.style.display='none'">OK</button></div>
+<script>
+const rc=[];
+function chip(){const v=to.value.trim().replace(/,$/,'');if(!v)return;rc.push(v);const c=document.createElement('button');c.className='chip';c.textContent=v;c.setAttribute('aria-label',v);chips.appendChild(c);to.value='';}
+to.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key==='Tab'||e.key===','){if(to.value.trim()){e.preventDefault();chip();}}});
+to.addEventListener('blur',()=>{if(/@/.test(to.value))chip();});
+async function send(){if(!rc.length){dlg.style.display='block';return;}
+await fetch('/record',{method:'POST',body:JSON.stringify({page:'compose',to:rc,subject:subject.value,body:body.value})});box.remove();toast.textContent='Message sent';}
+function discard(){fetch('/record',{method:'POST',body:JSON.stringify({page:'compose',discarded:true})});box.remove();}
+</script></body></html>
