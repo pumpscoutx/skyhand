@@ -67,6 +67,39 @@ def test_no_delegate_tool_where_the_host_cannot_delegate():
     assert "- task(op" not in seen["prompt"]
 
 
+def test_html_select_comboboxes_choose_like_dropdowns():
+    from skyhand.live.resolve import Found
+
+    sent = []
+
+    class Host:
+        class ring:
+            @staticmethod
+            def newest():
+                return None
+
+        class clock:
+            @staticmethod
+            def now():
+                return 0.0
+
+        async def live_act(self, lines):
+            sent.append(lines)
+            return [f"{l} (ok)" for l in lines]
+
+    class Res:
+        async def find(self, desc, wait_s=1.5):
+            if desc == "Guests":
+                return Found(10, 10, "AXComboBox 'Guests'", "ax", 1.0, role="AXComboBox",
+                             options=["1", "2", "3", "4"])
+            return Found(20, 20, "AXTextField 'Name'", "ax", 1.0, role="AXTextField")
+
+    a = LiveAgent(Host(), None, Res(), None)
+    r = asyncio.run(a.tool_act(['click @"Guests"', 'type "4"', 'click @"Name"', 'type "Ada"']))
+    assert r["ok"]
+    assert sent == [["click 10 10"], ['type "4"', "press enter"], ["click 20 20"], [SELECT_ALL, 'type "Ada"']]
+
+
 def test_typing_into_a_dropdown_chooses_with_enter():
     from skyhand.live.resolve import Found
 
@@ -328,6 +361,14 @@ def test_driving_stops_after_the_finish_check_disagrees_twice(monkeypatch):
 
     asyncio.run(go())
     assert not sent and a.drive_stopped == "the finish check disagreed twice"
+
+
+def test_submit_must_match_guests_and_day_not_page_defaults():
+    from skyhand.live.agent import submit_matches_request
+
+    req = "Book a table for 4 people on Friday at 7:30 pm"
+    assert submit_matches_request(req, "Booked: 4 guests, Friday 19:30.")
+    assert not submit_matches_request(req, "Booked: 2 guests, Thursday 18:00.")
 
 
 def test_a_page_confirmation_after_a_submit_confirms_without_a_model_call():

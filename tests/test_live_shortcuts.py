@@ -29,6 +29,21 @@ def test_anything_more_is_left_to_the_model():
     assert plan("search my files for the tax form") is None
 
 
+def test_docs_installation_configuration_chain():
+    p = plan(
+        "Open the Docs, go to Installation, then to the next page, Configuration, and tell me the default port.",
+        "http://127.0.0.1:8080/index.html",
+    )
+    assert p.then == ['click @"Docs"', 'click @"Installation"', 'click @"Configuration"'] and not p.complete
+
+
+def test_search_this_site_uses_the_page_search_box():
+    p = plan("search this site for blue widget", "http://127.0.0.1:8080/index.html")
+    assert p.then == ['click @"Search"', 'type "blue widget"', "press enter"] and p.complete
+    p2 = plan("search this site for blue widget and tell me its price", "http://127.0.0.1:8080/index.html")
+    assert p2.then[1] == 'type "blue widget"' and not p2.complete
+
+
 def test_naming_gmail_counts_but_a_gmail_address_does_not():
     assert plan("send an email to ada@gmail.com saying hi on gmail") is not None
     assert plan("send an email to ada@gmail.com saying hi") is None

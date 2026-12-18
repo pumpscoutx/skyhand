@@ -51,6 +51,12 @@ SEARCH_ON = re.compile(POLITE + r"(?:search|look up|look for|find|search for)\s+
                        r"(?P<site>" + SITE_NAMES + r")" + END, re.I)
 SEARCH_SITE = re.compile(POLITE + r"(?:search|look up on)\s+(?P<site>" + SITE_NAMES + r")\s+for\s+(?P<q>.+?)" + END, re.I)
 GOOGLE_IT = re.compile(POLITE + r"(?:google|search for|search the web for|look up)\s+(?P<q>.+?)" + END, re.I)
+SEARCH_THIS = re.compile(POLITE + r"search (?:this )?(?:site|page|catalog(?:ue)?)(?: for)? (?P<q>.+?)" + END, re.I)
+DOCS_CHAIN = re.compile(
+    POLITE + r"open (?:the )?docs,?\s+go to (?P<p1>[^,]+?),?\s+then (?:to )?(?:the )?next page,?\s*(?P<p2>[^,]+?)"
+    r"(?:,?\s+and .+)?" + END,
+    re.I,
+)
 PLAY = re.compile(POLITE + r"(?:play|put on|watch)\s+(?P<q>.+?)\s+on\s+(?P<site>youtube|spotify|netflix)" + END, re.I)
 OPEN_FIRST = re.compile(POLITE + r"(?:open|go to|goto|visit)\s+(?:the\s+)?(?P<site>" + SITE_NAMES +
                         r"|[a-z0-9.-]+\.[a-z]{2,})(?:\s+(?:website|site|page))?\s*(?:,|\band\b|\bthen\b)", re.I)
@@ -94,6 +100,20 @@ def plan(text: str, address: str = "") -> Shortcut | None:
                 q += f"&su={quote(m.group('su').strip())}"
             return Shortcut(f"https://mail.google.com/mail/?view=cm&fs=1&{q}",
                             f"Opened a Gmail message to {m.group('to')}, filled in", ['click @"Send"'])
+    m = DOCS_CHAIN.match(t)
+    if m and address:
+        p1, p2 = m.group("p1").strip(), m.group("p2").strip()
+        if p1 and p2:
+            answer = bool(re.search(r"\b(tell|what|port|default)\b", t, re.I))
+            return Shortcut(address, f"Opened Docs, {p1}, and {p2}",
+                            then=[f'click @"Docs"', f'click @"{p1}"', f'click @"{p2}"'], complete=not answer)
+    m = SEARCH_THIS.match(t)
+    if m and address:
+        q = re.sub(r"\s+and (?:tell|give|let).+$", "", m.group("q").strip(), flags=re.I).strip().strip("'\"")
+        if q and len(q) < 120:
+            answer = bool(re.search(r"\b(and tell|and give|price|how much|what is|what's)\b", t, re.I))
+            return Shortcut(address, f"Searching this site for {q!r}",
+                            then=['click @"Search"', f'type "{q}"', "press enter"], complete=not answer)
     more = bool(MORE.search(t))
     for rx in (PLAY, SEARCH_ON, SEARCH_SITE):
         m = rx.match(t) if not more else None

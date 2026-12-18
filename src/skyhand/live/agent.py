@@ -47,7 +47,7 @@ Tools:
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
 - Several controls with the same name (an "Add to cart" on every product): name the one you mean by the text beside it, click @"Add to cart near Pulse Mini".
-- Dropdowns: to choose, act ['click @"<the dropdown's name>"', 'type "<the option>"'] (Skyhand presses Enter). Don't click an option's text.
+- Dropdowns and pick-lists (including HTML <select>): act ['click @"<name>"', 'type "<the option>"'] (Skyhand presses Enter). Don't click an option's text.
 - finish(summary, answer): call it when you believe the request is done. Skyhand checks it independently: "confirmed", "not_done" (keep working) or "unverified" (it could not confirm). Put any value the user asked for in answer, exactly as the screen shows it ("$42.50", "8123"). Only tell the user it is done after finish says confirmed; otherwise say what is still unknown or unconfirmed. Never state a value you have not read on screen.
 - task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
@@ -114,7 +114,17 @@ TOOLS = [
 REF = re.compile(r'@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
 RAW_TOLERANCE_PX = 16
 READ_MAX_CHARS = 4000
-DROPDOWN_ROLES = {"AXPopUpButton"}  # a pick-list (an HTML <select>): clicking opens its list
+DROPDOWN_ROLES = {"AXPopUpButton"}  # native pick-list; browser <select> is AXComboBox with options
+
+
+def _is_pick_list(found) -> bool:
+    """A control chosen by typing an option and Enter (not free text)."""
+    if found is None:
+        return False
+    if found.role in DROPDOWN_ROLES:
+        return True
+    opts = getattr(found, "options", None)
+    return found.role == "AXComboBox" and bool(opts)
 
 
 @dataclass
@@ -158,6 +168,26 @@ FAILURE = re.compile(r"\b(error|failed|invalid|required|try again|not (?:availab
 
 CHOOSING = re.compile(r"\b(cheapest|least expensive|lowest|highest|most|least|best|top|newest|latest|oldest|"
                       r"biggest|smallest|largest|fastest|closest|nearest|first|last|only)\b", re.I)
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+GUESTS_REQ = re.compile(r"\bfor\s+(\d+)\s+(?:people|guests|persons?)\b", re.I)
+GUESTS_SHOWN = re.compile(r"\b(\d+)\s+guests?\b", re.I)
+
+
+def submit_matches_request(request: str, success: str) -> bool:
+    """Booking-style confirmations must match guests and day asked for, not page defaults."""
+    m = GUESTS_REQ.search(request)
+    if m:
+        g = GUESTS_SHOWN.search(success)
+        if g and g.group(1) != m.group(1):
+            return False
+    want_days = [d for d in WEEKDAYS if re.search(rf"\b{d}\b", request, re.I)]
+    if want_days and not any(re.search(rf"\b{d}\b", success, re.I) for d in want_days):
+        return False
+    if want_days:
+        for d in WEEKDAYS:
+            if d not in want_days and re.search(rf"\bbooked\b.*\b{d}\b|\b{d}\b.*\bbooked\b", success, re.I):
+                return False
+    return True
 
 
 def confirmation(acted: list[str], screen: str, request: str) -> bool:
@@ -176,7 +206,9 @@ def confirmation(acted: list[str], screen: str, request: str) -> bool:
     if sum(c == last for c in clicks) > 1 or len(set(clicks)) < len(clicks) - 6:
         return False  # the same submit twice, or many repeated clicks: let the judge look
     known = request + " " + " ".join(acted)
-    return all(on_screen(v, known) for l in lines for v in values(l))
+    if not all(on_screen(v, known) for l in lines for v in values(l)):
+        return False
+    return submit_matches_request(request, "\n".join(lines))
 
 
 COOKIE_CONTEXT = re.compile(r"\b(cookies?|consent|privacy|tracking|gdpr)\b", re.I)
@@ -211,9 +243,23 @@ def blocker(els: list[dict], screen: str, request: str) -> dict | None:
 
 
 def _same_choice(want: str, shown: str) -> bool:
-    """Did the dropdown take the option? ("friday" ~ "Friday", "4" ~ "4 people")."""
+    """Did the dropdown take the option? ("friday" ~ "Friday", "4" ~ "4 people", 7:30 pm ~ 19:30)."""
     w, sh = want.strip().lower(), shown.strip().lower()
-    return bool(sh) and (sh.startswith(w) or w.startswith(sh) or w in sh)
+    if not sh:
+        return False
+    if sh.startswith(w) or w.startswith(sh) or w in sh:
+        return True
+    tw = re.match(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", w)
+    ts = re.match(r"(\d{1,2}):(\d{2})", sh)
+    if tw and ts:
+        h, mi = int(tw.group(1)), int(tw.group(2) or 0)
+        ap = (tw.group(3) or "").lower()
+        if ap == "pm" and h < 12:
+            h += 12
+        if ap == "am" and h == 12:
+            h = 0
+        return h == int(ts.group(1)) and mi == int(ts.group(2))
+    return False
 
 
 def option_aimed_at(line: str, found_label: str) -> str:
@@ -680,7 +726,7 @@ class LiveAgent:
                 batch = [resolved]
                 if picking and verb == "type":
                     batch.append("press enter")
-                if verb == "type" and editing and not selected:
+                if verb == "type" and editing and not selected and not picking:
                     # Typing into a field Skyhand just clicked replaces what it held: a repeated
                     # batch must not turn "Ada" into "AdaAda".
                     batch.insert(0, "press cmd+a" if not IS_WINDOWS else "press ctrl+a")
@@ -690,14 +736,15 @@ class LiveAgent:
                     if m_t and field_at is not None:
                         typed.append((field_at, m_t.group(1).replace("\\n", "").strip()))
                 if verb == "click":
-                    editing = self._last_found is not None and self._last_found.role in TEXT_ROLES
+                    editing = self._last_found is not None and self._last_found.role in TEXT_ROLES and not _is_pick_list(
+                        self._last_found)
                     field_at = self._last_found
                     selected = False
                 elif verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
                     selected = True
                 elif verb == "type":
                     editing = False
-                picking = verb == "click" and self._last_found is not None and self._last_found.role in DROPDOWN_ROLES
+                picking = verb == "click" and _is_pick_list(self._last_found)
                 option = picking and option_aimed_at(line, self._last_found.label)
                 if option:  # click @"Friday" landed on the Day dropdown: choose Friday in it
                     batch += [f'type "{option}"', "press enter"]
@@ -875,7 +922,15 @@ class LiveAgent:
     async def ask(self, request: str) -> None:
         """Begin a typed request and send it with the screen's text, so the first turn can act
         at once instead of spending a round trip on read()."""
+        from . import delegate
+
         self.begin(request)
+        if getattr(self.s, "can_delegate", False) and delegate.should_delegate(request):
+            res = await self.tool_task("delegate", request)
+            msg = res.get("note") or res.get("error") or "delegated"
+            await self.backend.send_text(f"[Skyhand] {msg}")
+            self.stop_driving("delegated to the planner")
+            return
         text = request
         did = await self._run_shortcut(request)
         if did:
@@ -892,7 +947,7 @@ class LiveAgent:
         """Do a common request directly (shortcuts.py): open the address, then the one action it
         needs, with the usual checks. Returns what was done for the model, or "" to leave it all
         to the model."""
-        sc = shortcuts.plan(request, await self._current_address() if shortcuts.MAIL.match(request.strip()) else "")
+        sc = shortcuts.plan(request, await self._current_address())
         opener = getattr(self.s, "open_url", None)
         if sc is None or opener is None:
             return ""
@@ -935,6 +990,7 @@ class LiveAgent:
         if self._reflex_checking:  # one check at a time; the newest words are checked next
             self._reflex_next = (text, final or bool((getattr(self, "_reflex_next", None) or ("", False))[1]))
         else:
+            self._reflex_checking = True  # now, not when the task starts: two quick calls must not both fire
             self._spawn(self._try_reflex(text, final))
 
     def new_utterance(self) -> None:
@@ -1217,7 +1273,8 @@ class LiveAgent:
             return None
         for e in els or []:
             if e.get("x", 0) <= found.x <= e.get("x", 0) + e.get("w", 0) and \
-                    e.get("y", 0) <= found.y <= e.get("y", 0) + e.get("h", 0) and e.get("role") in DROPDOWN_ROLES:
+                    e.get("y", 0) <= found.y <= e.get("y", 0) + e.get("h", 0) and (
+                        e.get("role") in DROPDOWN_ROLES or (e.get("role") == "AXComboBox" and e.get("options"))):
                 return str(e.get("value") or "")
         return None
 
