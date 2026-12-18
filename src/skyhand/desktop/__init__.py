@@ -373,6 +373,10 @@ class DesktopApp:
             self.voice_start()
 
     def _voice_changed(self, state: dict) -> None:
+        if (self._live_on() and state.get("listening") and not state.get("waiting")
+                and not (self.voice_state.get("listening") and not self.voice_state.get("waiting"))):
+            # "Hey Sky" (or the shortcut): connect live mode now, so the first command finds it ready.
+            asyncio.ensure_future(self._engine().warm())
         self.voice_state = state
         self.broadcast()
         link = self.voice_for

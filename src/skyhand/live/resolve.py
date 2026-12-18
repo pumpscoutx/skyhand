@@ -61,6 +61,7 @@ class Found:
     ms: float
     score: float = 1.0
     role: str = ""
+    options: list[str] | None = None  # pick-list choices (an HTML <select> in the browser)
 
     def as_dict(self) -> dict[str, Any]:
         return {"x": self.x, "y": self.y, "label": self.label, "via": self.via, "ms": round(self.ms, 1)}
@@ -260,6 +261,7 @@ class Resolver:
         return Found(
             int(c["x"] + c["w"] / 2), int(c["y"] + c["h"] / 2), describe(c), via,
             (time.perf_counter() - t0) * 1000, score, c.get("role", ""),
+            options=c.get("options") or None,
         )
 
     async def _choose(self, target: str, cands: list[dict]) -> dict | None:

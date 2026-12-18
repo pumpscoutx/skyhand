@@ -33,8 +33,11 @@ class WindowsLiveHost:
         self.live = live
         self._emit = emit or (lambda ev: None)
         self.on_audio = on_audio
-        self.job = None  # a delegated planner task (not on this host yet)
+        self.job = None  # planner task while live mode keeps the same screen session
         self.can_delegate = False
+        self._decider = None
+        self._delegate_elements = None
+        self.current = None
         from pathlib import Path as _P
 
         self.download_dirs = [str(_P.home() / "Downloads")]  # where finish looks for a new download
@@ -78,7 +81,11 @@ class WindowsLiveHost:
         self.executor = AnnouncingExecutor(live_backend() if self.live else DryRunBackend(), self.clock,
                                            self.killswitch, live=self.live, on_action=self._emit)
         decider = get_decider(task_decider_spec(cfg), cfg)
+        self._decider = decider
         self.tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", fresh=True)
+        from ..config import split_spec
+
+        self.can_delegate = self.live and split_spec(cfg.provider)[0] != "fake"
         # The brain only carries out lines here (the realtime model writes them): its dispatch
         # has the focus guard, safety gate and timing every task uses.
         self.brain = Brain(provider=get_provider("fake:demo", cfg), decider=decider, ring=self.ring,
@@ -183,11 +190,76 @@ class WindowsLiveHost:
         self._elements = (t0, mark, rows)
         return rows
 
-    # Delegating a long job to the planner loop: not wired on this host yet.
     async def start(self, text: str):
-        raise ValueError("delegating to the planner is not available in live mode on this PC yet")
+        if self.job is not None and not self.job.done():
+            raise ValueError("busy, stop the active task first")
+        if not text.strip():
+            raise ValueError("empty task")
+        if not self.can_delegate:
+            raise ValueError("delegating to the planner is not available with the demo model")
+        from ..act.ax import element_chain
+        from ..capture.displays import cursor_position
+        from ..providers import get_provider
+        from ..safety import SafetyGate
+        from ..server.extension import _UITelemetry
+        from .runner import WindowsElements
+
+        cfg = self.cfg
+        provider = get_provider(cfg.provider, cfg)
+        tele = _UITelemetry(cfg.runs_dir, self.clock, forward=self._emit)
+        elements = WindowsElements(self.ring) if sys.platform == "win32" else None
+        gate = SafetyGate(self._decider, mode="off", live=self.live)
+        planner = Brain(
+            provider=provider,
+            elements=elements,
+            decider=self._decider,
+            ring=self.ring,
+            executor=self.executor,
+            gate=gate,
+            clock=self.clock,
+            telemetry=tele,
+            tasks=self.tasks,
+            killswitch=self.killswitch,
+            printer=lambda line: self._emit({"kind": "log", "text": str(line)[:400]}),
+            cursor=cursor_position,
+            ax_chain=element_chain,
+            config=BrainConfig(
+                max_turns=cfg.max_turns,
+                done_threshold=cfg.done_threshold,
+                max_seconds=cfg.max_seconds,
+                max_tokens=cfg.max_tokens,
+                frames_per_turn=cfg.frames_per_turn,
+                app_response_timeout_s=cfg.app_response_timeout_s,
+                coordinate_space=cfg.coordinate_space,
+                dry_run=not self.live,
+            ),
+        )
+        if self.live and sys.platform == "win32":
+            from ..act import focus
+
+            planner.front = focus.front_window
+        t = self.tasks.add(text, activate=True)
+        self._delegate_elements = elements
+        self.current = t.id
+        self.job = asyncio.create_task(self._run_planner(planner, t, elements))
+        return self.describe(t)
+
+    async def _run_planner(self, brain, task, elements) -> None:
+        try:
+            result = await brain.run(task.title)
+            self.tasks.note(result.summary or result.status, task.id)
+        except Exception as exc:
+            self.tasks.note(str(exc)[:200], task.id)
+        finally:
+            self.tasks.done(task.id)
+            self.current = None
+            if elements is not None:
+                elements.close()
+            self._delegate_elements = None
 
     async def stop(self, notify: bool = True) -> None:
+        if self.job is not None and not self.job.done():
+            self.job.cancel()
         if self.agent is not None:
             self.agent.cancel_tools()
 
@@ -195,11 +267,21 @@ class WindowsLiveHost:
         pass
 
     def describe(self, t) -> dict:
-        return {"id": getattr(t, "id", None), "title": getattr(t, "title", ""), "state": getattr(t, "state", "")}
+        if t is None:
+            raise ValueError("unknown task")
+        return {
+            "task_id": t.id,
+            "title": t.title,
+            "state": t.status,
+            "notes": self.tasks.notes(t.id),
+        }
 
 
-async def open_live(cfg, emit=None, live: bool = True, provider: str | None = None, on_audio=None):
-    """A running live agent on this PC: (host, agent). Close both with `close_live`."""
+async def open_live(cfg, emit=None, live: bool = True, provider: str | None = None, on_audio=None,
+                    connect: bool = True):
+    """A running live agent on this PC: (host, agent). Close both with `close_live`. With
+    connect=False the model connection is left to the caller (`agent.start()`): the screen, the
+    element list and the input are ready at once, for reflexes that need no model."""
     from ..decide import get_decider
     from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
     from .voice import task_decider_spec
@@ -216,7 +298,8 @@ async def open_live(cfg, emit=None, live: bool = True, provider: str | None = No
         decider = get_decider(task_decider_spec(cfg), cfg)
         agent = LiveAgent(host, backend, Resolver(host.ax_query, grounder, host.ring.newest, chooser=decider), decider)
         host.agent = agent
-        await agent.start()
+        if connect:
+            await agent.start()
     except BaseException:
         await host.close()
         raise
