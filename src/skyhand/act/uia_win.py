@@ -24,8 +24,8 @@ import time
 from ctypes import wintypes
 from dataclasses import dataclass
 
-MAX_READ = 300  # elements read per table (the prompt carries at most 150)
-BUDGET_S = 0.35  # stop reading after this long: a slow app must not stall the turn
+MAX_READ = 380  # elements read per table (the prompt carries at most 150)
+BUDGET_S = 0.48  # stop reading after this long: a slow app must not stall the turn
 
 # ControlType id -> the role word the model sees
 ROLES = {
@@ -40,8 +40,8 @@ SKIP_ROLES = {50033, 50026, 50021, 50037, 50038, 50014, 50027, 50022, 50017, 500
 ACTIONABLE = {50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 50016, 50019, 50024, 50029, 50031, 50035}
 
 # property ids
-P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE = (
-    30001, 30003, 30005, 30010, 30019, 30021, 30022, 30045)
+P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE, P_HAS_KEYBOARD_FOCUS = (
+    30001, 30003, 30005, 30010, 30019, 30021, 30022, 30045, 30008)
 # A pick-list combo box (typing alone doesn't choose): native ones say their value is read-only;
 # Chromium's <select> (Chrome, Edge, Electron) says only that it has no editable text.
 P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK = 30046, 30040, 30024
@@ -90,6 +90,7 @@ class Element:
     h: int
     enabled: bool
     actionable: bool
+    focused: bool = False
 
 
 def _call(obj, slot: int, *args, argtypes=()):
@@ -223,7 +224,7 @@ class _Reader:
             _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE,
-                        P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK):
+                        P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS):
                 _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
             # one cross-process call for the whole tree, properties included
             if _call(root, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
@@ -279,7 +280,8 @@ class _Reader:
                                or (self._value(el, P_FRAMEWORK) == "Chrome" and not self._flag(el, P_HAS_TEXT))):
             role = "dropdown"  # pick from a list: typing alone doesn't choose (desktop.runner)
         return Element(role, name[:200], value[:200], r.left, r.top, w, h,
-                       bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE)
+                       bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE,
+                       self._flag(el, P_HAS_KEYBOARD_FOCUS))
 
 
 def _desktop_dirs() -> list[str]:
@@ -360,5 +362,7 @@ def table_payload(elements: list[Element], frame_seq: int, width: int, height: i
             d["value"] = e.value
         if not e.enabled:
             d["enabled"] = False
+        if e.focused:
+            d["focused"] = True
         out.append(d)
     return {"table": table, "frame_seq": frame_seq, "frame": [width, height], "elements": out}

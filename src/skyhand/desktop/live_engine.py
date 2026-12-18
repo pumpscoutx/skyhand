@@ -16,8 +16,8 @@ from typing import Any, Callable
 
 IDLE_CLOSE_S = 120.0
 REQUEST_LIMIT_S = 300.0
-QUIET_DONE_S = 0.8  # the model's turn ended, nothing running, quiet this long: the request is over
-STABLE_WORDS_S = 0.6  # words unchanged this long count as finished (a search needs its whole query)
+QUIET_DONE_S = 2.0  # default; overridden from cfg.live_quiet_done_s in LiveEngine
+STABLE_WORDS_S = 0.48  # default; overridden from cfg.live_stable_words_s in LiveEngine
 
 
 def _debug(**kw) -> None:
@@ -33,9 +33,15 @@ def _norm(text: str) -> str:
 
 
 class LiveEngine:
-    def __init__(self, cfg, emit: Callable[[dict], Any]):
+    def __init__(self, cfg, emit: Callable[[dict], Any], keep_open: Callable[[], bool] | None = None):
         self.cfg = cfg
         self.emit = emit
+        self._keep_open = keep_open or (lambda: False)
+        from ..live.perf import live_perf
+
+        self._perf = live_perf(cfg)
+        self._stable_s = self._perf.stable_words_s
+        self._quiet_done_s = self._perf.quiet_done_s
         self.host = self.agent = None
         self._opening: asyncio.Task | None = None
         self._used = time.monotonic()
@@ -43,6 +49,9 @@ class LiveEngine:
         self._last_words = ""
         self.busy = False
         self._connecting: asyncio.Task | None = None
+        self._hold: dict | None = None  # active run's pill thread state (follow-up utterances)
+        self._run_follow = False
+        self._run_pill_raw = ""
 
     # ------------------------------------------------------------- session
     async def ensure(self):
@@ -62,13 +71,51 @@ class LiveEngine:
         self.host, self.agent = await open_live(self.cfg, emit=self.emit, live=True, connect=False)
         # Reflexes work from here on; the model connects meanwhile (requests wait for it).
         self._connecting = asyncio.create_task(self.agent.start())
+        prefetch = getattr(self.agent, "_prefetch_screen", None)
+        if prefetch is not None:
+            asyncio.create_task(prefetch())
         if self._idle is None or self._idle.done():
             self._idle = asyncio.create_task(self._close_when_idle())
         return self.host, self.agent
 
+    async def _await_model(self):
+        if self._connecting is None:
+            return
+        try:
+            await self._connecting
+        except Exception:
+            await self.close()
+            raise
+
+    async def _prefetch_screen(self) -> None:
+        pf = getattr(self.agent, "_prefetch_screen", None) if self.agent is not None else None
+        if pf is not None:
+            try:
+                await pf()
+            except Exception:
+                pass
+
+    async def _reflex_slot(self, agent) -> None:
+        slot_s = self._perf.reflex_slot_s if getattr(self, "_perf", None) else 0.16
+        deadline = time.monotonic() + slot_s
+        while time.monotonic() < deadline:
+            if not agent._reflex_checking and not getattr(agent, "_shortcut_busy", False):
+                break
+            await asyncio.sleep(0.006)
+
+    @staticmethod
+    def _done(started: float, summary: str, **extra) -> dict:
+        s = (summary or "").strip()
+        if s:
+            s = s[:1].upper() + s[1:]
+        return {"status": "done", "summary": s[:400], "ms": round((time.monotonic() - started) * 1000), **extra}
+
     async def _close_when_idle(self) -> None:
         while self.agent is not None:
             await asyncio.sleep(10)
+            if self._keep_open():
+                self._used = time.monotonic()
+                continue
             if not self.busy and time.monotonic() - self._used > IDLE_CLOSE_S:
                 await self.close()
 
@@ -89,6 +136,8 @@ class LiveEngine:
         if opening is not None and not opening.done():
             opening.cancel()
         host, agent, self.host, self.agent = self.host, self.agent, None, None
+        if agent is not None:
+            agent._voice_turns = 0
         if host is not None or agent is not None:
             try:
                 await close_live(host, agent)
@@ -101,11 +150,19 @@ class LiveEngine:
         act the moment they make a clear, harmless command."""
         self._used = time.monotonic()
         _debug(heard=text)
-        new = not self._last_words or not _norm(text).startswith(_norm(self._last_words)[:6])
+        na, nb = _norm(text), _norm(self._last_words)
+        if self._last_words and (na.startswith(nb) or nb.startswith(na)):
+            new = False  # STT still refining the same request (don't reset reflex state)
+        else:
+            new = not self._last_words or na[:12] != nb[:12]
         self._last_words = text
         if self.agent is None:
             asyncio.ensure_future(self._heard_after_open(text))
             return
+        if not self.busy:
+            if self.agent is not None and self._keep_open():
+                asyncio.ensure_future(self._prefetch_screen())
+            return  # listening only: no reflexes until a request starts
         if new:
             self.agent.new_utterance()
         self.agent.heard(text)
@@ -113,8 +170,17 @@ class LiveEngine:
 
     async def _when_stable(self, text: str) -> None:
         """The recogniser takes a while to call words final: words that stopped changing are."""
-        await asyncio.sleep(STABLE_WORDS_S)
+        await asyncio.sleep(self._stable_s)
+        if not self.busy:
+            return
         if self.agent is not None and self._last_words == text:
+            from ..live import shortcuts
+
+            sc = shortcuts.plan(text)
+            # Complete open/search shortcuts need the real end of speech; stable partials
+            # (e.g. "lofi hip" before "hop") would open the wrong URL twice.
+            if sc is not None and not sc.then and sc.complete:
+                return
             self.agent.heard(text, final=True)
 
     async def _heard_after_open(self, text: str) -> None:
@@ -137,22 +203,45 @@ class LiveEngine:
         except Exception as exc:
             return {"status": "error", "fallback": True, "error": f"Live mode couldn't start: {str(exc)[:200]}"}
         hold["killswitch"] = host.killswitch
+        self._hold = hold
         self.busy = True
+        auth = getattr(agent, "authorize", None)
+        if auth:
+            auth(True)
+        self.emit({"kind": "started", "live": True,
+                   "provider": getattr(getattr(agent, "backend", None), "name", "live")})
+        self.emit({"kind": "thinking", "turn": 0})
+        _t_run = time.monotonic()
         try:
-            # The words may have a reflex that is still being checked or carried out: let it
-            # finish first, so the same request is never done twice.
-            agent.heard(text, final=True)
-            for _ in range(60):
-                if not agent._reflex_checking and not getattr(agent, "_shortcut_busy", False):
-                    break
-                await asyncio.sleep(0.05)
-            did = agent.reflexed(text)
-            if did:  # done as it was said: no model turn needed
-                await asyncio.sleep(0.3)
-                return {"status": "done", "summary": did[:1].upper() + did[1:], "ms": round((time.monotonic() - started) * 1000)}
-            from ..live.delegate import should_delegate
+            from ..live import strategy
+            from ..live.pill_request import prepare
 
-            if should_delegate(text) and getattr(host, "can_delegate", False):
+            typed = bool(hold.get("typed"))
+            pill_raw = text
+            text, follow = prepare(text, hold)
+            self._run_follow = follow
+            self._run_pill_raw = pill_raw
+            begin = getattr(agent, "begin", None)
+            begin_follow = getattr(agent, "begin_follow_up", None)
+            if follow and begin_follow is not None:
+                begin_follow(text, raw=pill_raw)
+            elif begin is not None:
+                begin(pill_raw)
+            st = strategy.plan(pill_raw, can_delegate=getattr(host, "can_delegate", False))
+
+            if not follow and st.mode in ("act_done", "act_then_live"):
+                if await agent.run_strategy(pill_raw, st.mode):
+                    summ = (agent.outcome or {}).get("summary") or (st.shortcut.did if st.shortcut else "")
+                    return self._done(started, summ or "")
+
+            fast_line = pill_raw if (typed or follow) else text
+            on_screen = st.reason in ("on_screen_command", "nav_plus_action")
+            if on_screen or typed or follow:
+                fc = await agent.fast_command(fast_line, continue_session=follow)
+                if fc and fc.get("ok"):
+                    return self._done(started, fc.get("summary") or "Done")
+
+            if st.mode == "delegate":
                 try:
                     desc = await host.start(text)
                     if host.job is not None:
@@ -160,59 +249,155 @@ class LiveEngine:
                     tid = desc.get("task_id")
                     notes = host.tasks.notes(tid) if tid and host.tasks else []
                     summary = (notes[-1] if notes else desc.get("title") or text).strip()
-                    st = "done" if summary else "unverified"
-                    return {"status": st, "summary": summary[:400],
+                    st_out = "done" if summary else "unverified"
+                    return {"status": st_out, "summary": summary[:400],
                             "ms": round((time.monotonic() - started) * 1000)}
                 except ValueError:
                     pass  # busy or demo model: carry on in live mode
+
+            if not typed and not follow:
+                agent.heard(pill_raw, final=True)
+                await self._reflex_slot(agent)
+                did = agent.reflexed(pill_raw)
+                if did and st.mode == "act_done":
+                    return self._done(started, did)
+
             try:
-                if self._connecting is not None:
-                    await self._connecting  # the model connection (started when the session opened)
+                await self._await_model()
             except Exception as exc:
-                await self.close()
                 return {"status": "error", "fallback": True, "error": f"Live mode couldn't connect: {str(exc)[:200]}"}
-            await agent.ask(text)
+            self.emit({"kind": "thinking", "turn": 1})
+            if st.mode == "live":
+                await agent.ask(text, follow_up=follow)
+            elif st.mode == "act_then_live":
+                await agent.ask(text, skip_shortcut=True, follow_up=follow)
+            elif st.mode == "act_done":
+                oc = getattr(agent, "outcome", None) or {}
+                if oc.get("status") == "confirmed":
+                    summ = (oc.get("summary") or "").strip()
+                    return {"status": "done", "summary": (summ[:1].upper() + summ[1:])[:400] if summ else summ,
+                            "ms": round((time.monotonic() - started) * 1000)}
+                await agent.ask(text, skip_shortcut=True, follow_up=follow)
+            oc = getattr(agent, "outcome", None) or {}
+            if oc.get("status") == "confirmed":
+                summ = (oc.get("summary") or "").strip()
+                return {"status": "done", "summary": (summ[:1].upper() + summ[1:])[:400] if summ else summ,
+                        "ms": round((time.monotonic() - started) * 1000)}
             while time.monotonic() - started < REQUEST_LIMIT_S:
-                await asyncio.sleep(0.2)
+                await asyncio.sleep(0.05)
                 if host.killswitch.stopped:
                     return {"status": "stopped", "summary": "", "ms": round((time.monotonic() - started) * 1000)}
                 last = max(agent._last_event_t, agent.last_tool_t or 0.0)
-                if (not agent.tasks and agent._turn_ended and not agent.driving
-                        and host.clock.now() - last > QUIET_DONE_S):
-                    break
+                quiet_s = self._quiet_done_s
+                pf = getattr(self, "_perf", None)
+                if hold.get("continuous_pill"):
+                    quiet_s = max(quiet_s, pf.continuous_quiet_min_s if pf else 2.15)
+                if agent.driving:
+                    quiet_s = max(quiet_s, pf.driving_quiet_extra_s if pf else 3.0)
+                quiet = host.clock.now() - last > quiet_s
+                if not agent.tasks and agent._turn_ended and not agent.driving and quiet:
+                    from ..live import shortcuts
+                    from ..live.pill_request import is_follow_up
+
+                    sc = shortcuts.plan(text)
+                    same_thread = getattr(self, "_run_follow", False) or is_follow_up(
+                        getattr(self, "_run_pill_raw", text) or text, hold,
+                    )
+                    if sc and not sc.complete and agent.outcome is None and same_thread:
+                        agent.driving = True
+                        agent.drive_stopped = ""
+                    elif agent.outcome is None and agent.drive_stopped.startswith("done by a reflex") and same_thread:
+                        agent.driving = True
+                        agent.drive_stopped = ""
+                    elif same_thread and (
+                        agent.outcome is None or agent.outcome.get("status") == "not_done"
+                    ):
+                        agent.driving = True
+                        agent.drive_stopped = ""
+                    else:
+                        break
             else:
                 agent.stop_driving("took too long")
                 return {"status": "timeout", "summary": agent.agent_text.strip()[-300:],
                         "ms": round((time.monotonic() - started) * 1000)}
+            if not agent.may_act and agent.drive_stopped.startswith("aborted"):
+                return {"status": "stopped", "summary": "Stopped after a click or navigation mistake.",
+                        "ms": round((time.monotonic() - started) * 1000)}
             out = agent.outcome or {}
             said = agent.agent_text.strip()
             summary = (out.get("answer") or said or out.get("summary") or "").strip()
+            if not summary:
+                rd = getattr(agent, "_reflex_did", "") or ""
+                if rd:
+                    summary = rd[:1].upper() + rd[1:] if rd else rd
+                elif getattr(agent, "_shortcut_opened_did", ""):
+                    sd = agent._shortcut_opened_did
+                    summary = sd[:1].upper() + sd[1:] if sd else sd
             status = out.get("status")
             if status in (None, "confirmed"):
                 status = "done" if status == "confirmed" or not agent.failures.counts else "unverified"
             elif status in ("not_done", "unverified"):
                 status = "unverified"
+            if status == "unverified" and hold.get("continuous_pill"):
+                return {"status": "done", "summary": (summary or "Say the next step on screen.")[:400],
+                        "continuing": True, "ms": round((time.monotonic() - started) * 1000)}
+            if status in ("not_done", "timeout", "unverified") and follow and hold.get("continuous_pill"):
+                return {"status": "done", "summary": (summary or "Keep going — say continue or the next click.")[:400],
+                        "continuing": True, "ms": round((time.monotonic() - started) * 1000)}
             return {"status": status, "summary": summary[:400], "ms": round((time.monotonic() - started) * 1000)}
         finally:
+            if self.agent is not None:
+                auth = getattr(self.agent, "authorize", None)
+                if auth:
+                    auth(False)
+                if self._keep_open():
+                    asyncio.ensure_future(self._prefetch_screen())
             if self.agent is not None and os.environ.get("SKYHAND_LIVE_DEBUG"):
-                off = time.time() - self.host.clock.now()
-                for e in self.agent.trace[-60:]:
-                    if "t" in e and any(k in e for k in ("reflex", "tool", "shortcut", "finish", "agent", "dismissed")):
-                        _debug(at=round(e["t"] + off, 3), event={k: str(v)[:160] for k, v in e.items() if k != "t"})
-                self.agent.trace.clear()
-            _debug(request=text, ms=round((time.monotonic() - started) * 1000))
+                trace = getattr(self.agent, "trace", None)
+                if trace is not None and self.host is not None:
+                    clk = getattr(self.host, "clock", None)
+                    off = time.time() - clk.now() if clk is not None else 0.0
+                    for e in trace[-60:]:
+                        if "t" in e and any(k in e for k in ("reflex", "tool", "shortcut", "finish", "agent", "dismissed")):
+                            _debug(at=round(e["t"] + off, 3), event={k: str(v)[:160] for k, v in e.items() if k != "t"})
+                    trace.clear()
+            _debug(request=text, ms=round((time.monotonic() - started) * 1000),
+                   run_ms=round((time.monotonic() - _t_run) * 1000))
             self.busy = False
+            hold.pop("typed", None)
             self._used = time.monotonic()
             self._last_words = ""
+            self._hold = None
             if self.agent is not None:
                 self.agent._reflexed = False
 
     async def add(self, text: str) -> None:
-        """More words for the request in progress."""
-        if self.agent is not None:
-            await self.agent.backend.send_text(f"[The user adds] {text}")
+        """More words for the request in progress (same screen task)."""
+        if self.agent is None:
+            return
+        from ..live.pill_request import prepare
+
+        hold = dict(getattr(self, "_hold", None) or {})
+        merged, follow = prepare(text, hold)
+        if self._hold is not None:
+            self._hold.update(hold)
+        if follow:
+            self.agent.begin_follow_up(merged, raw=text)
+            self.agent._turn_ended = True
+            await self.agent.backend.send_text(merged)
+            return
+        self.agent.begin(text)
+        await self.agent.backend.send_text(
+            "[New request — stop the previous task unless this message explicitly continues it. "
+            "Do not repeat earlier summaries.]\n"
+            + text
+        )
 
     def stop(self) -> None:
         if self.agent is not None:
+            self.agent.authorize(False)
             self.agent.stop_driving("you stopped it")
             self.agent.cancel_tools()
+        host = getattr(self, "host", None)
+        if host is not None and not host.killswitch.stopped:
+            host.killswitch.trigger("stopped")

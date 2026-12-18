@@ -10,6 +10,7 @@ mouse or keyboard cancels what the model is doing.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -23,7 +24,7 @@ AX_ROLES = {
     "tabitem": "AXTab", "menuitem": "AXMenuItem", "listitem": "AXCell", "dataitem": "AXCell", "treeitem": "AXRow",
     "headeritem": "AXCell", "text": "AXStaticText", "image": "AXImage", "slider": "AXSlider",
 }
-ELEMENTS_FRESH_S = 0.4  # an element list read this recently, with no screen change since, is reused
+ELEMENTS_FRESH_S = 0.65  # default; WindowsLiveHost uses cfg.live_elements_cache_s when set
 
 
 class WindowsLiveHost:
@@ -47,6 +48,10 @@ class WindowsLiveHost:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="live-uia")
         self._elements: tuple[float, Any, list[dict]] | None = None  # (read at, screen mark, elements)
         self.user_interrupts = 0
+        self._open_url_lock = asyncio.Lock()
+        self._last_open_url = ""
+        self._last_open_t = 0.0
+        self._elements_fresh_s = ELEMENTS_FRESH_S
 
     # ------------------------------------------------------------ lifecycle
     async def open(self) -> "WindowsLiveHost":
@@ -67,10 +72,13 @@ class WindowsLiveHost:
         from .voice import task_decider_spec
 
         cfg = self.cfg
+        self._elements_fresh_s = float(getattr(cfg, "live_elements_cache_s", ELEMENTS_FRESH_S))
+        cap_fps = float(getattr(cfg, "live_fps", cfg.fps)) if live else cfg.fps
         self.clock = SessionClock()
         self.capturer = Capturer(make_backend("auto", cfg.exclude_bundle_ids), pick_display(cfg.display), self.clock,
-                                 FrameRing(cfg.ring_size), fps=cfg.fps, max_edge=cfg.max_edge,
-                                 jpeg_quality=cfg.jpeg_quality, gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s))
+                                 FrameRing(cfg.ring_size), fps=max(cfg.fps, cap_fps) if live else cfg.fps,
+                                 max_edge=cfg.max_edge, jpeg_quality=cfg.jpeg_quality,
+                                 gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s))
         if self.live and sys.platform == "win32":
             from ..act import focus
 
@@ -100,7 +108,9 @@ class WindowsLiveHost:
         if self.live and self.monitor.error:
             await self.close()
             raise RuntimeError(f"Skyhand cannot watch for Esc to stop it ({self.monitor.error}), so it will not act.")
-        await self.ring.wait_first(timeout=5.0)
+        fast = float(os.environ.get("SKYHAND_LIVE_FRAME_S", "0.2"))
+        if await self.ring.wait_first(timeout=fast) is None:
+            await self.ring.wait_first(timeout=max(0.5, 5.0 - fast))
         return self
 
     async def close(self) -> None:
@@ -113,10 +123,12 @@ class WindowsLiveHost:
         self._pool.shutdown(wait=False)
 
     def _user_input(self, kind: str) -> None:
-        # Your hand on the mouse or keyboard: what the model is doing stops (take over any time).
+        # Only interrupt while Skyhand is allowed to act on this request (not idle listening).
         self.user_interrupts += 1
-        if self.agent is not None:
-            self.agent.cancel_tools()
+        agent = self.agent
+        if agent is None or not getattr(agent, "may_act", False):
+            return
+        agent.cancel_tools()
         self._emit({"kind": "note", "text": f"Stopped what it was doing: you used the {kind.split('_')[0]}"})
 
     # --------------------------------------------------- what LiveAgent calls
@@ -128,13 +140,35 @@ class WindowsLiveHost:
             self.on_audio(data)
 
     async def open_url(self, url: str) -> None:
-        """Open an address in the default browser (a new tab, brought to the front)."""
-        import webbrowser
+        """Open a URL with visible keyboard input (Run dialog or browser address bar)—no hidden API calls."""
+        from ..act.focus import front_window, process_name
 
         if self.killswitch.stopped:
             raise RuntimeError("stopped (Esc pressed twice)")
-        if not await asyncio.to_thread(webbrowser.open, url, 2):
-            raise RuntimeError("no browser opened it")
+        now = time.monotonic()
+        async with self._open_url_lock:
+            if url == self._last_open_url and now - self._last_open_t < 8.0:
+                return
+            self._last_open_url, self._last_open_t = url, now
+        browsers = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
+        front = await asyncio.to_thread(front_window)
+        in_browser = bool(front and process_name(front[2]) in browsers)
+        # One strategy everywhere: use the *current* browser tab (never spawn extra tabs).
+        ms = int(os.environ.get("SKYHAND_OPEN_NAV_MS", "120"))
+        settle = int(os.environ.get("SKYHAND_OPEN_SETTLE_MS", "450"))
+        if in_browser:
+            lines = ["press ctrl+l", f"wait {ms}", f'type "{url}"', "press enter", f"wait {settle}"]
+        else:
+            lines = ["press win+r", f"wait {max(ms, 150)}", f'type "{url}"', "press enter",
+                     f"wait {max(settle, 550)}"]
+        out = await self.live_act(lines)
+        bad = [x for x in out if any(w in x.lower() for w in ("denied", "error", "skipped", "busy", "refused"))]
+        if bad:
+            raise RuntimeError(f"could not open {url}: {bad[-1][:160]}")
+
+    def invalidate_elements(self) -> None:
+        """Drop cached UI lists so clicks after scroll/page keys use fresh AX geometry."""
+        self._elements = None
 
     async def live_act(self, lines: list[str]) -> list[str]:
         from ..clock import ActionTiming
@@ -156,10 +190,15 @@ class WindowsLiveHost:
             before = len(self.brain.confirmed)
             await self.brain._dispatch(cmd, timing, frame)  # records the timing itself
             out.append(self.brain.confirmed[-1] if len(self.brain.confirmed) > before else f"{line} (ok)")
+            if cmd.verb == "scroll" or (
+                cmd.verb == "press"
+                and any(k in " ".join(cmd.args.get("keys", [])).lower() for k in ("pagedown", "pageup", "home", "end"))
+            ):
+                self.invalidate_elements()
             frame = self.ring.newest() or frame
         return out
 
-    async def ax_query(self) -> list[dict] | None:
+    async def ax_query(self, *, fresh: bool = False) -> list[dict] | None:
         """The elements of the window in front, in the newest frame's pixels (UI Automation)."""
         if sys.platform != "win32":
             return None
@@ -169,7 +208,12 @@ class WindowsLiveHost:
         if frame is None or frame.display is None:
             return None
         mark = getattr(self.ring, "last_changed_t", None)
-        if self._elements and self._elements[1] == mark and time.monotonic() - self._elements[0] < ELEMENTS_FRESH_S:
+        if (
+            not fresh
+            and self._elements
+            and self._elements[1] == mark
+            and time.monotonic() - self._elements[0] < self._elements_fresh_s
+        ):
             return self._elements[2]
         t0 = time.monotonic()
         els = None
@@ -187,6 +231,9 @@ class WindowsLiveHost:
                                      (d.width_pt, d.height_pt), "live")["elements"]
         for r in rows:
             r["role"] = AX_ROLES.get(r["role"], r["role"])
+        from ..live.ax_enrich import enrich_candidates
+
+        rows = enrich_candidates(rows)
         self._elements = (t0, mark, rows)
         return rows
 
@@ -296,7 +343,24 @@ async def open_live(cfg, emit=None, live: bool = True, provider: str | None = No
             except Exception:
                 grounder = None
         decider = get_decider(task_decider_spec(cfg), cfg)
-        agent = LiveAgent(host, backend, Resolver(host.ax_query, grounder, host.ring.newest, chooser=decider), decider)
+        from ..live.perf import live_perf
+
+        perf = live_perf(cfg)
+        agent = LiveAgent(
+            host,
+            backend,
+            Resolver(
+                host.ax_query,
+                grounder,
+                host.ring.newest,
+                chooser=decider,
+                stopped=lambda: host.killswitch.stopped,
+                ax_strict_wait_s=perf.ax_strict_wait_s,
+                grounder_crop_timeout_s=perf.grounder_crop_timeout_s,
+            ),
+            decider,
+            perf=perf,
+        )
         host.agent = agent
         if connect:
             await agent.start()

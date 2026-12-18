@@ -3,13 +3,14 @@
 The widget sits at the top centre of the screen: the Skyhand logo glowing in
 orange, and a small pill underneath with one line of status and a stop button.
 Opening Skyhand shows it and starts listening; it keeps listening, one request
-after another, until you stop it or stay quiet for `IDLE_S`. Then, with "Hey Sky"
-on, it hides and waits for "Hey Sky", which brings it back.
+after another, until you stop it (or, if listen_until_stop is off, stay quiet for
+`IDLE_S`). Then, with "Hey Sky" on, it hides and waits for "Hey Sky", which brings
+it back.
 """
 from __future__ import annotations
 
-IDLE_S = 60.0  # quiet this long with nothing running: stop listening (privacy, battery)
-DONE_S = 4.0  # how long a finished task's result stays in the pill
+IDLE_S = 60.0  # when listen_until_stop is off: quiet this long → stop listening (privacy, battery)
+DONE_S = 2.5  # how long a finished task's result stays in the pill before "Listening" again
 MAX_CHARS = 46
 
 
@@ -30,6 +31,11 @@ def _clip(text: str, n: int = MAX_CHARS) -> str:
 
 
 STARTING_S = 30.0  # after opening, the widget shows at once while the microphone starts
+
+
+def _pill_pinned(snapshot: dict) -> bool:
+    """Keep the pill up between messages when the user opened it and asked to listen until Stop."""
+    return bool(snapshot.get("pill_open")) and bool((snapshot.get("prefs") or {}).get("listen_until_stop", True))
 
 
 def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: float | None = None) -> dict | None:
@@ -64,12 +70,17 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
             text = "Stopped"
         else:
             text = f"Couldn't finish: {t['error']}" if t.get("error") else (t.get("phase") or "Couldn't finish")
-        return {"mode": "done" if ok else "failed", "text": _clip(text), "stop": "voice" if listening else "close"}
+        pin = _pill_pinned(snapshot)
+        return {"mode": "done" if ok else "failed", "text": _clip(text),
+                "stop": "voice" if (listening or pin) else "close"}
     if v.get("error") and not listening:
         return {"mode": "error", "text": _clip(v["error"]), "stop": "close"}
+    pin = _pill_pinned(snapshot)
     if not listening or waiting:
         if opened_at is not None and now - opened_at < STARTING_S:
             return {"mode": "listening", "text": v.get("hint") or "Getting ready…", "stop": "voice"}
+        if pin:
+            return {"mode": "listening", "text": "Listening — say what's next", "stop": "voice"}
         return None
     if v.get("text"):
         text = _tail(v["text"])
@@ -78,7 +89,7 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
     elif v.get("hint"):
         text = _first_sentence(v["hint"])
     else:
-        text = "Listening"
+        text = "Listening — say what's next"
     return {"mode": "listening", "text": _clip(text, 60), "stop": "voice"}
 
 
@@ -90,7 +101,12 @@ def _first_sentence(text: str) -> str:
 
 def idle_too_long(snapshot: dict, quiet_since: float, now: float) -> bool:
     """Listening, nothing running, and no new words or task for IDLE_S
-    (`quiet_since`: the last time either changed)."""
+    (`quiet_since`: the last time either changed).
+
+    When listen_until_stop is on (default), the pill stays until the user taps Stop."""
+    prefs = snapshot.get("prefs") or {}
+    if prefs.get("listen_until_stop", True):
+        return False
     v = snapshot.get("voice") or {}
     t = snapshot.get("task") or None
     running = bool(t and not t.get("endedAt"))

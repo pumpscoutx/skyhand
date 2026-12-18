@@ -169,6 +169,16 @@ class TaskState:
         t = self.d
         status = msg.get("status")
         t["endedAt"] = int(time.time() * 1000)
+        if msg.get("continuing"):
+            t["status"] = "done"
+            t["summary"] = msg.get("summary") or "Say what's next on screen."
+            t["error"] = ""
+            t["ms"] = msg.get("ms") or t["endedAt"] - t["startedAt"]
+            t["phase"] = "Ready for your next step"
+            t["confirm"] = None
+            return {"id": t["id"], "text": t["text"], "status": t["status"], "summary": t["summary"], "error": t["error"],
+                    "ms": t["ms"], "live": t["live"], "at": t["startedAt"],
+                    "steps": [{k: s.get(k) for k in ("kind", "icon", "label", "status", "error")} for s in t["steps"][:80]]}
         # "unverified": the model said done but the screen doesn't show it. Never shown as Done.
         t["status"] = "done" if status == "done" else "stopped" if status == "stopped" else "error"
         t["summary"] = msg.get("summary") or ""

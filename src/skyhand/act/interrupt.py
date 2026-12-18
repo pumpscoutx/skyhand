@@ -37,6 +37,9 @@ class UserInputMonitor:
     def handle(self, kind: str, keycode: int | None, tagged: bool, now: float | None = None) -> None:
         if tagged:
             return
+        # Hover and drag do not mean the user took over; only real clicks, scrolls, and keys do.
+        if kind in ("mouse_move", "mouse_drag"):
+            return
         now = time.monotonic() if now is None else now
         if kind == "key_down" and keycode == ESC_KEYCODE:
             if self.killswitch.on_escape(now) and self.on_kill:

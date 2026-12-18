@@ -26,8 +26,40 @@ _NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
 ALIASES = {
     "settings": "Settings", "control panel": "Control Panel", "file explorer": "File Explorer",
     "files": "File Explorer", "explorer": "File Explorer", "browser": "Microsoft Edge", "edge": "Microsoft Edge",
-    "chrome": "Google Chrome", "word": "Word", "calc": "Calculator", "terminal": "Terminal",
+    "chrome": "Google Chrome", "google chrome": "Google Chrome", "word": "Word", "calc": "Calculator",
+    "calculator": "Calculator", "terminal": "Terminal", "windows terminal": "Terminal",
     "command prompt": "Command Prompt", "cmd": "Command Prompt", "task manager": "Task Manager",
+    "notepad": "Notepad", "paint": "Paint", "spotify": "Spotify", "discord": "Discord", "slack": "Slack",
+    "vscode": "Visual Studio Code", "vs code": "Visual Studio Code", "visual studio code": "Visual Studio Code",
+}
+# Fast focus when the app is already running (taskbar), before Start-menu launch.
+EXE_HINTS: dict[str, set[str]] = {
+    "chrome": {"chrome.exe"},
+    "google chrome": {"chrome.exe"},
+    "edge": {"msedge.exe"},
+    "microsoft edge": {"msedge.exe"},
+    "firefox": {"firefox.exe"},
+    "brave": {"brave.exe"},
+    "opera": {"opera.exe"},
+    "notepad": {"notepad.exe"},
+    "word": {"winword.exe"},
+    "excel": {"excel.exe"},
+    "powerpoint": {"powerpnt.exe"},
+    "outlook": {"outlook.exe"},
+    "spotify": {"spotify.exe"},
+    "discord": {"discord.exe", "update.exe"},
+    "slack": {"slack.exe"},
+    "visual studio code": {"code.exe"},
+    "terminal": {"windowsterminal.exe", "wt.exe"},
+    "command prompt": {"cmd.exe"},
+    "powershell": {"powershell.exe", "pwsh.exe"},
+    "calculator": {"applicationframehost.exe", "calculatorapp.exe"},
+    "paint": {"mspaint.exe"},
+}
+TITLE_HINTS: dict[str, str] = {
+    "file explorer": "file explorer",
+    "explorer": "file explorer",
+    "calculator": "calculator",
 }
 
 
@@ -144,6 +176,57 @@ def _foreground() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
+def _focus_running(name: str) -> str | None:
+    """Bring an already-running app forward (~milliseconds). Returns its display name or None."""
+    if not IS_WINDOWS:
+        return None
+    from . import focus
+
+    want = _norm(ALIASES.get(_norm(name), name))
+    exes = set()
+    for key, val in EXE_HINTS.items():
+        if key == want or want in key or key in want:
+            exes |= val
+    title_want = TITLE_HINTS.get(want, "")
+    if not exes and not title_want:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    SW_RESTORE = 9
+    best: tuple[int, str] | None = None
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        nonlocal best
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        proc = focus.process_name(int(pid.value))
+        title = _title(int(hwnd))
+        if exes and proc in exes:
+            best = (int(hwnd), title)
+            return False
+        if title_want and title_want in title.casefold():
+            best = (int(hwnd), title)
+            return False
+        return True
+
+    user32.EnumWindows(visit, 0)
+    if best is None:
+        return None
+    hwnd, _t = best
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    user32.SetForegroundWindow(hwnd)
+    time.sleep(0.12)
+    shown = ALIASES.get(_norm(name), name.strip())
+    if _norm(shown) == want and want in ALIASES:
+        shown = ALIASES[want]
+    return shown
+
+
 def _title(hwnd: int) -> str:
     import ctypes
 
@@ -185,6 +268,9 @@ def launch(name: str) -> str:
         return name
     if not IS_WINDOWS:
         raise LookupError("launch works on Windows and macOS")
+    focused = _focus_running(name)
+    if focused:
+        return focused
     hit = find(name, installed())
     if hit is None:
         raise LookupError(f'no app named "{name}" in the Start menu: open it another way')

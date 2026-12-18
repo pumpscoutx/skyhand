@@ -9,7 +9,7 @@ def test_nothing_to_show_when_not_listening():
 
 def test_listening_shows_your_newest_words():
     v = orb_view({"voice": {"listening": True}}, 0, None)
-    assert v == {"mode": "listening", "text": "Listening", "stop": "voice"}
+    assert v == {"mode": "listening", "text": "Listening — say what's next", "stop": "voice"}
     long = "open notepad and write a thank you note to Ada for the lovely flowers she sent"
     text = orb_view({"voice": {"listening": True, "text": long}}, 0, None)["text"]
     assert text.startswith("…") and text.endswith("flowers she sent") and len(text) <= 46
@@ -33,10 +33,17 @@ def test_working_then_done_then_back_to_listening():
     assert orb_view(failed, 9.0, 8.0) == {"mode": "failed", "text": "Couldn't finish: no window", "stop": "close"}
 
 
+def test_pill_stays_visible_between_messages_when_listen_until_stop():
+    idle = {"voice": {"listening": False, "waiting": True}, "prefs": {"listen_until_stop": True}, "pill_open": True}
+    assert orb_view(idle, 0, None)["mode"] == "listening"
+
+
 def test_it_stops_listening_after_a_quiet_minute_but_never_mid_task():
-    listening = {"voice": {"listening": True}}
+    listening = {"voice": {"listening": True}, "prefs": {"listen_until_stop": False}}
     assert not idle_too_long(listening, 100.0, 100.0 + IDLE_S - 1)
     assert idle_too_long(listening, 100.0, 100.0 + IDLE_S)
+    assert not idle_too_long({"voice": {"listening": True}, "prefs": {"listen_until_stop": True}},
+                             0.0, 1e6)
     working = {"voice": {"listening": True}, "task": {"id": 1, "status": "running"}}
     assert not idle_too_long(working, 0.0, 1e6)
 

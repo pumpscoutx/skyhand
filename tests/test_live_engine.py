@@ -10,6 +10,10 @@ from skyhand.config import Config
 from skyhand.desktop.live_engine import LiveEngine
 
 
+async def _noop_fast(*_a, **_k):
+    return None
+
+
 def test_the_engine_setting_is_off_by_default_and_respects_ask_first(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -18,7 +22,9 @@ def test_the_engine_setting_is_off_by_default_and_respects_ask_first(tmp_path, m
     from skyhand.desktop import DesktopApp
 
     app = DesktopApp(Config(provider="fake:demo"))
-    assert app.prefs["engine"] == "loop" and not app._live_on()
+    assert app.prefs["engine"] == "live" and app.prefs.get("live_turbo", True) and app._live_on()
+    app.set_prefs({"engine": "loop"})
+    assert not app._live_on()
     app.set_prefs({"engine": "live"})
     assert app._live_on()
     app.set_prefs({"engine": "warp"})  # not a choice: ignored
@@ -45,9 +51,16 @@ def test_a_request_a_reflex_already_did_ends_at_once_with_no_model_turn():
     async def run():
         e = LiveEngine(Config(), lambda ev: None)
         asked = []
-        agent = types.SimpleNamespace(reflexed=lambda t: "opened youtube" if t == "open youtube" else "",
-                                      ask=lambda t: asked.append(t), _reflexed=True, _reflex_checking=False,
-                                      heard=lambda t, final=False: None)
+        agent = types.SimpleNamespace(
+            reflexed=lambda t: "opened youtube" if t == "open youtube" else "",
+            ask=lambda t, **kw: asked.append(t),
+            _reflexed=True,
+            _reflex_checking=False,
+            heard=lambda t, final=False: None,
+            authorize=lambda _a: None,
+            run_strategy=_noop_fast,
+            fast_command=_noop_fast,
+        )
         e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False))
         e.agent = agent
         hold = {}
@@ -62,15 +75,16 @@ def test_unchanged_words_become_final_for_reflex(monkeypatch):
 
     async def run():
         e = LiveEngine(Config(), lambda ev: None)
+        e.busy = True
         e.agent = types.SimpleNamespace(
             user_text="",
             new_utterance=lambda: None,
             heard=lambda t, final=False: finals.append((t, final)),
         )
-        e._last_words = "search for blue widget"
+        e._last_words = "scroll down a bit"
         monkeypatch.setattr("skyhand.desktop.live_engine.STABLE_WORDS_S", 0.02)
-        await e._when_stable("search for blue widget")
-        assert finals == [("search for blue widget", True)]
+        await e._when_stable("scroll down a bit")
+        assert finals == [("scroll down a bit", True)]
 
         finals.clear()
         e._last_words = "search for red widget"
@@ -107,7 +121,7 @@ def test_open_readies_the_host_before_the_model_connects(monkeypatch):
 def test_run_waits_for_a_reflex_check_before_asking_the_model():
     asked: list[str] = []
 
-    async def ask(t):
+    async def ask(t, **kwargs):
         asked.append(t)
 
     def agent_ns(reflex_checking: bool):
@@ -127,7 +141,12 @@ def test_run_waits_for_a_reflex_check_before_asking_the_model():
             agent_text="ok",
             failures=types.SimpleNamespace(counts=0),
             stop_driving=lambda *_a: None,
+            authorize=lambda _a: None,
+            may_act=True,
+            drive_stopped="",
             trace=[],
+            run_strategy=lambda *a, **k: False,
+            fast_command=_noop_fast,
         )
 
     async def run():
@@ -149,6 +168,66 @@ def test_run_waits_for_a_reflex_check_before_asking_the_model():
         res = await e.run("click save", {})
         assert time.monotonic() - t0 >= 0.1
         assert asked == ["click save"] and res["status"] == "done"
+
+    asyncio.run(run())
+
+
+def test_run_skips_model_connect_when_shortcut_finishes(monkeypatch):
+    connect_waited = []
+
+    async def slow_connect():
+        await asyncio.sleep(5)
+        connect_waited.append(True)
+
+    async def run_strategy(_t, _m):
+        return True
+
+    plan = types.SimpleNamespace(mode="act_done", reason="shortcut", shortcut=types.SimpleNamespace(did="Opened site"))
+
+    async def run():
+        monkeypatch.setattr("skyhand.live.strategy.plan", lambda *a, **k: plan)
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = types.SimpleNamespace(
+            reflexed=lambda t: "",
+            heard=lambda t, final=False: None,
+            authorize=lambda _a: None,
+            run_strategy=run_strategy,
+            fast_command=_noop_fast,
+            outcome={"summary": "Opened site"},
+            _reflex_checking=False,
+            _shortcut_busy=False,
+        )
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False)
+        e._connecting = asyncio.create_task(slow_connect())
+        t0 = time.monotonic()
+        res = await e.run("open example", {})
+        assert time.monotonic() - t0 < 0.5
+        assert res["status"] == "done" and not connect_waited
+
+    asyncio.run(run())
+
+
+def test_pill_closed_stops_mic_and_live_session(monkeypatch):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from skyhand.config import Config
+    from skyhand.desktop import DesktopApp
+
+    async def run():
+        app = DesktopApp(Config(provider="fake:demo"))
+        app.shell = MagicMock()
+        app.shell.orb.open = False
+        app.voice = MagicMock()
+        app.voice.active = True
+        app.voice.stop = AsyncMock()
+        app.live_engine = MagicMock()
+        app.live_engine.close = AsyncMock()
+        app._task_queue.append(("queued", False, False))
+        await app.pill_dormant()
+        app.voice.stop.assert_awaited_once()
+        app.live_engine.close.assert_awaited_once()
+        assert app.voice_state == {"listening": False, "waiting": False}
+        assert not app._task_queue
 
     asyncio.run(run())
 

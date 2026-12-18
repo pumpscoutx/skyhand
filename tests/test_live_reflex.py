@@ -7,8 +7,10 @@ ELS = [{"role": "AXLink", "title": "Sign in", "w": 60, "h": 20}, {"role": "AXBut
 
 def test_harmless_commands_fire_at_once():
     assert match("open YouTube").shortcut.url == "https://www.youtube.com"
-    assert match("open YouTube").early
+    assert not match("open YouTube").early  # wait for final words so longer requests aren't cut off
     assert match("scroll down").lines == ["press pagedown"]
+    assert match("scroll") is None  # partial utterance must not page the screen
+    assert match("full screen").lines == ["press f11"]
     assert match("hey skyhand, go back").lines == ["press alt+left"]
     assert match("click sign in", ELS).lines == ['click @"Sign in"']
     assert match("open pricing", ELS).lines == ['click @"Pricing"']
@@ -16,8 +18,11 @@ def test_harmless_commands_fire_at_once():
 
 
 def test_searches_wait_for_the_whole_query():
-    r = match("search youtube for lofi")
-    assert r is not None and not r.early
+    # Site search uses the on-page box via _run_shortcut, not a one-shot open reflex.
+    from skyhand.live import shortcuts
+
+    sc = shortcuts.plan("search youtube for lofi")
+    assert sc.then and sc.complete and match("search youtube for lofi") is None
 
 
 def test_risky_unknown_or_longer_requests_are_left_to_the_model():

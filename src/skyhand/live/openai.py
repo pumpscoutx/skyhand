@@ -177,6 +177,15 @@ class OpenAIRealtimeBackend:
         )
         await self._send({"type": "response.create"})
 
+    async def cancel_turn(self) -> None:
+        """Stop an in-flight model response (user pressed Stop)."""
+        if self._ws is None:
+            return
+        try:
+            await self._send({"type": "response.cancel"})
+        except ProviderError:
+            pass
+
     async def events(self) -> AsyncIterator[LiveEvent]:
         while True:
             try:
