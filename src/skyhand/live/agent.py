@@ -28,7 +28,7 @@ from ..decide.base import Question
 from ..osinfo import IS_WINDOWS
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
-from . import policy, shortcuts
+from . import policy, reflex, shortcuts
 from .resolve import TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
@@ -140,6 +140,7 @@ MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d
 # Driving a request to the end: when the model goes quiet with the request not confirmed done,
 # Skyhand restates it with the progress so far and asks for the next step (a realtime session
 # compresses its oldest turns away, request included, so a long task is otherwise forgotten).
+SCREEN_CACHE_S = 4.0  # names read as the user started speaking still count for a reflex click
 SCREEN_IN_RESULT = 2000  # chars of screen text sent with a changed act result and with the request
 DRIVE_QUIET_S = 0.8  # quiet this long, nothing running: ask for the next step
 DRIVE_MAX_STEPS = 120
@@ -334,6 +335,8 @@ class LiveAgent:
         self.last_act_t: float | None = None
         self.agent_text = ""
         self.user_text = ""
+        self._reflexed = self._reflex_checking = False
+        self._reflex_until = 0.0
         self.closed = False
         self._last_found: Found | None = None
         self.request = ""  # what the user asked for (begin()), checked by finish
@@ -481,10 +484,14 @@ class LiveAgent:
                 self.stop_driving("the user said stop")
             elif ev.final and len(self.user_text.split()) >= 2:
                 self.begin(self.user_text)  # a spoken request: drive it to the end
-                if shortcuts.plan(self.user_text):
-                    t = asyncio.create_task(self._voice_shortcut(self.user_text))
-                    self.tasks.add(t)
-                    t.add_done_callback(self.tasks.discard)
+                sc = shortcuts.plan(self.user_text)
+                if sc is not None and sc.then and not self._reflexed:  # an email: opened now, Send checked
+                    self._spawn(self._voice_shortcut(self.user_text))
+            if not STOP_WORDS.search(self.user_text) and not self._reflexed:
+                if self._reflex_checking:  # one check at a time; the newest words are checked next
+                    self._reflex_next = (self.user_text, ev.final or bool((getattr(self, "_reflex_next", None) or ("", False))[1]))
+                else:
+                    self._spawn(self._try_reflex(self.user_text, ev.final))
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
@@ -497,6 +504,8 @@ class LiveAgent:
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
                 self.user_text = ""
+                self._reflexed = False  # a new utterance may have its own reflex
+                self._spawn(self._prefetch_screen())  # read while they speak: ready when they finish
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
             self.metrics.interrupts += 1
@@ -594,6 +603,12 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         if not lines:
             return {"ok": False, "error": "no lines"}
+        if self.s.clock.now() < getattr(self, "_reflex_until", 0.0) and \
+                reflex._norm(self.user_text) == reflex._norm(getattr(self, "_reflex_text", "")):
+            # (only when the user said nothing beyond the reflex: "click Sign in and ..." needs the model)
+            self._reflex_until = 0.0  # refuse once: the model chose this before it heard what was done
+            return {"ok": False, "error": f"Skyhand already did this a moment ago ({self._reflex_did}). Don't repeat it: "
+                    "look at the newest frame, and only do what the request asks beyond that."}
         if getattr(self, "_shortcut_busy", False):
             return {"ok": False, "error": "Skyhand is doing this request directly right now (it takes about a second): "
                     "wait for its note, then carry on from what it says."}
@@ -917,6 +932,85 @@ class LiveAgent:
             return f"{sc.did}. That was the whole request: don't act, just tell the user in a few words."
         finally:
             self._shortcut_busy = False
+
+    def _spawn(self, coro) -> None:
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+
+    async def _try_reflex(self, text: str, final: bool) -> None:
+        """Act the instant the words make a clear, harmless command (reflex.py): before the
+        end-of-speech silence and before the model's answer."""
+        self._reflex_checking = True
+        try:
+            els = []
+            if reflex.needs_screen(text):  # only a click needs the names on screen
+                cached = getattr(self, "_screen_cache", None)
+                if cached and self.s.clock.now() - cached[0] < SCREEN_CACHE_S:
+                    els = cached[1]  # read while the user was speaking
+                else:
+                    els = await self._prefetch_screen()
+            address = next((str(e.get("value") or e.get("title") or "") for e in els or []
+                            if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
+                            or str(e.get("title") or "").startswith("Page address")), "")
+            r = reflex.match(text, els, address)
+            if r is None or (not final and not r.early) or self._reflexed:
+                return
+            self._reflexed = True
+        finally:
+            self._reflex_checking = False
+            nxt, self._reflex_next = getattr(self, "_reflex_next", None), None
+            if nxt and not self._reflexed:  # words that arrived during this check
+                self._spawn(self._try_reflex(*nxt))
+        t0 = self.s.clock.now()
+        if r.kind == "open":
+            did = await self._run_shortcut(text)
+            ok = bool(did)
+        else:
+            # Straight to the input: the words and (for a click) the element's place are known, so
+            # no second read of the screen. Typed work in progress is never left by a reflex.
+            lines = [f"click {r.point[0]} {r.point[1]}"] if r.point else r.lines
+            if self.unsaved and any(policy.leaves_task(l, "", True, "") for l in r.lines):
+                self._reflexed = False
+                return
+            self._shortcut_busy = True
+            try:
+                async with self.act_lock:
+                    out = await self.s.live_act(lines)
+            finally:
+                self._shortcut_busy = False
+            status = out[-1] if out else "no result"
+            ok = not any(w in status for w in ("denied", "error", "skipped", "busy"))
+            if ok:
+                self.acted.append(f"{r.lines[0]} -> {status}"[:200])
+                self.last_act_t = self.s.clock.now()
+            did = r.did if ok else f"tried to {r.did} but it didn't work ({status[:120]})"
+            await self.s.emit("note", text=did)
+        self.trace.append({"t": round(t0, 3), "reflex": r.did, "ok": ok, "words": text[-80:],
+                           "ms": round(1000 * (self.s.clock.now() - t0))})
+        if ok:
+            if r.kind != "open" or (r.shortcut and r.shortcut.complete):
+                self._reflex_did, self._reflex_until, self._reflex_text = r.did, self.s.clock.now() + 2.0, text
+            self._last_batch = (list(r.lines or []), self.s.clock.now(), r.did)
+            if r.kind != "open" or (r.shortcut and r.shortcut.complete):
+                self.stop_driving("done by a reflex")
+        try:
+            await self.backend.send_text(f"[Skyhand note] Already done as the user spoke: {did}. Don't repeat it. "
+                                         "If the request asks for nothing more, just say done in a word or two.")
+        except Exception:
+            pass
+
+    async def _prefetch_screen(self) -> list:
+        query = getattr(self.resolver, "ax_query", None)
+        if query is None:
+            return []
+        t = self.s.clock.now()
+        try:
+            els = await query() or []
+        except Exception:
+            return []
+        self._screen_cache = (t, els)
+        return els
 
     async def _voice_shortcut(self, request: str) -> None:
         did = await self._run_shortcut(request)
