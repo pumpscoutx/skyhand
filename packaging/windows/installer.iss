@@ -1,7 +1,7 @@
 ; Inno Setup script: a per-user installer (no admin prompt) for the Skyhand Windows app.
 ; Build: iscc installer.iss  (build.ps1 does this after PyInstaller). Output: dist\SkyhandSetup-<version>.exe
 #ifndef AppVersion
-#define AppVersion "0.3.2"
+#define AppVersion "0.3.3"
 #endif
 
 [Setup]

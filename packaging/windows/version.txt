@@ -3,7 +3,7 @@ VSVersionInfo(
                     fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[StringFileInfo([StringTable('040904B0', [
           StringStruct('CompanyName', 'Skyhand'), StringStruct('FileDescription', 'Skyhand'),
-          StringStruct('FileVersion', '0.3.2'), StringStruct('InternalName', 'Skyhand'),
+          StringStruct('FileVersion', '0.3.3'), StringStruct('InternalName', 'Skyhand'),
           StringStruct('OriginalFilename', 'Skyhand.exe'), StringStruct('ProductName', 'Skyhand'),
-          StringStruct('ProductVersion', '0.3.2')])]),
+          StringStruct('ProductVersion', '0.3.3')])]),
         VarFileInfo([VarStruct('Translation', [1033, 1200])])])
