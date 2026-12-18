@@ -43,7 +43,7 @@ Tools:
   To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. To go to an address in a browser: press cmd+l, type the address, press enter. The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page).
   Describe targets with the words shown on screen (their language), never in another language.
 - find(target): check whether an element exists and where; returns a ref like t1.
-- read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name), or when you can't see the target; never guess text you can't read. When the frame already shows what to click, act at once: every extra call costs a second.
+- read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name), or when you can't see the target; never guess text you can't read. When the frame already shows what to click, act at once: every extra call costs a second. The request and every act() result that changed the screen already carry the screen's text ("screen"): don't call read() for what they show. Do a whole step in one act() (fill every field and submit together) when you can see all of it.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
 - Several controls with the same name (an "Add to cart" on every product): name the one you mean by the text beside it, click @"Add to cart near Pulse Mini".
@@ -140,6 +140,7 @@ MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d
 # Driving a request to the end: when the model goes quiet with the request not confirmed done,
 # Skyhand restates it with the progress so far and asks for the next step (a realtime session
 # compresses its oldest turns away, request included, so a long task is otherwise forgotten).
+SCREEN_IN_RESULT = 2000  # chars of screen text sent with a changed act result and with the request
 DRIVE_QUIET_S = 0.8  # quiet this long, nothing running: ask for the next step
 DRIVE_MAX_STEPS = 120
 DRIVE_MAX_S = 20 * 60
@@ -184,6 +185,14 @@ COOKIE_DECLINE = re.compile(r"^\s*(reject(?: all)?(?: cookies)?|decline(?: all)?
 PROMPT_CONTEXT = re.compile(r"\b(newsletter|subscribe|sign ?up|notifications?|install|download (?:the|our) app|"
                             r"get the app|join|offer|discount)\b", re.I)
 PROMPT_DISMISS = re.compile(r"^\s*(no,? thanks?(?: you)?|not now|maybe later|skip(?: for now)?|no thank you|later)\s*$", re.I)
+
+
+def _address(snapshot: set[str]) -> str:
+    """The page address in an element snapshot, if one is listed (a browser's address bar)."""
+    for line in snapshot:
+        if ADDRESS_BAR.search(line.split(" = ", 1)[0]):
+            return line
+    return ""
 
 
 def blocker(els: list[dict], screen: str, request: str) -> dict | None:
@@ -584,14 +593,16 @@ class LiveAgent:
         failures = getattr(self, "failures", None) or policy.FailureLog()
         self.failures = failures
         key = policy.batch_key(lines)
-        if failures.blocked(key):
-            return {"ok": False, "error": f"this failed {policy.REPEAT_FAILURES} times already ({failures.last_reason[:160]}). "
-                    "Don't repeat it: read() the screen, look at what the page says, and try a different way."}
+        screen = policy.screen_key(await self._snapshot())
+        why = failures.blocked(key, screen)
+        if why:
+            return {"ok": False, "error": f"this failed {policy.REPEAT_FAILURES} times on this same screen ({why[:160]}). "
+                    "Don't repeat it: look at what the page says and try a different way."}
         res = await self._act(lines)
         if res.get("ok"):
             failures.worked()
         else:
-            failures.failed(key, str(res.get("error", ""))[:200])
+            failures.failed(key, str(res.get("error", ""))[:200], screen)
             if failures.give_up:
                 self.stop_driving("too many failed actions in a row")
                 res["error"] = str(res.get("error", "")) + (" — that is several failures in a row: stop and tell the user "
@@ -634,8 +645,12 @@ class LiveAgent:
                 if why:
                     return {"ok": False, "done": done, "error": f"not done: {why}, and what you typed hasn't been "
                             "submitted yet. Finish and submit it first (or fix what the page says)."}
-                if verb == "click" and label and SUBMIT.search(label):
-                    self.unsaved, typed = False, []  # submitted: what was typed is no longer at risk
+                if (verb == "click" and self._last_found is not None and self._last_found.role in ("AXButton", "AXLink")) or \
+                        (verb == "press" and resolved.lower().split()[-1] in ("enter", "ctrl+enter", "cmd+enter")):
+                    # A button or Enter after typing is how input gets submitted (whatever the button is
+                    # called): what was typed is no longer at risk, and its field may be gone (a
+                    # confirmation page), so it is no longer checked. The leave check above ran first.
+                    self.unsaved, typed = False, []
                 if verb == "click":
                     in_address_bar = self._last_found is not None and ADDRESS_BAR.search(self._last_found.label)
                 elif verb == "press" and resolved.lower().split()[-1] in ("ctrl+l", "cmd+l", "alt+d", "f6"):
@@ -690,7 +705,7 @@ class LiveAgent:
                 self.last_act_t = self.s.clock.now()
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
-        res = {"ok": True, "done": done, "note": "the screen changed: call read() before you answer from it"}
+        res = {"ok": True, "done": done}
         if cleared:
             res["dismissed"] = cleared
         changed = await self._what_changed(before)
@@ -698,6 +713,8 @@ class LiveAgent:
             res["changed"] = changed
             self._changes.append(changed)
         after = getattr(self, "_after", None)
+        if after is not None and before is not None and _address(after) != _address(before):
+            self.unsaved = False  # another page: nothing typed is waiting here any more
         if before is None or after is None or any("simulated" in d for d in done):
             typed = []  # nothing to check against (a preview, or a screen that can't be read)
         problems = policy.page_problems(before, after)
@@ -710,6 +727,19 @@ class LiveAgent:
                                                "on screen: the field may not have had the keyboard. Click it and type again.")
                     break
         worked = changed if changed and not changed.startswith("Nothing") else ""
+        if worked and res.get("ok"):
+            # The screen's text comes with the result: no extra turn spent calling read().
+            now_text = await self.tool_read(SCREEN_IN_RESULT)
+            if now_text.get("ok"):
+                res["screen"] = now_text["text"]
+                request = self.request or self.user_text
+                if (request and not self.failures.counts and not DOWNLOAD.search(request)
+                        and confirmation(self.acted, now_text["text"], request)):
+                    # The page confirms what was submitted: finish here, saving the model a turn.
+                    fin = await self.tool_finish(summary="confirmed after the last action")
+                    if fin.get("status") == "confirmed":
+                        res["finished"] = ("Done and checked: the page confirms it. Tell the user in one short "
+                                           "sentence; don't call finish.")
         self._last_batch = (list(lines), self.s.clock.now(), worked)
         return res
 
@@ -823,6 +853,19 @@ class LiveAgent:
         out = "\n".join(lines)
         self.seen_text = (getattr(self, "seen_text", "") + "\n" + out)[-200_000:]  # what the screen showed, for finish
         return {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
+
+    async def ask(self, request: str) -> None:
+        """Begin a typed request and send it with the screen's text, so the first turn can act
+        at once instead of spending a round trip on read()."""
+        self.begin(request)
+        text = request
+        try:
+            now = await self.tool_read(SCREEN_IN_RESULT)
+        except Exception:
+            now = {}
+        if now.get("ok") and now.get("text"):
+            text += f"\n\n[Screen text now, top to bottom]\n{now['text']}"
+        await self.backend.send_text(text)
 
     def begin(self, request: str) -> None:
         """A new request: what finish checks against, and the state it compares with."""
@@ -963,7 +1006,11 @@ class LiveAgent:
         if status == "confirmed" and answer.strip():
             await self.s.emit("say", text=answer.strip()[:300])  # the user sees the checked answer itself
             res["next"] = "Confirmed. Tell the user the answer in a few words."
-        if status != "confirmed":
+        if status == "not_done" and self.finish_rejections > MAX_FINISH_REJECTIONS:
+            # Checked enough times: more calls only repeat the same verdict and cost seconds each.
+            res["next"] = ("Stop calling finish: it has been checked enough. Tell the user, in one or two sentences, "
+                           "what you did and that Skyhand could not confirm all of it on screen.")
+        elif status != "confirmed":
             res["next"] = ("It is NOT done: do not tell the user it is. Fix what is wrong and call finish again, or "
                            "tell the user plainly what is still not done or not confirmed." if status == "not_done" else
                            "Skyhand could not confirm it: tell the user it may be done but is unconfirmed.")
