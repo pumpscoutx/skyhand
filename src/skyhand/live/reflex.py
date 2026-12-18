@@ -1,0 +1,117 @@
+"""Reflexes: what Skyhand does the instant a spoken command is clear, before the model answers.
+
+The words of a request arrive as text while the user is still speaking. When they already make a
+complete, harmless command ("open YouTube", "scroll down", "click Sign in", "pause"), Skyhand acts
+at once: no waiting for the end-of-speech silence, no model turn. The model hears the same words
+and is told what was done, so it only confirms, or carries on with the rest.
+
+Only actions that are safe to get wrong are reflexes: opening and searching, moving around a page,
+clicking a link or button whose name is on screen (never one that sends, buys, deletes, submits or
+signs out), and media keys. Everything else waits for the model and its checks.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from . import shortcuts
+
+RISKY = re.compile(r"\b(send|buy|purchase|order|pay|checkout|check out|delete|remove|discard|submit|confirm|post|"
+                   r"publish|reply|forward|share|sign out|log ?out|unsubscribe|subscribe|cancel|transfer|install|"
+                   r"accept|agree|allow|reset|erase|clear|empty|block|report|upload|download)\b", re.I)
+CLICKABLE = {"AXButton", "AXLink", "AXTab", "AXMenuItem", "AXRadioButton", "AXCheckBox", "AXPopUpButton", "AXCell"}
+LEAD = r"^(?:(?:hey|ok|okay)\s+)?(?:skyhand[,\s]+)?(?:please\s+|can you\s+|could you\s+)*"
+TAIL = r"\s*(?:please|now|for me)?[.!?\s]*$"
+
+
+def _cmd(words: str) -> re.Pattern:
+    return re.compile(LEAD + r"(?:" + words + r")" + TAIL, re.I)
+
+
+# Moving around: key presses every browser and most apps understand.
+NAV = [
+    (_cmd(r"scroll down|page down|go down|down a bit|scroll"), ["press pagedown"], "scrolled down"),
+    (_cmd(r"scroll up|page up|go up|up a bit"), ["press pageup"], "scrolled up"),
+    (_cmd(r"(?:go |scroll )?(?:to the )?top(?: of the page)?"), ["press home"], "went to the top"),
+    (_cmd(r"(?:go |scroll )?(?:to the )?bottom(?: of the page)?"), ["press end"], "went to the bottom"),
+    (_cmd(r"go back|back|previous page"), ["press alt+left"], "went back"),
+    (_cmd(r"go forward|forward|next page"), ["press alt+right"], "went forward"),
+    (_cmd(r"refresh(?: the page)?|reload(?: the page)?"), ["press f5"], "reloaded the page"),
+    (_cmd(r"(?:open a )?new tab"), ["press ctrl+t"], "opened a new tab"),
+    (_cmd(r"next tab|switch tab"), ["press ctrl+tab"], "switched to the next tab"),
+    (_cmd(r"previous tab|last tab"), ["press ctrl+shift+tab"], "switched to the previous tab"),
+    (_cmd(r"zoom in|bigger"), ["press ctrl+="], "zoomed in"),
+    (_cmd(r"zoom out|smaller"), ["press ctrl+-"], "zoomed out"),
+]
+# Media: YouTube's own keys when YouTube is in front.
+MEDIA_YT = [
+    (_cmd(r"pause|stop the video|stop it|play|resume|continue|unpause"), ["press k"], "play/pause"),
+    (_cmd(r"mute|unmute"), ["press m"], "mute"),
+    (_cmd(r"full ?screen|exit full ?screen"), ["press f"], "full screen"),
+    (_cmd(r"next(?: video)?|skip(?: this)?"), ["press shift+n"], "next video"),
+    (_cmd(r"(?:turn (?:it |the volume )?up|volume up|louder)"), ["press up"], "volume up"),
+    (_cmd(r"(?:turn (?:it |the volume )?down|volume down|quieter)"), ["press down"], "volume down"),
+    (_cmd(r"(?:skip |go )?(?:forward|ahead)(?: 10 seconds)?"), ["press l"], "forward 10 s"),
+    (_cmd(r"rewind|(?:go )?back 10 seconds"), ["press j"], "back 10 s"),
+]
+CLICK = re.compile(LEAD + r"(?:click|press|tap|open|select|go to|choose|hit)\s+(?:on\s+)?(?:the\s+)?['\"]?(?P<name>.+?)['\"]?"
+                   r"(?:\s+(?:button|link|tab))?" + TAIL, re.I)
+
+
+@dataclass
+class Reflex:
+    kind: str  # "open" | "keys" | "click"
+    did: str
+    lines: list[str] | None = None
+    shortcut: shortcuts.Shortcut | None = None
+    point: tuple[int, int] | None = None  # where the named element is (a click needs no second read)
+    early: bool = True  # may fire before the user has finished speaking
+
+
+# Longer commands a shorter one may be the start of: the short one waits for the final words.
+LONGER = ["scroll up", "scroll down", "scroll to the top", "scroll to the bottom", "go forward",
+          "go to the top", "go to the bottom", "next tab", "next page", "next video",
+          "turn it up", "turn it down", "zoom in", "zoom out", "full screen", "exit full screen", "new tab"]
+
+
+def _may_continue(t: str) -> bool:
+    n = _norm(t)
+    return len(n.split()) < 2 or any(p.startswith(n + " ") for p in LONGER)
+
+
+def needs_screen(text: str) -> bool:
+    """Only a click needs the names on screen; everything else is decided from the words alone."""
+    return bool(CLICK.match(re.sub(r"\s+", " ", text or "").strip()))
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^\w ]+", "", s.lower()).strip()
+
+
+def match(text: str, elements: list[dict] | None = None, address: str = "") -> Reflex | None:
+    """The reflex for these words on this screen, or None (the model decides)."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if not t or len(t) > 200:
+        return None
+    sc = shortcuts.plan(t)
+    if sc is not None and not sc.then:  # opening and searching; an email waits for the model's checks
+        # A search must hear its whole query: it fires once the words are final.
+        return Reflex("open", sc.did, shortcut=sc, early="search" not in t.lower() and "play" not in t.lower()
+                      and "google " not in t.lower() and "look up" not in t.lower())
+    for rx, lines, did in (MEDIA_YT if "youtube.com" in address else []) + NAV:
+        if rx.match(t):
+            return Reflex("keys", did, lines=list(lines), early=not _may_continue(t))
+    m = CLICK.match(t)
+    if m and elements:
+        want = _norm(m.group("name"))
+        if not want or RISKY.search(want):
+            return None
+        hits = [e for e in elements if e.get("role") in CLICKABLE and e.get("w", 0) > 0
+                and _norm(str(e.get("title") or e.get("label") or "")) == want]
+        names = {_norm(str(e.get("title") or e.get("label") or "")) for e in hits}
+        if len(names) == 1:  # one clear target by that exact name
+            e = hits[0]
+            name = str(e.get("title") or e.get("label"))
+            return Reflex("click", f"clicked {name}", lines=[f'click @"{name}"'], early=not _may_continue(t),
+                          point=(int(e.get("x", 0) + e.get("w", 0) / 2), int(e.get("y", 0) + e.get("h", 0) / 2)))
+    return None
