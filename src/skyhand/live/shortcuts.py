@@ -78,13 +78,15 @@ def _site_url(site: str) -> str | None:
     return None
 
 
-def plan(text: str) -> Shortcut | None:
-    """The direct way to do this request, or None when the model should work it out."""
+def plan(text: str, address: str = "") -> Shortcut | None:
+    """The direct way to do this request, or None when the model should work it out. `address`
+    is the page in front, if known: an email goes through Gmail only when the request names it
+    or Gmail is already open (someone using another mail page gets it written there)."""
     t = re.sub(r"\s+", " ", text or "").strip()
     if not t or len(t) > 300:
         return None
     m = MAIL.match(t)
-    if m and not re.search(r"\b(outlook|yahoo|hotmail|attach|reply|forward|cc|bcc)\b", t, re.I) and not MORE.search(t):
+    if m and (re.search(r"(?<![@.\w])g-?mail\b(?!\.)", t, re.I) or "mail.google.com" in (address or "")) and not re.search(r"\b(outlook|yahoo|hotmail|attach|reply|forward|cc|bcc)\b", t, re.I) and not MORE.search(t):
         body = m.group("body").strip().strip("'\"“”").rstrip(".")
         if body and len(body) < 2000:
             q = f"to={quote(m.group('to'))}&body={quote(body)}"

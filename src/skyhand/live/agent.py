@@ -487,11 +487,7 @@ class LiveAgent:
                 sc = shortcuts.plan(self.user_text)
                 if sc is not None and sc.then and not self._reflexed:  # an email: opened now, Send checked
                     self._spawn(self._voice_shortcut(self.user_text))
-            if not STOP_WORDS.search(self.user_text) and not self._reflexed:
-                if self._reflex_checking:  # one check at a time; the newest words are checked next
-                    self._reflex_next = (self.user_text, ev.final or bool((getattr(self, "_reflex_next", None) or ("", False))[1]))
-                else:
-                    self._spawn(self._try_reflex(self.user_text, ev.final))
+            self._maybe_reflex(self.user_text, ev.final)
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
@@ -896,7 +892,7 @@ class LiveAgent:
         """Do a common request directly (shortcuts.py): open the address, then the one action it
         needs, with the usual checks. Returns what was done for the model, or "" to leave it all
         to the model."""
-        sc = shortcuts.plan(request)
+        sc = shortcuts.plan(request, await self._current_address() if shortcuts.MAIL.match(request.strip()) else "")
         opener = getattr(self.s, "open_url", None)
         if sc is None or opener is None:
             return ""
@@ -932,6 +928,32 @@ class LiveAgent:
             return f"{sc.did}. That was the whole request: don't act, just tell the user in a few words."
         finally:
             self._shortcut_busy = False
+
+    def _maybe_reflex(self, text: str, final: bool) -> None:
+        if STOP_WORDS.search(text) or self._reflexed:
+            return
+        if self._reflex_checking:  # one check at a time; the newest words are checked next
+            self._reflex_next = (text, final or bool((getattr(self, "_reflex_next", None) or ("", False))[1]))
+        else:
+            self._spawn(self._try_reflex(text, final))
+
+    def new_utterance(self) -> None:
+        """The user started saying something new: it may have its own reflex; read the screen now."""
+        self.user_text = ""
+        self._reflexed = False
+        self._spawn(self._prefetch_screen())
+
+    def heard(self, text: str, final: bool = False) -> None:
+        """Words from the app's own speech recogniser, as they are said (the model gets the
+        finished request typed, through ask). A reflex may act on them at once."""
+        self.user_text = text
+        self._maybe_reflex(text, final)
+
+    def reflexed(self, text: str) -> str:
+        """What a reflex already did for exactly these words ("" if none, or if more was said)."""
+        if self._reflexed and reflex._norm(text) == reflex._norm(getattr(self, "_reflex_text", "") or ""):
+            return getattr(self, "_reflex_did", "")
+        return ""
 
     def _spawn(self, coro) -> None:
         t = asyncio.create_task(coro)
@@ -999,6 +1021,13 @@ class LiveAgent:
                                          "If the request asks for nothing more, just say done in a word or two.")
         except Exception:
             pass
+
+    async def _current_address(self) -> str:
+        """The page address in front, when the screen lists one ("" otherwise)."""
+        els = await self._prefetch_screen()
+        return next((str(e.get("value") or e.get("title") or "") for e in els
+                     if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
+                     or str(e.get("title") or "").startswith("Page address")), "")
 
     async def _prefetch_screen(self) -> list:
         query = getattr(self.resolver, "ax_query", None)

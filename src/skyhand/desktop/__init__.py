@@ -46,7 +46,7 @@ MODEL_WARM_S = 60.0  # the model replies fast this long after its last call
 DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
                  "listen_on_open": True, "ask_first": False, "speak_replies": True,
-                 "wake_word": True, "auto_update": True, "show_in_recordings": False}
+                 "wake_word": True, "auto_update": True, "show_in_recordings": False, "engine": "loop"}
 
 
 def _data(name: str) -> Path:
@@ -104,6 +104,7 @@ class DesktopApp:
         self.speaker = Speaker()
         self.quick = None  # instant keys ("left", "up"), made on first use
         self.eyes = None  # the screen's elements, read ahead for instant clicks
+        self.live_engine = None  # Settings > Live engine: the realtime model, made on first use
         self._model_used_at = -1e9  # last model call (a task or a warm-up), for _warm_model
         self.task_by_voice = False
         self._confirms: dict[int, asyncio.Future] = {}
@@ -231,6 +232,20 @@ class DesktopApp:
 
         self.loop.call_soon_threadsafe(apply)
 
+    # -------------------------------------------------------------- live engine
+    def _live_on(self) -> bool:
+        """Requests go to the live engine: switched on, acting for real, and not asking before
+        each step (live mode doesn't ask first yet, so that setting keeps the loop)."""
+        return (self.prefs.get("engine") == "live" and self.prefs.get("mode") == "live"
+                and not self.prefs.get("ask_first"))
+
+    def _engine(self):
+        from .live_engine import LiveEngine
+
+        if self.live_engine is None:
+            self.live_engine = LiveEngine(self.cfg, self.on_event)
+        return self.live_engine
+
     # -------------------------------------------------------------- tasks
     def start_task(self, text: str, live: bool, by_voice: bool = False) -> None:
         from .runner import run_screen_task
@@ -238,6 +253,12 @@ class DesktopApp:
         text = text.strip()[:2000]
         if not text:
             raise ValueError("Tell Skyhand what to do first.")
+        if self.runner and not self.runner.done() and self.live_engine is not None and self.live_engine.busy:
+            asyncio.ensure_future(self.live_engine.add(text))  # more for the live request in progress
+            if self.task:
+                self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
+            self.broadcast()
+            return
         if self.runner and not self.runner.done():
             # More for the task already running: it joins that task.
             brain = self.hold.get("brain")
@@ -260,8 +281,16 @@ class DesktopApp:
         async def go():
             if self.shell:
                 await asyncio.to_thread(self.shell.task_starting)  # hide the window before the first screenshot
-            msg = await run_screen_task(self.cfg, text, live, self.on_event, self.confirm, self.hold, prefs=self.prefs,
-                                        hud=self.shell.hud if self.shell else None)
+            msg = None
+            if live and self._live_on():
+                msg = await self._engine().run(text, self.hold)
+                if msg.get("fallback"):  # no Gemini key or no connection: the loop does it
+                    self.task.apply({"kind": "note", "text": msg.get("error") or "Live mode couldn't start"})
+                    self.broadcast()
+                    msg = None
+            if msg is None:
+                msg = await run_screen_task(self.cfg, text, live, self.on_event, self.confirm, self.hold,
+                                            prefs=self.prefs, hud=self.shell.hud if self.shell else None)
             self._model_used_at = time.monotonic()  # the task kept the model warm
             item = self.task.finish(msg)
             if self.task_by_voice and self.prefs.get("speak_replies", True):
@@ -456,8 +485,8 @@ class DesktopApp:
             return
         if click_target(text) is not None and self._quick_on():
             return  # "click try again": the finished words decide (a click now, or the model)
-        if self._busy():
-            return
+        if self._busy() or self._live_on():
+            return  # (live: reflexes act on the words as they come; the finished words go to the model)
         try:
             self.start_task(text, self.prefs.get("mode") == "live", by_voice=True)
         except ValueError:
@@ -509,6 +538,10 @@ class DesktopApp:
         self._warm_model()
         from .quick import can_see_screen, click_target, is_stop, quick_keys
 
+        if self._live_on() and quick_keys(text) is None and not is_stop(text) and \
+                not (click_target(text) is not None and self._quick_on()):
+            self._engine().heard(text)  # a reflex may act on the words before they are finished
+
         if self._quick_on() and can_see_screen():
             self._screen().prefetch()  # what's on screen, read while you talk: ready when you finish
         if quick_keys(text) is not None or is_stop(text) or (click_target(text) is not None and self._quick_on()):
@@ -558,6 +591,8 @@ class DesktopApp:
 
     def stop_task(self, why: str = "stopped") -> None:
         self.speaker.stop()
+        if self.live_engine is not None:
+            self.live_engine.stop()
         ks = self.hold.get("killswitch")
         if ks:
             ks.trigger(why)
@@ -597,6 +632,8 @@ class DesktopApp:
             clean.pop("mode")
         if "theme" in clean and clean["theme"] not in {"auto", "light", "dark"}:
             clean.pop("theme")
+        if "engine" in clean and clean["engine"] not in {"loop", "live"}:
+            clean.pop("engine")
         old = dict(self.prefs)
         self.prefs.update(clean)
         if "wake_word" in clean and clean["wake_word"] != old.get("wake_word", True):
