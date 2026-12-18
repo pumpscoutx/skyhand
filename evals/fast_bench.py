@@ -311,10 +311,9 @@ async def run_live(worker: Worker, cfg, name: str, model: str) -> dict:
             await orig(ev)
 
         agent._on_event = watch
-        agent.begin(text)
         t0 = time.monotonic()
         sent_t = clock.now()
-        await backend.send_text(text)
+        await agent.ask(text)
         last = t0
         limit = TIMEOUTS.get(name, LIVE_TIMEOUT_S)
         while time.monotonic() - t0 < limit:

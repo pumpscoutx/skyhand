@@ -62,7 +62,9 @@ def page_problems(before: set[str] | None, after: set[str] | None) -> list[str]:
     out = []
     for line in sorted(after - before):
         text = re.sub(r"^\S+ '|'( = .*)?$", "", line)
-        if PAGE_PROBLEM.search(text) and len(text) < 300:
+        # A problem message is short; a long line is content that scrolled into view (an email
+        # preview that happens to say "please check"), not the page answering the action.
+        if PAGE_PROBLEM.search(text) and len(text) <= 120 and text.count(",") < 3:
             out.append(text.strip())
     return out[:3]
 
@@ -80,19 +82,23 @@ def text_took(want: str, field_value: str | None, before: set[str] | None, after
 
 @dataclass
 class FailureLog:
-    """What failed during this request: never the same failure a third time, stop after many."""
+    """What failed during this request: never the same failure a third time on the same screen
+    (once the screen has changed, it may work now), and stop after many in a row."""
 
-    counts: dict[str, int] = field(default_factory=dict)
+    counts: dict[str, tuple[int, str, int | None]] = field(default_factory=dict)  # key -> (times, reason, screen)
     in_a_row: int = 0
-    last_reason: str = ""
 
-    def blocked(self, key: str) -> bool:
-        return self.counts.get(key, 0) >= REPEAT_FAILURES
+    def blocked(self, key: str, screen: int | None = None) -> str:
+        """The reason it failed, when it would fail again; "" when it may be tried."""
+        n, reason, at = self.counts.get(key, (0, "", None))
+        if n >= REPEAT_FAILURES and (screen is None or at is None or screen == at):
+            return reason
+        return ""
 
-    def failed(self, key: str, reason: str) -> None:
-        self.counts[key] = self.counts.get(key, 0) + 1
+    def failed(self, key: str, reason: str, screen: int | None = None) -> None:
+        n = self.counts.get(key, (0, "", None))[0]
+        self.counts[key] = (n + 1, reason, screen)
         self.in_a_row += 1
-        self.last_reason = reason
 
     def worked(self) -> None:
         self.in_a_row = 0
@@ -100,3 +106,8 @@ class FailureLog:
     @property
     def give_up(self) -> bool:
         return self.in_a_row >= FAILURES_TO_STOP
+
+
+def screen_key(snapshot: set[str] | None) -> int | None:
+    """A fingerprint of what the screen shows, to tell "the same screen" from "it changed"."""
+    return None if snapshot is None else hash(frozenset(snapshot))
