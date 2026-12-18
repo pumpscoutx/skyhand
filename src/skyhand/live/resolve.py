@@ -105,6 +105,8 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     return s  # uncapped: a better match must still win when both are good
 
 
+STILL_GIVE_UP_S = 0.3  # a target not on a screen that hasn't changed for this long: stop waiting for it
+GROUNDER_TIMEOUT_S = 6.0
 NEAR = re.compile(r"\s+(?:near|next to|beside|by|for|under|below|of)\s+", re.I)
 
 
@@ -294,6 +296,7 @@ class Resolver:
         t0 = time.perf_counter()
         deadline = t0 + wait_s
         cands: list[dict] | None = None
+        still_since, last_sig = t0, None
         while self.ax_query is not None:
             cands = await self.ax_query()
             if cands is None:  # client cannot answer AX queries
@@ -303,22 +306,41 @@ class Resolver:
                 c, s = m
                 self.stats["ax"] += 1
                 return self._found(c, "ax", t0, s)
-            if time.perf_counter() >= deadline:
+            now = time.perf_counter()
+            sig = len(cands), tuple(sorted(str(c.get("title") or "") for c in cands))
+            if sig != last_sig:
+                still_since, last_sig = now, sig
+            # Wait for an element that may be about to appear only while the screen is changing:
+            # on a still screen it isn't coming, and waiting cost up to 1.5 s per miss.
+            if now >= deadline or now - still_since >= STILL_GIVE_UP_S:
                 break
-            await asyncio.sleep(0.25)
-        if cands and self.chooser is not None:
-            c = await self._choose(target, cands)
-            if c is not None:
-                self.stats["ax_choice"] += 1
-                return self._found(c, "ax+choice", t0, 0.8)
+            await asyncio.sleep(0.1)
+        # Not by name: the model choosing from the list and the vision grounder run at once, and
+        # the first good answer wins (one after the other they cost two model calls in a row).
         frame = self.frame()
+        jobs: dict[asyncio.Task, str] = {}
+        if cands and self.chooser is not None:
+            jobs[asyncio.create_task(self._choose(target, cands))] = "choice"
         if self.grounder is not None and frame is not None:
-            try:
-                pt = await asyncio.wait_for(self.grounder.locate(target, frame), 15)
-            except Exception:
-                pt = None
-            if pt:
-                self.stats["grounder"] += 1
-                return Found(pt[0], pt[1], target, f"grounder:{self.grounder.name}", (time.perf_counter() - t0) * 1000, 0.7)
+            jobs[asyncio.create_task(asyncio.wait_for(self.grounder.locate(target, frame), GROUNDER_TIMEOUT_S))] = "grounder"
+        pending = set(jobs)
+        try:
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    try:
+                        r = t.result()
+                    except Exception:
+                        continue
+                    if not r:
+                        continue
+                    if jobs[t] == "choice":
+                        self.stats["ax_choice"] += 1
+                        return self._found(r, "ax+choice", t0, 0.8)
+                    self.stats["grounder"] += 1
+                    return Found(r[0], r[1], target, f"grounder:{self.grounder.name}", (time.perf_counter() - t0) * 1000, 0.7)
+        finally:
+            for t in pending:
+                t.cancel()
         self.stats["miss"] += 1
         return None

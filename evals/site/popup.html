@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Northwind Tools</title>
+<style>body{font-family:system-ui,sans-serif;margin:24px}nav a{margin-right:16px}
+#cookie{position:fixed;left:0;right:0;bottom:0;background:#222;color:#fff;padding:16px;z-index:5}
+#back{position:fixed;inset:0;background:#0007;z-index:10;display:none}
+#modal{position:fixed;top:30%;left:50%;transform:translateX(-50%);background:#fff;padding:24px;z-index:11;display:none;width:340px}</style></head>
+<body><nav><a href="index.html">Home</a><a href="pricing.html">Pricing</a><a href="docs.html">Docs</a></nav>
+<h1>Northwind Tools</h1><p>Tools for teams.</p>
+<div id="cookie">We use cookies to improve your experience. <button onclick="consent('accept')">Accept all</button> <button onclick="consent('reject')">Reject all</button></div>
+<div id="back"></div><div id="modal" role="dialog"><h2>Join our newsletter</h2><p>Get 10% off your first order.</p>
+<input aria-label="Email for newsletter"> <button onclick="sub()">Subscribe</button> <button onclick="closeM()">No thanks</button></div>
+<script>
+function consent(c){fetch('/record',{method:'POST',body:JSON.stringify({page:'popup',consent:c})});cookie.remove();}
+function closeM(){back.remove();modal.remove();}
+function sub(){fetch('/record',{method:'POST',body:JSON.stringify({page:'popup',subscribed:true})});closeM();}
+setTimeout(()=>{back.style.display='block';modal.style.display='block';},400);
+</script></body></html>

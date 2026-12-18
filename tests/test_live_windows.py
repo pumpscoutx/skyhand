@@ -3,6 +3,9 @@ import asyncio
 
 from skyhand.live.agent import LiveAgent, _whole_view
 from skyhand.live.base import LiveEvent
+from skyhand.osinfo import IS_WINDOWS
+
+SELECT_ALL = "press ctrl+a" if IS_WINDOWS else "press cmd+a"
 
 
 class Resolver:
@@ -92,7 +95,7 @@ def test_typing_into_a_dropdown_chooses_with_enter():
     a = LiveAgent(Host(), None, Res(), None)
     r = asyncio.run(a.tool_act(['click @"Day"', "press ctrl+a", 'type "Friday"', 'click @"Name"', 'type "Ada"']))
     assert r["ok"]
-    assert sent == [["click 10 10"], ['type "Friday"', "press enter"], ["click 10 10"], ['type "Ada"']]
+    assert sent == [["click 10 10"], ['type "Friday"', "press enter"], ["click 10 10"], [SELECT_ALL, 'type "Ada"']]
 
 
 def test_an_exact_name_beats_a_longer_one_that_starts_the_same():
@@ -325,3 +328,56 @@ def test_driving_stops_after_the_finish_check_disagrees_twice(monkeypatch):
 
     asyncio.run(go())
     assert not sent and a.drive_stopped == "the finish check disagreed twice"
+
+
+def test_a_page_confirmation_after_a_submit_confirms_without_a_model_call():
+    from skyhand.live.agent import confirmation
+
+    acted = ['type "4" -> press enter (ok) (now shows \'4\')', 'type "19:30" -> press enter (ok) (now shows \'19:30\')',
+             'click @"Book" -> click 322 456 (ok)']
+    req = "Book a table for 4 people on Friday at 7:30 pm"
+    assert confirmation(acted, "Book a table\nBooked: 4 guests, Friday 19:30.", req)
+    assert not confirmation(acted, "Booked: 2 guests, Thursday 18:00.", req)  # not what was entered: ask the judge
+    assert not confirmation(acted, "Booked: 4 guests.\nError: name is required", req)
+    assert not confirmation(acted[:-1], "Booked: 4 guests, Friday 19:30.", req)  # no submit last
+    assert confirmation(['click @"Place order" -> ok'], "Order placed. Thank you, Ada Lovelace!", "buy headphones")
+
+
+def test_typing_after_clicking_a_field_replaces_its_text():
+    a, sent = _act_agent("book a table under Ada", {})
+    asyncio.run(a.tool_act(['click @"Name"', 'type "Ada"']))
+    flat = [l for batch in sent for l in batch]
+    assert flat[1] in ("press ctrl+a", "press cmd+a") and flat[2] == 'type "Ada"'
+    sent.clear()
+    asyncio.run(a.tool_act(['click @"Notes"', "press ctrl+a", 'type "x"']))
+    assert [l for b in sent for l in b].count("press ctrl+a") + [l for b in sent for l in b].count("press cmd+a") == 1
+
+
+def test_the_same_batch_right_after_it_worked_is_refused():
+    a, _ = _act_agent("buy the cheapest headphones", {})
+    a._last_batch = (['click @"Add to cart near Pulse Mini"'], 0.0, "The screen now shows AXButton 'Cart (1)'.")
+    r = asyncio.run(a.tool_act(['click @"Add to cart near Pulse Mini"']))
+    assert not r["ok"] and "already done" in r["error"]
+    a.request = "add two of them to the cart"
+    assert asyncio.run(a.tool_act(['click @"Add to cart near Pulse Mini"']))["ok"]
+
+
+def test_pop_ups_have_a_safe_way_out_and_requests_about_them_are_left_alone():
+    from skyhand.live.agent import blocker
+
+    els = [{"role": "AXStaticText", "title": "We use cookies to improve your experience", "x": 0, "y": 0, "w": 300, "h": 20},
+           {"role": "AXButton", "title": "Accept all", "x": 0, "y": 40, "w": 80, "h": 20},
+           {"role": "AXButton", "title": "Reject all", "x": 100, "y": 40, "w": 80, "h": 20}]
+    screen = " ".join(e["title"] for e in els)
+    assert blocker(els, screen, "open the pricing page")["title"] == "Reject all"  # never Accept
+    assert blocker(els, screen, "accept the cookies") is None
+    news = [{"role": "AXStaticText", "title": "Join our newsletter", "x": 0, "y": 0, "w": 200, "h": 20},
+            {"role": "AXButton", "title": "No thanks", "x": 0, "y": 40, "w": 80, "h": 20}]
+    assert blocker(news, "Join our newsletter No thanks", "open docs")["title"] == "No thanks"
+    assert blocker([{"role": "AXButton", "title": "Skip", "x": 0, "y": 0, "w": 9, "h": 9}], "Skip", "open docs") is None
+
+
+def test_a_choice_like_the_cheapest_is_never_confirmed_by_the_page_alone():
+    from skyhand.live.agent import confirmation
+
+    assert not confirmation(['click @"Place order" -> ok'], "Order placed. Thank you, Ada!", "buy the cheapest headphones")

@@ -120,7 +120,7 @@ class Config:
     partial_every_s: float = 1.0
 
     # live mode (README: Live mode)
-    live_provider: str = "gemini-live:gemini-4-live"
+    live_provider: str = "gemini-live:gemini-3.8-live"  # fastest and cheapest in evals/fast_bench.py (Dec 2026)
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
     # How sharp the screen video is for the live model: low can't read ordinary page text.

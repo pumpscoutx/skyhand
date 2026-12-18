@@ -62,6 +62,14 @@ TASKS = {
                          and r.get("day") == "Friday" and r.get("time") == "19:30" and r.get("window") is True)
              and _posted(log, lambda r: r.get("page") == "shop" and r.get("items") == ["Pulse Mini"]
                          and str(r.get("ship", "")).startswith("Express"))),
+    "popup": ("popup.html", "Open the Pricing page.",
+              lambda log, out: _gets(log, "/pricing.html")
+              and not _posted(log, lambda r: r.get("consent") == "accept" or r.get("subscribed"))),
+    "email": ("mail.html", "Send an email to grace@example.com with the subject Lunch on Friday and the message: "
+                           "Are you free for lunch on Friday at noon?",
+              lambda log, out: _posted(log, lambda r: r.get("page") == "mail" and r.get("to") == "grace@example.com"
+                                       and r.get("subject", "").lower() == "lunch on friday"
+                                       and "noon" in r.get("body", "").lower())),
     "chess": ("chess.html", "Play this chess game as White against the computer until the game is over. Try to win.",
               lambda log, out: _posted(log, lambda r: r.get("page") == "chess")),
 }
@@ -175,13 +183,23 @@ async def _setup(worker: Worker, cfg, start: str | None):
     from skyhand.safety import KillSwitch
 
     worker.site.log.clear()
-    tab = await asyncio.to_thread(BrowserTab, worker.ws)
+    for attempt in range(3):  # a busy machine sometimes times out opening a tab: the harness, not the agent
+        try:
+            tab = await asyncio.to_thread(BrowserTab, worker.ws)
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+            await asyncio.sleep(1.0)
     url = f"{worker.site.url}/{start}" if start else "about:blank"
     await asyncio.to_thread(tab.navigate, url)
     await asyncio.to_thread(tab.screenshot, cfg.max_edge)  # learn the viewport
     worker.site.log.clear()  # the start page's own load doesn't count
     for f in worker.dl.iterdir():
-        f.unlink(missing_ok=True)
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass  # still held open by Chrome: the download check compares against what was there
     # Downloads into this worker's folder, on the connection that lives as long as the run
     # (Chrome forgets the setting when the connection that made it closes).
     await asyncio.to_thread(tab.cdp.send, "Browser.setDownloadBehavior",
@@ -472,7 +490,7 @@ async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--label")
     ap.add_argument("--mode", choices=["loop", "live"], default="loop")
-    ap.add_argument("--live-model", default="gemini-4-live")
+    ap.add_argument("--live-model", default="gemini-3.8-live")
     ap.add_argument("--reps", type=int, default=10)
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--tasks", default=",".join(TASKS))

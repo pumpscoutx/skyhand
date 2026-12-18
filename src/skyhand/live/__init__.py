@@ -14,7 +14,7 @@ __all__ = [
     "Found", "ProviderGrounder", "Resolver", "match_ax", "make_backend", "DEFAULT_LIVE",
 ]
 
-DEFAULT_LIVE = "gemini-live:gemini-4-live"
+DEFAULT_LIVE = "gemini-live:gemini-3.8-live"
 LIVE_VENDORS = {
     "gemini-live": "gemini",
     "gemini": "gemini",

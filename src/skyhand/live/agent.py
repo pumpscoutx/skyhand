@@ -28,7 +28,7 @@ from ..decide.base import Question
 from ..osinfo import IS_WINDOWS
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
-from .resolve import Found, Resolver
+from .resolve import TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
@@ -42,7 +42,7 @@ Tools:
   To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. To go to an address in a browser: press cmd+l, type the address, press enter. The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page).
   Describe targets with the words shown on screen (their language), never in another language.
 - find(target): check whether an element exists and where; returns a ref like t1.
-- read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name) and to find the words to target; never guess text you can't read.
+- read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name), or when you can't see the target; never guess text you can't read. When the frame already shows what to click, act at once: every extra call costs a second.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
 - Several controls with the same name (an "Add to cart" on every product): name the one you mean by the text beside it, click @"Add to cart near Pulse Mini".
@@ -133,14 +133,70 @@ class LiveMetrics:
 
 
 FINISH_THRESHOLD = 0.7
+CHANGE_WAIT_S = 0.3
+REPEAT_GUARD_S = 10.0  # the same action batch again this soon after it worked: refused
+MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d+ (?:of|copies|times|items))\b", re.I)  # after acting, how long to wait for the screen to show any change
 # Driving a request to the end: when the model goes quiet with the request not confirmed done,
 # Skyhand restates it with the progress so far and asks for the next step (a realtime session
 # compresses its oldest turns away, request included, so a long task is otherwise forgotten).
-DRIVE_QUIET_S = 1.5  # quiet this long, nothing running: ask for the next step
+DRIVE_QUIET_S = 0.8  # quiet this long, nothing running: ask for the next step
 DRIVE_MAX_STEPS = 120
 DRIVE_MAX_S = 20 * 60
 MAX_FINISH_REJECTIONS = 2  # finish said not_done this often: stop rather than redo (a second order, a second booking)
 STOP_WORDS = re.compile(r"^\s*(stop|cancel|wait|hold on|pause|never ?mind|that'?s (?:it|all|enough))\b", re.I)
+
+
+SUBMIT = re.compile(r"\b(book|submit|send|place order|order|pay|buy|confirm|save|sign up|register|checkout|"
+                    r"check out|reserve|apply|post|publish|finish|complete)\b", re.I)
+SUCCESS = re.compile(r"\b(booked|confirmed|thank you|thanks|order placed|placed|success(?:ful(?:ly)?)?|submitted|"
+                     r"received|saved|sent|reserved|registered|published|completed?)\b", re.I)
+FAILURE = re.compile(r"\b(error|failed|invalid|required|try again|not (?:available|valid)|declined|problem)\b", re.I)
+
+
+CHOOSING = re.compile(r"\b(cheapest|least expensive|lowest|highest|most|least|best|top|newest|latest|oldest|"
+                      r"biggest|smallest|largest|fastest|closest|nearest|first|last|only)\b", re.I)
+
+
+def confirmation(acted: list[str], screen: str, request: str) -> bool:
+    """The last action was a submit, the screen now confirms success, nothing says it failed, and
+    every number in the confirmation is one the user asked for or the actions entered."""
+    if not acted or not screen or CHOOSING.search(request):
+        return False  # "the cheapest", "the newest": a confirmation can't show the right item was chosen
+    last = acted[-1].split(" -> ", 1)[0]
+    m = re.search(r'@"([^"]+)"', last)
+    if not (last.startswith("click") and m and SUBMIT.search(m.group(1))):
+        return False
+    lines = [l for l in screen.splitlines() if SUCCESS.search(l) and not l.lower().startswith("page address")]
+    if not lines or FAILURE.search(screen):
+        return False
+    clicks = [a.split(" -> ", 1)[0] for a in acted if a.startswith("click")]
+    if sum(c == last for c in clicks) > 1 or len(set(clicks)) < len(clicks) - 6:
+        return False  # the same submit twice, or many repeated clicks: let the judge look
+    known = request + " " + " ".join(acted)
+    return all(on_screen(v, known) for l in lines for v in values(l))
+
+
+COOKIE_CONTEXT = re.compile(r"\b(cookies?|consent|privacy|tracking|gdpr)\b", re.I)
+COOKIE_DECLINE = re.compile(r"^\s*(reject(?: all)?(?: cookies)?|decline(?: all)?(?: cookies)?|refuse(?: all)?|deny(?: all)?|"
+                            r"(?:use |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|"
+                            r"continue without accepting|do not consent|manage options? ?- ?reject)\s*$", re.I)
+PROMPT_CONTEXT = re.compile(r"\b(newsletter|subscribe|sign ?up|notifications?|install|download (?:the|our) app|"
+                            r"get the app|join|offer|discount)\b", re.I)
+PROMPT_DISMISS = re.compile(r"^\s*(no,? thanks?(?: you)?|not now|maybe later|skip(?: for now)?|no thank you|later)\s*$", re.I)
+
+
+def blocker(els: list[dict], screen: str, request: str) -> dict | None:
+    """A pop-up in the way that has a safe way out: a cookie banner's privacy-friendly choice, or
+    a sign-up/app/notification prompt's "No thanks". None when the request is about it."""
+    for e in els:
+        if e.get("role") not in ("AXButton", "AXLink") or e.get("w", 0) <= 0:
+            continue
+        name = str(e.get("title") or e.get("label") or "")
+        if COOKIE_DECLINE.match(name) and COOKIE_CONTEXT.search(screen) and not COOKIE_CONTEXT.search(request):
+            return {**e, "why": f"cookie banner ({name})"}
+        if PROMPT_DISMISS.match(name) and PROMPT_CONTEXT.search(screen) and not PROMPT_CONTEXT.search(request):
+            return {**e, "why": f"pop-up ({name})"}
+    return None
 
 
 def _same_choice(want: str, shown: str) -> bool:
@@ -523,7 +579,17 @@ class LiveAgent:
         done: list[str] = []
         picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
         dropdown = None  # the dropdown that click opened
+        editing = selected = False  # a text field was just clicked / its text selected
         in_address_bar = False  # the browser's address bar has the keyboard
+        now = self.s.clock.now()
+        last = getattr(self, "_last_batch", None)
+        if (last and last[0] == lines and now - last[1] < REPEAT_GUARD_S and last[2]
+                and not MORE_THAN_ONCE.search(self.request or self.user_text)):
+            # The model acted on a frame from before its last action showed: the same batch again,
+            # seconds after it visibly worked, would buy a second item or submit twice.
+            return {"ok": False, "error": f"already done a moment ago and it worked ({last[2][:160]}). "
+                    "Not repeating it: look at the newest frame and do the next step."}
+        cleared = await self._clear_blocker(lines)
         before = await self._snapshot()
         async with self.act_lock:
             for line in lines[:12]:
@@ -548,6 +614,17 @@ class LiveAgent:
                 batch = [resolved]
                 if picking and verb == "type":
                     batch.append("press enter")
+                if verb == "type" and editing and not selected:
+                    # Typing into a field Skyhand just clicked replaces what it held: a repeated
+                    # batch must not turn "Ada" into "AdaAda".
+                    batch.insert(0, "press cmd+a" if not IS_WINDOWS else "press ctrl+a")
+                if verb == "click":
+                    editing = self._last_found is not None and self._last_found.role in TEXT_ROLES
+                    selected = False
+                elif verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
+                    selected = True
+                elif verb == "type":
+                    editing = False
                 picking = verb == "click" and self._last_found is not None and self._last_found.role in DROPDOWN_ROLES
                 option = picking and option_aimed_at(line, self._last_found.label)
                 if option:  # click @"Friday" landed on the Day dropdown: choose Friday in it
@@ -572,11 +649,41 @@ class LiveAgent:
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
         res = {"ok": True, "done": done, "note": "the screen changed: call read() before you answer from it"}
+        if cleared:
+            res["dismissed"] = cleared
         changed = await self._what_changed(before)
         if changed:
             res["changed"] = changed
             self._changes.append(changed)
+        worked = changed if changed and not changed.startswith("Nothing") else ""
+        self._last_batch = (list(lines), self.s.clock.now(), worked)
         return res
+
+    async def _clear_blocker(self, lines: list[str]) -> str:
+        """Close a pop-up that is in the way before acting, in milliseconds and with no model
+        call: the privacy-friendly choice on a cookie banner, "No thanks" on a sign-up prompt."""
+        query = getattr(self.resolver, "ax_query", None)
+        if query is None or not hasattr(self.s, "live_act"):
+            return ""
+        try:
+            els = await query()
+        except Exception:
+            return ""
+        if not els:
+            return ""
+        screen = " ".join(str(e.get("title") or "") for e in els)
+        b = blocker(els, screen, self.request or self.user_text)
+        done = getattr(self, "_dismissed", set())
+        if b is None or b["why"] in done or any(str(b.get("title")) in l for l in lines):
+            return ""
+        done.add(b["why"])
+        self._dismissed = done
+        x, y = int(b["x"] + b["w"] / 2), int(b["y"] + b["h"] / 2)
+        async with self.act_lock:
+            await self.s.live_act([f"click {x} {y}"])
+        self.trace.append({"t": round(self.s.clock.now(), 3), "dismissed": b["why"]})
+        await asyncio.sleep(0.15)  # let it close before the model's own actions
+        return f"Skyhand closed a {b['why']} first."
 
     async def _snapshot(self) -> set[str] | None:
         query = getattr(self.resolver, "ax_query", None)
@@ -594,13 +701,17 @@ class LiveAgent:
         "nothing changed" tells the model a move didn't work before it builds on it."""
         if before is None or self.last_act_t is None:
             return ""
-        ring = self.s.ring
-        try:  # the first change after the action, then a moment for it to finish drawing
-            await ring.wait_for(lambda f: f.t > self.last_act_t + 0.05, timeout=0.6)
-        except Exception:
-            pass
-        await asyncio.sleep(0.15)
+        # Element reads are cheap (milliseconds): poll them, answer as soon as something differs
+        # (plus a beat for it to finish drawing), and give up after CHANGE_WAIT_S if nothing does.
+        # Waiting for a new screenshot instead cost 0.3-0.8 s on every action.
+        end = time.monotonic() + CHANGE_WAIT_S
         after = await self._snapshot()
+        while after is not None and after == before and time.monotonic() < end:
+            await asyncio.sleep(0.04)
+            after = await self._snapshot()
+        if after is not None and after != before:
+            await asyncio.sleep(0.06)
+            after = await self._snapshot() or after
         if after is None:
             return ""
         new, gone = sorted(after - before), sorted(before - after)
@@ -664,6 +775,7 @@ class LiveAgent:
         self.outcome = None
         self.acted = []
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
+        self._dismissed = set()
         self.driving, self.drive_steps, self.drive_stopped = bool(request.strip()), 0, ""
         self.finish_rejections = 0
         self._drive_t0 = self.s.clock.now()
@@ -744,10 +856,17 @@ class LiveAgent:
         evidence = ""
         if downloaded and not problems:
             summary = f"{summary} (downloaded: {', '.join(sorted(downloaded)[:3])})".strip()
+        elif not problems and confirmation(self.acted, fresh.get("text") or "", request):
+            # A submit, then a success message whose numbers all match what was entered: confirmed
+            # without a model call (~1 s saved, and no false "not done" on a plain confirmation).
+            p = 1.0
+            summary = f"{summary} (confirmed by the page's own confirmation)".strip()
         elif not problems and self.decider is not None:
             if self.last_act_t is not None:  # judge a screenshot taken after the last action, not before it
                 await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
-            frame = self.s.ring.newest()
+            # With the screen's text at hand the judge reads it: a screenshot added made it doubt
+            # plain confirmations (0.3 against 0.85 for the same evidence) and costs time.
+            frame = None if (fresh.get("text") or "").strip() else self.s.ring.newest()
             q = Question(name="step_done", kind="predicate",
                          instructions="Was the request completed? Use the latest screenshot, the screen text and the "
                                       "list of actions carried out as evidence.")
@@ -757,6 +876,9 @@ class LiveAgent:
                     + f"\nActions Skyhand actually carried out, in order (with the values they produced):\n{acted}"
                     + "\nJudge from the final screen together with these actions: fields filled earlier may no longer be "
                       "visible after a submit."
+                    + (f"\nWhat the screen showed earlier (to check the choice the request asks for):\n"
+                       f"{chr(10).join(l for l in self.seen_text.splitlines() if VALUE.search(l))[-1500:]}"
+                       if CHOOSING.search(request) else "")
                     + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}")
             evidence = text
             try:

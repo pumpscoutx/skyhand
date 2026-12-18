@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Mail</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;display:flex;height:100vh}
+nav{width:180px;background:#f1f3f4;padding:16px}main{flex:1;padding:16px}
+button{padding:8px 14px}#compose{display:none;position:fixed;right:24px;bottom:0;width:460px;background:#fff;border:1px solid #ccc;box-shadow:0 4px 16px #0003;padding:12px}
+#compose input,#compose textarea{width:100%;box-sizing:border-box;margin:4px 0;padding:6px}#compose textarea{height:140px}
+.row{padding:10px;border-bottom:1px solid #eee}</style></head><body>
+<nav><button id="new" onclick="openC()">Compose</button><p>Inbox</p><p>Sent (<span id="n">0</span>)</p></nav>
+<main><h2>Inbox</h2><div class="row"><b>Grace Hopper</b> — Meeting moved to Thursday 3 pm</div><div class="row"><b>Alan Turing</b> — Draft of the paper</div>
+<p id="toast" role="status"></p></main>
+<div id="compose" role="dialog" aria-label="New message"><b>New message</b>
+<label>To <input id="to" aria-label="To"></label><label>Subject <input id="subject" aria-label="Subject"></label>
+<label>Message <textarea id="body" aria-label="Message body"></textarea></label><button onclick="send()">Send</button> <button onclick="closeC()">Discard</button></div>
+<script>
+function openC(){compose.style.display='block';to.focus();}
+function closeC(){compose.style.display='none';}
+async function send(){if(!to.value.includes('@')){toast.textContent='Error: please enter a valid recipient.';return;}
+await fetch('/record',{method:'POST',body:JSON.stringify({page:'mail',to:to.value,subject:subject.value,body:body.value})});
+n.textContent=+n.textContent+1;closeC();toast.textContent='Message sent to '+to.value+'.';to.value=subject.value=body.value='';}
+</script></body></html>
