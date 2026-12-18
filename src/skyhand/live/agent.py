@@ -28,7 +28,7 @@ from ..decide.base import Question
 from ..osinfo import IS_WINDOWS
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
-from . import policy
+from . import policy, shortcuts
 from .resolve import TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
@@ -479,8 +479,12 @@ class LiveAgent:
             self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
             if ev.final and STOP_WORDS.search(self.user_text):
                 self.stop_driving("the user said stop")
-            elif ev.final and len(self.user_text.split()) >= 3:
+            elif ev.final and len(self.user_text.split()) >= 2:
                 self.begin(self.user_text)  # a spoken request: drive it to the end
+                if shortcuts.plan(self.user_text):
+                    t = asyncio.create_task(self._voice_shortcut(self.user_text))
+                    self.tasks.add(t)
+                    t.add_done_callback(self.tasks.discard)
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
@@ -590,6 +594,9 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         if not lines:
             return {"ok": False, "error": "no lines"}
+        if getattr(self, "_shortcut_busy", False):
+            return {"ok": False, "error": "Skyhand is doing this request directly right now (it takes about a second): "
+                    "wait for its note, then carry on from what it says."}
         failures = getattr(self, "failures", None) or policy.FailureLog()
         self.failures = failures
         key = policy.batch_key(lines)
@@ -859,6 +866,9 @@ class LiveAgent:
         at once instead of spending a round trip on read()."""
         self.begin(request)
         text = request
+        did = await self._run_shortcut(request)
+        if did:
+            text += f"\n\n[Skyhand note] {did}"
         try:
             now = await self.tool_read(SCREEN_IN_RESULT)
         except Exception:
@@ -866,6 +876,52 @@ class LiveAgent:
         if now.get("ok") and now.get("text"):
             text += f"\n\n[Screen text now, top to bottom]\n{now['text']}"
         await self.backend.send_text(text)
+
+    async def _run_shortcut(self, request: str) -> str:
+        """Do a common request directly (shortcuts.py): open the address, then the one action it
+        needs, with the usual checks. Returns what was done for the model, or "" to leave it all
+        to the model."""
+        sc = shortcuts.plan(request)
+        opener = getattr(self.s, "open_url", None)
+        if sc is None or opener is None:
+            return ""
+        t0 = self.s.clock.now()
+        self._shortcut_busy = True
+        try:
+            try:
+                await opener(sc.url)
+            except Exception as exc:
+                return ""  # the model does it the usual way
+            self.acted.append(f"open {sc.url.split('?')[0]} -> ok")
+            await self.s.emit("note", text=sc.did)
+            for line in sc.then:  # the page is still loading: its button appears within a few seconds
+                end = self.s.clock.now() + 10.0
+                while True:
+                    res = await self._act([line])
+                    err = str(res.get("error", ""))
+                    if res.get("ok") or "could not find" not in err or self.s.clock.now() > end:
+                        break
+                    await asyncio.sleep(0.25)
+                if not res.get("ok"):
+                    return f"{sc.did}, but {line} didn't work ({err[:160]}). Carry on from the screen."
+            self.trace.append({"t": round(self.s.clock.now(), 3), "shortcut": sc.url.split("?")[0],
+                               "ms": round(1000 * (self.s.clock.now() - t0))})
+            if not sc.complete:
+                return f"{sc.did}. Carry on from here to do the rest of the request."
+            if sc.then:
+                fin = await self.tool_finish(summary=sc.did)
+                if fin.get("status") != "confirmed":
+                    return f"{sc.did} and clicked {sc.then[-1].split('@', 1)[-1]}, but it isn't confirmed on screen yet: check it."
+                return f"{sc.did} and sent it; the page confirms it. Don't act: tell the user it's done in a few words."
+            self.stop_driving("done directly")
+            return f"{sc.did}. That was the whole request: don't act, just tell the user in a few words."
+        finally:
+            self._shortcut_busy = False
+
+    async def _voice_shortcut(self, request: str) -> None:
+        did = await self._run_shortcut(request)
+        if did:
+            await self.backend.send_text(f"[Skyhand note] {did}")
 
     def begin(self, request: str) -> None:
         """A new request: what finish checks against, and the state it compares with."""

@@ -69,6 +69,11 @@ TASKS = {
               lambda log, out: _posted(log, lambda r: r.get("page") == "compose" and r.get("to") == ["grace@example.com"]
                                        and "this is sky" in r.get("body", "").lower())
               and not _posted(log, lambda r: r.get("discarded"))),
+    "yt": ("index.html", "Search YouTube for lofi hip hop.",
+           lambda log, out: "youtube.com/results?search_query=lofi" in out.get("address", "")),
+    "wiki": ("index.html", "Open Wikipedia.", lambda log, out: "wikipedia.org" in out.get("address", "")),
+    "gsearch": ("index.html", "Google best banana bread recipe.",
+                lambda log, out: "google.com/search" in out.get("address", "") and "banana" in out.get("address", "")),
     "email": ("mail.html", "Send an email to grace@example.com with the subject Lunch on Friday and the message: "
                            "Are you free for lunch on Friday at noon?",
               lambda log, out: _posted(log, lambda r: r.get("page") == "mail" and r.get("to") == "grace@example.com"
@@ -332,8 +337,12 @@ async def run_live(worker: Worker, cfg, name: str, model: str) -> dict:
         summary = agent.summary()
         outcome = agent.outcome
         trace = [{k: v for k, v in e.items() if k != "t"} for e in agent.trace][-40:]
+        try:
+            address = await asyncio.to_thread(tab.url)
+        except Exception:
+            address = ""
     except Exception as exc:
-        calls, first_action, trace = [], None, []
+        calls, first_action, trace, address = [], None, [], ""
         outcome = {"status": "error", "problems": [f"{type(exc).__name__}: {exc}"[:200]]}
     finally:
         await agent.close()
@@ -342,7 +351,7 @@ async def run_live(worker: Worker, cfg, name: str, model: str) -> dict:
         tab.close()
     await asyncio.sleep(0.3)
     said = said + host.shown
-    out = {"summary": " ".join(said), "said": said}
+    out = {"summary": " ".join(said), "said": said, "address": address}
     return {"task": name, "success": bool(ok(worker.site.log, out)), "status": (outcome or {}).get("status", "no_finish"),
             "total_s": round(total, 2), "summary": out["summary"][:200], "said": said[-2:],
             "received": [e for e in worker.site.log if "get" not in e][-2:], "first_action_s": first_action,
@@ -380,6 +389,9 @@ class BrowserLiveHost:
     can_delegate = False
     prompt_note = ('This is a browser tab with no address bar: to open an address, use act with '
                    'goto "https://..." (goto "back" goes back).')
+
+    async def open_url(self, url):
+        await asyncio.to_thread(self.tab.navigate, url)
 
     def __init__(self, tab, clock, capturer, executor, killswitch, decider, cfg, download_dirs):
         from skyhand.brain import Brain, BrainConfig
@@ -493,12 +505,17 @@ async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--label")
     ap.add_argument("--mode", choices=["loop", "live"], default="loop")
+    ap.add_argument("--no-shortcuts", action="store_true", help="leave every request to the model")
     ap.add_argument("--live-model", default="gemini-3.8-live")
     ap.add_argument("--reps", type=int, default=10)
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--tasks", default=",".join(TASKS))
     ap.add_argument("--report", action="store_true")
     a = ap.parse_args()
+    if a.no_shortcuts:
+        import skyhand.live.shortcuts as _sc
+
+        _sc.plan = lambda text: None
     if a.report:
         report()
         return 0

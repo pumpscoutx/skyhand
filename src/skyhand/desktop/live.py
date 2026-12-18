@@ -120,6 +120,15 @@ class WindowsLiveHost:
         if self.on_audio is not None:
             self.on_audio(data)
 
+    async def open_url(self, url: str) -> None:
+        """Open an address in the default browser (a new tab, brought to the front)."""
+        import webbrowser
+
+        if self.killswitch.stopped:
+            raise RuntimeError("stopped (Esc pressed twice)")
+        if not await asyncio.to_thread(webbrowser.open, url, 2):
+            raise RuntimeError("no browser opened it")
+
     async def live_act(self, lines: list[str]) -> list[str]:
         from ..clock import ActionTiming
         from ..commands import Command, parse_line
