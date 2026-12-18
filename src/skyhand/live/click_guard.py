@@ -1,0 +1,243 @@
+"""Strict click targeting: no ambiguous resolves, no surprise navigation, verify hits."""
+from __future__ import annotations
+
+import re
+
+from .resolve import _centre, candidate_text, match_ax, score_candidate, words
+
+CLICK_MIN_SCORE = 0.72
+CLICK_AMBIGUITY_GAP = 0.12
+CLICK_HIT_SLACK_PX = 14
+GROUNDER_MIN_SCORE = 0.78
+
+NEW_TAB_KEYS = {"ctrl+t", "cmd+t"}
+FORBIDDEN_UNLESS_ASKED = NEW_TAB_KEYS | {"ctrl+n", "cmd+n"}
+
+
+def match_ax_strict(target: str, candidates: list[dict]) -> tuple[dict, float] | None:
+    """Like match_ax, but refuse weak or ambiguous matches (two good targets)."""
+    from .click_target import pick_for_click
+
+    m = pick_for_click(target, candidates, strict=True)
+    if m and m[1] < CLICK_MIN_SCORE:
+        m = None
+    if not m:
+        m = match_ax(target, candidates, threshold=CLICK_MIN_SCORE)
+    if not m:
+        return None
+    best_c, best_s = m
+    toks = words(target)
+    content = [t for t in toks if t not in {"the", "a", "an", "click", "tap", "press", "button", "link"}]
+    scored: list[tuple[float, dict]] = []
+    for c in candidates:
+        s = score_candidate(content, None, c)
+        if s >= CLICK_MIN_SCORE:
+            scored.append((s, c))
+    if len(scored) < 2:
+        return m
+    scored.sort(key=lambda sc: sc[0], reverse=True)
+    s0, c0 = scored[0]
+    s1, c1 = scored[1]
+    if s1 < CLICK_MIN_SCORE or s0 - s1 >= CLICK_AMBIGUITY_GAP:
+        return m
+    p0 = (round(c0.get("x", 0) / 16), round(c0.get("y", 0) / 16))
+    p1 = (round(c1.get("x", 0) / 16), round(c1.get("y", 0) / 16))
+    if p0 != p1:
+        from .click_target import _area, _inside_element, detect_foreground_modal, wants_icon
+
+        modal = detect_foreground_modal(candidates)
+        if modal and (_inside_element(c0, modal) ^ _inside_element(c1, modal)):
+            return (c0, s0) if _inside_element(c0, modal) else (c1, s1)
+        from .click_target import primary_action, score_action_button
+
+        act = primary_action(target)
+        if act:
+            sa0, sa1 = score_action_button(act, c0), score_action_button(act, c1)
+            if sa0 >= 0.85 and sa1 < 0.5:
+                return c0, s0
+            if sa1 >= 0.85 and sa0 < 0.5:
+                return c1, s1
+        if wants_icon(target):
+            pick = min((c0, c1), key=_area)
+            return (pick, s0 if pick is c0 else s1)
+        return None
+    return m
+
+
+def element_at_point(candidates: list[dict], x: int, y: int) -> dict | None:
+    """Smallest interactive element under (x, y)."""
+    from .click_target import BUTTON_ROLES, TEXT_ROLES, _ACTIONABLE, _area
+
+    hits: list[tuple[int, dict]] = []
+    for c in candidates:
+        bx, by = c.get("x", 0), c.get("y", 0)
+        w, h = c.get("w", 0), c.get("h", 0)
+        if w <= 0 or h <= 0:
+            continue
+        slack = CLICK_HIT_SLACK_PX
+        if not (bx - slack <= x <= bx + w + slack and by - slack <= y <= by + h + slack):
+            continue
+        if c.get("role") not in _ACTIONABLE | TEXT_ROLES | BUTTON_ROLES:
+            continue
+        hits.append((_area(c), c))
+    if not hits:
+        return None
+    hits.sort(key=lambda t: t[0])
+    return hits[0][1]
+
+
+def affirm_grounder_point(
+    target: str, x: int, y: int, candidates: list[dict], *, request: str = "",
+) -> tuple[dict, float] | None:
+    """Vision proposed a point: only accept if AX names a matching control there."""
+    pool = [c for c in candidates if c.get("w", 0) and c.get("h", 0)]
+    at = element_at_point(pool, x, y)
+    if at is None:
+        return None
+    from .click_target import click_blocked_for_target, is_toolbar_control, pick_for_click, primary_action, score_action_button
+
+    if click_blocked_for_target(target, at, request=request):
+        return None
+    act = primary_action(target)
+    if act and is_toolbar_control(at):
+        if score_action_button(act, at) < 0.85:
+            return None
+    local = [c for c in pool if element_at_point([c], x, y) is c or c is at]
+    m = match_ax_strict(target, local) or pick_for_click(target, local, strict=True)
+    if not m or m[1] < CLICK_MIN_SCORE:
+        m = pick_for_click(target, [at], strict=True)
+    if not m or m[1] < CLICK_MIN_SCORE:
+        return None
+    if click_blocked_for_target(target, m[0], request=request):
+        return None
+    return m
+
+
+def validate_resolved_click(
+    desc: str,
+    found,
+    candidates: list[dict],
+    request: str,
+) -> str:
+    """Return a reason to refuse acting on this resolve, or "" if OK."""
+    from .click_target import (
+        EDITABLE_ROLES,
+        click_blocked_for_target,
+        is_toolbar_control,
+        pick_for_click,
+        primary_action,
+        score_action_button,
+        typing_intent,
+    )
+
+    why = forbid_click(desc, request)
+    if why:
+        return why
+    at = element_at_point(candidates, found.x, found.y) if candidates else None
+    el = at
+    if el is not None and click_blocked_for_target(desc, el, request=request):
+        name = candidate_text(el)
+        return (
+            f"blocked {name!r}: that is app chrome, not what you asked for. "
+            'Use @"chat input" / @"message field" for typing, or name the exact button.'
+        )
+    if typing_intent(desc, request) and el is not None and el.get("role") not in EDITABLE_ROLES:
+        if el.get("role") in ("AXButton", "AXComboBox", "AXMenuButton", "AXPopUpButton", "AXLink"):
+            return (
+                f"blocked {candidate_text(el)!r}: use the multiline message field "
+                '(e.g. click @"message field"), not menus or New Chat.'
+            )
+    act = primary_action(desc)
+    if act and el is not None and is_toolbar_control(el):
+        if score_action_button(act, el) < 0.85:
+            return (
+                f"that control looks like {candidate_text(el)!r}, not {act}. "
+                "Add post context: click @\"Reply under this post\" or @\"Reply near [unique words]\"."
+            )
+    if found.via.startswith("grounder"):
+        if found.score < GROUNDER_MIN_SCORE:
+            return "vision match was too weak; read() and use the exact accessibility name with @\"…\"."
+        if candidates and affirm_grounder_point(desc, found.x, found.y, candidates, request=request) is None:
+            return "vision pointed at the wrong control; read() and click @\"…\" using the on-screen name."
+    elif found.score < CLICK_MIN_SCORE:
+        return "match score too low — be more specific (near …, second …, exact label)."
+    if candidates and el is not None:
+        check = pick_for_click(desc, [el], strict=True)
+        if not check or check[1] < 0.55:
+            toks = set(words(desc))
+            name = set(words(candidate_text(el)))
+            if toks and name and not (toks & name) and not any(t in candidate_text(el).casefold() for t in toks if len(t) > 3):
+                return f"resolved to {candidate_text(el)!r}, which does not match {desc!r}; use the exact name from read()."
+    return ""
+
+
+def hit_at_point(candidates: list[dict], x: int, y: int, label: str) -> bool:
+    """After a click, an interactive element at (x,y) should match the intended label."""
+    from .click_target import primary_action, score_action_button
+
+    want = {w for w in words(label) if len(w) > 1}
+    if not want:
+        want = {w for w in words(label)}
+    at = element_at_point(candidates, x, y)
+    if at is not None:
+        name = set(words(candidate_text(at)))
+        if want & name:
+            return True
+        act = primary_action(label)
+        if act and score_action_button(act, at) >= 0.85:
+            return True
+    for c in candidates:
+        cx, cy = _centre(c)
+        hw = max(c.get("w", 0) / 2, 4) + CLICK_HIT_SLACK_PX
+        hh = max(c.get("h", 0) / 2, 4) + CLICK_HIT_SLACK_PX
+        if abs(cx - x) > hw or abs(cy - y) > hh:
+            continue
+        name = set(words(candidate_text(c)))
+        if want & name:
+            return True
+        hint = str(c.get("context_hint") or "").lower()
+        if hint and want and any(w in hint for w in want):
+            return True
+        if any(any(w.startswith(n) or n.startswith(w) for n in name) for w in want if len(w) > 2):
+            return True
+        # Tab × and unnamed chrome buttons: point is inside a small button on the target.
+        if c.get("role") in ("AXButton", "AXMenuButton") and c.get("w", 99) <= 52 and c.get("h", 99) <= 52:
+            if _centre(c) == (x, y) or _inside_hit(c, x, y):
+                return True
+    return False
+
+
+def _inside_hit(c: dict, x: int, y: int) -> bool:
+    bx, by = c.get("x", 0), c.get("y", 0)
+    return bx <= x <= bx + c.get("w", 0) and by <= y <= by + c.get("h", 0)
+
+
+def forbid_click(desc: str, request: str) -> str:
+    """Block resolving a click to navigation chrome the user did not ask for."""
+    from .click_target import NEW_CHAT_HINT, wants_message_field
+
+    low = (desc or "").casefold()
+    req = (request or "").casefold()
+    if wants_message_field(desc) or re.search(r"\btype\b.{0,60}\b(?:here|chat|message|composer)\b", req):
+        if NEW_CHAT_HINT.search(low) and not NEW_CHAT_HINT.search(req):
+            return (
+                "that sounds like New Chat, not the message box. Use the large text field you type in "
+                '(e.g. click @"chat input" or @"message field"), never New Chat or the model menu unless asked.'
+            )
+    return ""
+
+
+def forbid_press(resolved_line: str, request: str) -> str:
+    """Block navigation the user did not ask for; return a reason or ""."""
+    low = resolved_line.strip().lower()
+    if not low.startswith("press "):
+        return ""
+    key = low.split()[-1]
+    if key not in FORBIDDEN_UNLESS_ASKED:
+        return ""
+    req = (request or "").lower()
+    if key in NEW_TAB_KEYS and re.search(r"\bnew tabs?\b", req):
+        return ""
+    if key in {"ctrl+n", "cmd+n"} and re.search(r"\bnew (?:window|document)\b", req):
+        return ""
+    return "Skyhand will not open extra tabs or windows unless you asked for that."

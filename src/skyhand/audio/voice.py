@@ -51,7 +51,8 @@ _NAMES = {
 }
 _ARTICLES = {"the", "a", "an", "my", "up"}
 _SIMPLE = {"scroll down", "scroll up", "go back", "go forward", "new tab", "close tab", "next tab",
-           "previous tab", "zoom in", "zoom out", "refresh the page", "reload the page"}
+           "previous tab", "zoom in", "zoom out", "refresh the page", "reload the page",
+           "search youtube for", "search google for", "open wikipedia", "open gmail"}
 
 
 def obvious_command(text: str) -> bool:
@@ -67,8 +68,16 @@ def obvious_command(text: str) -> bool:
     words = s.split()
     if len(words) < 2:
         return False
-    if any(s == c or s.startswith(c + " ") for c in _SIMPLE):
-        return True
+    for c in _SIMPLE:
+        if s == c:
+            return True
+        if s.startswith(c + " "):
+            rest = s[len(c) + 1 :].strip()
+            if c.startswith("search ") and len(rest.split()) < 2:
+                return False
+            if c == "go to" and "." not in rest.split()[0] if rest else True:
+                return False
+            return True
     rest = None
     if words[0] in _LAUNCH:
         rest = words[1:]
@@ -117,7 +126,7 @@ class VoicePipeline:
     # Words that are already a whole command ("left", "stop", "click Next" with Next on screen):
     # the utterance closes after `quick_end_ms` of silence instead of the usual wait.
     quick_end: Callable[[str], bool] | None = None
-    quick_end_ms: int = 160
+    quick_end_ms: int = 120
     quick_end_max_s: float = 3.0  # only short stretches of speech (since the last pause) are finished early
 
     def _begin(self) -> None:

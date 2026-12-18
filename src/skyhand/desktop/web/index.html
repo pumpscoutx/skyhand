@@ -111,6 +111,8 @@
           <div class="seg set-mode" role="radiogroup" aria-labelledby="lbl-mode"><button data-mode="live" role="radio">Act</button><button data-mode="preview" role="radio">Preview</button></div></div>
         <div class="setting"><div><b id="lbl-hud">Progress card</b><span class="muted">Steps in the corner while Skyhand works.</span></div>
           <label class="switch"><input type="checkbox" class="set-hud" role="switch" aria-labelledby="lbl-hud"><i></i></label></div>
+        <div class="setting hud-pin-row" hidden><div><b id="lbl-hud-pin">Pin card during voice</b><span class="muted">Show the progress card even when the listening pill is open (approvals always show).</span></div>
+          <label class="switch"><input type="checkbox" class="set-hud-pin" role="switch" aria-labelledby="lbl-hud-pin"><i></i></label></div>
         <div class="setting"><div><b id="lbl-cursor">Show Skyhand's cursor</b><span class="muted">See where it acts.</span></div>
           <label class="switch"><input type="checkbox" class="set-cursor" role="switch" aria-labelledby="lbl-cursor"><i></i></label></div>
       </div>
@@ -126,12 +128,16 @@
         <h3 class="group-title">Voice</h3>
         <div class="setting"><div><b id="lbl-wake">Wake on “Hey Sky”</b><span class="muted">Say “Hey Sky” and what to do, any time. Listening for it happens on this computer: nothing is sent until you say it.</span></div>
           <label class="switch"><input type="checkbox" class="set-wake" role="switch" aria-labelledby="lbl-wake"><i></i></label></div>
-        <div class="setting"><div><b id="lbl-listen">Listen when Skyhand opens</b><span class="muted">Opening Skyhand starts listening. It stops after a minute of quiet.</span></div>
+        <div class="setting"><div><b id="lbl-listen">Listen when Skyhand opens</b><span class="muted">Opening Skyhand shows the listening pill and starts the microphone.</span></div>
           <label class="switch"><input type="checkbox" class="set-listen" role="switch" aria-labelledby="lbl-listen"><i></i></label></div>
+        <div class="setting"><div><b id="lbl-listen-stop">Keep listening until you stop</b><span class="muted">The pill stays on and the mic keeps hearing follow-ups (“click Play”, “scroll down”) until you tap Stop. Off: quiet for a minute ends listening.</span></div>
+          <label class="switch"><input type="checkbox" class="set-listen-stop" role="switch" aria-labelledby="lbl-listen-stop"><i></i></label></div>
         <div class="setting"><div><b id="lbl-speak">Speak replies</b><span class="muted">When you ask by voice, Skyhand answers out loud.</span></div>
           <label class="switch"><input type="checkbox" class="set-speak" role="switch" aria-labelledby="lbl-speak"><i></i></label></div>
         <div class="setting"><div><b id="lbl-engine">Live engine (beta)</b><span class="muted">Faster: acts while you speak and watches the screen live. Needs a Gemini key and uses it more. Off while Ask first is on.</span></div>
           <label class="switch"><input type="checkbox" class="set-engine" role="switch" aria-labelledby="lbl-engine"><i></i></label></div>
+        <div class="setting"><div><b id="lbl-turbo">Turbo (superfast)</b><span class="muted">On by default: shortest waits for voice, clicks, and multi-step tasks. Off switches to Balanced timing.</span></div>
+          <label class="switch"><input type="checkbox" class="set-turbo" role="switch" aria-labelledby="lbl-turbo" checked><i></i></label></div>
       </div>
 
       <div class="card group ext-group">

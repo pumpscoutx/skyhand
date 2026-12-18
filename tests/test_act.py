@@ -217,6 +217,8 @@ def test_input_monitor_logic():
     mon = UserInputMonitor(ks, on_user_input=seen.append, on_kill=lambda: killed.append(1))
     mon.handle("mouse_move", None, tagged=True, now=0.0)  # our own event: ignored
     assert seen == []
+    mon.handle("mouse_move", None, tagged=False, now=0.05)  # hover/jitter: do not cancel the agent
+    assert seen == []
     mon.handle("mouse_down", None, tagged=False, now=0.1)
     assert seen == ["mouse_down"]
     mon.handle("key_down", ESC_KEYCODE, tagged=False, now=1.0)

@@ -22,6 +22,7 @@ def windows_apps(monkeypatch):
     monkeypatch.setattr(apps, "_top_windows", lambda: {1, 2})
     monkeypatch.setattr(apps, "_foreground", lambda: 1)
     monkeypatch.setattr(apps, "wait_in_front", lambda before, was, name="": True)
+    monkeypatch.setattr(apps, "_focus_running", lambda name: None)
     return launched
 
 
@@ -161,6 +162,7 @@ def test_a_launch_whose_window_never_comes_forward_is_reported(monkeypatch):
     monkeypatch.setattr(apps, "_top_windows", lambda: {1})
     monkeypatch.setattr(apps, "_foreground", lambda: 1)
     monkeypatch.setattr(apps, "wait_in_front", lambda before, was, name="": False)
+    monkeypatch.setattr(apps, "_focus_running", lambda name: None)
     with pytest.raises(TimeoutError, match="don't launch it again"):
         apps.launch("notepad")
 

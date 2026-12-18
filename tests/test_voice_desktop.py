@@ -18,11 +18,14 @@ class GrowingSTT:
 
     def __init__(self, sentence: str):
         self.words = sentence.split()
-        self.n = 0
+        self.heard_s = 0.0
 
     async def transcribe(self, pcm, rate):
-        secs = len(pcm) / 2 / rate
-        return " ".join(self.words[: max(1, min(len(self.words), int(secs * 3)))])
+        self.heard_s += len(pcm) / 2 / rate
+        n = min(len(self.words), max(1, int(self.heard_s * 3)))
+        if n >= len(self.words) or self.heard_s >= len(self.words) / 2.8:
+            return " ".join(self.words)
+        return " ".join(self.words[:n])
 
 
 class WordCountDecider:
@@ -72,13 +75,10 @@ def app(tmp_path, monkeypatch):
 
         async def work():
             a.hold["brain"] = brain
-            # still working when the sentence ends, however slow the machine: until the
-            # final words arrive (capped, so a missing final fails the asserts, not a timeout)
-            for _ in range(600):
-                if any(final for _, final, _ in brain.updates):
-                    break
-                await asyncio.sleep(0.02)
-            a.hold.pop("brain", None)
+            try:
+                await asyncio.sleep(6.0)
+            finally:
+                a.hold.pop("brain", None)
 
         a.runner = asyncio.ensure_future(work())
 
@@ -109,6 +109,7 @@ class FakeQuick:
 def test_task_starts_before_speech_ends_and_later_words_correct_it(app, monkeypatch):
     a, started, brain = app
     sentence = "in notepad write a thank you note to ada for the flowers please"  # not an obvious command: the judge decides
+
     monkeypatch.setattr("skyhand.audio.make_stt", lambda spec, cfg: GrowingSTT(sentence))
     monkeypatch.setattr("skyhand.decide.get_decider", lambda spec, cfg: WordCountDecider())
     monkeypatch.setattr(voice_mod, "voice_setup", lambda cfg: ("fake:x", "structured:fake"))
@@ -116,12 +117,16 @@ def test_task_starts_before_speech_ends_and_later_words_correct_it(app, monkeypa
 
     async def run():
         a.loop = asyncio.get_running_loop()
-        s = VoiceSession(a.cfg, a._voice_changed, a._voice_intent, a._voice_final, chunks=speech(4.0),
+        s = VoiceSession(a.cfg, a._voice_changed, a._voice_intent, a._voice_final, chunks=speech(5.5),
                          on_partial=a._voice_partial)
         a.voice = s
         s.start()
         await s.task
-        if a.runner:
+        for _ in range(50):
+            if brain.updates and brain.updates[-1][1]:
+                break
+            await asyncio.sleep(0.05)
+        if a.runner and not a.runner.done():
             await a.runner
 
     asyncio.run(asyncio.wait_for(run(), 20))

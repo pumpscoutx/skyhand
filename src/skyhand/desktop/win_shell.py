@@ -585,10 +585,10 @@ class Orb:
         self.update(self.snap)  # on screen now, not when the microphone is ready
 
     def close(self) -> None:
-        """Hide the widget. With "Hey Sky" on, Skyhand goes back to waiting for it."""
+        """Hide the widget and stop listening until the user opens the pill again."""
         self.open = False
         self.opened_at = None
-        self.shell.call_app(lambda app: asyncio.ensure_future(app.voice_rest()))
+        self.shell.call_app(lambda app: asyncio.ensure_future(app.pill_dormant()))
         self.hide()
 
     def hide(self) -> None:
@@ -725,8 +725,7 @@ class Orb:
         self._prev_fg = user32.GetForegroundWindow()
         self.typing = True
         self.open = True
-        if (self.snap.get("voice") or {}).get("listening"):
-            self.shell.call_app(lambda app: asyncio.ensure_future(app.voice_rest()))
+        # Typing mutes the mic via app._voice_muted(); don't drop to "Hey Sky" wait (that hid the pill).
         ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
         user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & ~WS_EX_NOACTIVATE)
         self.update(self.snap)
@@ -750,7 +749,12 @@ class Orb:
         self.draft = ""
         self.stop_typing()
         self.quiet_since = time.monotonic()
-        self.shell.call_app(lambda app: app.start_task(text, app.prefs.get("mode") == "live"))
+        def go(app):
+            app.submit_request(text, from_typing=True)
+            if app.prefs.get("listen_until_stop", True):
+                app.voice_start(direct=True)
+
+        self.shell.call_app(go)
 
     def key(self, ch: int) -> None:
         if ch == 13:
@@ -851,8 +855,11 @@ class Card:
     def update(self, snapshot: dict) -> None:
         t = snapshot.get("task")
         self.voice = None  # listening is shown by the voice widget (Orb)
-        quiet = self.shell.orb.open and not (t and t.get("confirm") and not t.get("endedAt"))
-        if not t or quiet or not snapshot.get("prefs", {}).get("hud", True):
+        prefs = snapshot.get("prefs") or {}
+        pill_open = bool(snapshot.get("pill_open", True))
+        needs_ok = bool(t and t.get("confirm") and not t.get("endedAt"))
+        quiet = pill_open and not prefs.get("hud_pin", False) and not needs_ok
+        if not t or quiet or not prefs.get("hud", True):
             self.hide()
             self.state = None
             return
@@ -1108,6 +1115,7 @@ class Pointer:
         self.ripple_t0 = 0.0
         self.ended_t0 = 0.0
         self._measure = None
+        self._task_id = None
 
     def create(self, hinst, proc) -> None:
         cls = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0, proc, 0, 0, hinst, None, None, None, None, "SkyhandPointer", None)
@@ -1122,10 +1130,31 @@ class Pointer:
         if not t or not snapshot.get("prefs", {}).get("cursor", True):
             self.hide()
             return
+        tid = t.get("id")
+        if tid is not None and tid != self._task_id:
+            self._task_id = tid
+            self.rippled.clear()
+            self.key = None
         steps = [s for s in t.get("steps", []) if s.get("kind") == "action" and s.get("gx") is not None]
-        if not steps:
+        step = steps[-1] if steps else None
+        if step is None and t.get("live") and t.get("status") in ("thinking", "running", "starting", "acting"):
+            now = time.monotonic()
+            self.thinking = True
+            if not self.visible:
+                pt = POINT()
+                user32.GetCursorPos(ctypes.byref(pt))
+                self.x, self.y = float(pt.x), float(pt.y)
+                self.frm, self.to = (self.x, self.y), (self.x, self.y)
+                self.dur, self.t0 = 0.0, now
+                user32.SetTimer(self.hwnd, 2, 16, None)
+                self.draw()
+                user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+                self.visible = True
+            else:
+                self.tick()
             return
-        step = steps[-1]
+        if step is None:
+            return
         now = time.monotonic()
         key = (t.get("id"), step.get("id"))
         if key != self.key:
@@ -1136,7 +1165,7 @@ class Pointer:
                 self.x, self.y = float(pt.x), float(pt.y)
             self.frm, self.to = (self.x, self.y), (float(step["gx"]), float(step["gy"]))
             dist = math.hypot(self.to[0] - self.x, self.to[1] - self.y)
-            self.t0, self.dur = now, min(0.45, max(0.16, dist / (2600 * self.s)))
+            self.t0, self.dur = now, min(0.2, max(0.05, dist / (5200 * self.s)))
             self.set_label(step.get("label") or "")
             self.ended_t0 = 0.0
         if step.get("status") == "done" and step.get("verb") in self.CLICKS and key not in self.rippled:
@@ -1670,9 +1699,16 @@ class Shell:
         self._on_state(self.app.snapshot())
         ready = self.app.snapshot()["model"]["ready"]
         wake = ready and self.app.prefs.get("wake_word", True)
-        if wake:
+        listen_open = ready and prefs.get("listen_on_open", True)
+        if ready and os.environ.get("SKYHAND_VOICE_FILE"):
+            # Automated voice IRL: feed the WAV as the mic, skip waiting for a live "Hey Sky".
+            self.call_app(lambda app: app.voice_start(direct=True))
+        elif wake and not listen_open:
             self.call_app(lambda app: app.voice_wait_for_wake())
-        if not self.background or not ready:
+        if listen_open:
+            self._hide_edge()
+            self.orb.show()
+        elif not self.background or not ready:
             self._opened()
         elif wake:
             self._tray(NIM_MODIFY, "Skyhand", "Say \u201cHey Sky\u201d and what to do.", "Skyhand is listening")

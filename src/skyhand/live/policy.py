@@ -11,6 +11,8 @@ work in progress.
    into a chip); a message the page shows (an error, an alert) is reported first.
 3. Learn from failures: an action that failed twice is not tried a third time; after several
    failures in a row the request stops and the user is told.
+
+Tool-level scope checks live in harness.py (navigation, delegation, finish-without-work, read loops).
 """
 from __future__ import annotations
 

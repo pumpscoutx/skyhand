@@ -90,6 +90,13 @@ class FakeLiveBackend:
         self.results.append((name, result))
         await self.q.put(LiveEvent("usage", usage=Usage()))
 
+    async def cancel_turn(self) -> None:
+        while not self.q.empty():
+            try:
+                self.q.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+
     async def events(self) -> AsyncIterator[LiveEvent]:
         while True:
             ev = await self.q.get()

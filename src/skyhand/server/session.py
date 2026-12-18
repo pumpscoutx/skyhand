@@ -451,7 +451,9 @@ class Session:
                 grounder = None
         ax = self.ax_query if "ax.query" in self.capabilities else None
         decider = get_decider(cfg.decider, cfg)
-        resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider)
+        resolver = Resolver(
+            ax, grounder, self.ring.newest, chooser=decider, stopped=lambda: bool(getattr(self, "stopping", False))
+        )
         agent = LiveAgent(self, backend, resolver, decider)
         try:
             await agent.start()
@@ -460,6 +462,9 @@ class Session:
             await self.emit("live.state", on=False, provider=backend.name, error="cannot start the live session")
             raise ValueError("live session failed to start")
         self.live = agent
+        auth = getattr(agent, "authorize", None)
+        if auth:
+            auth(True)  # streaming live: tools while the session is open
         self.audio.clear()
         await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
         await self.label("Listening")
@@ -467,6 +472,7 @@ class Session:
     async def live_stop(self, notify=True):
         agent, self.live = self.live, None
         if agent is not None:
+            await agent.abort_turn()
             await agent.close()
             if notify:
                 await self.emit("live.state", on=False, provider=agent.backend.name)
@@ -517,7 +523,7 @@ class Session:
         self.stopping = True
         self.audio.clear()
         if self.live is not None:
-            self.live.cancel_tools()
+            await self.live.abort_turn()
         self.fresh_after = self.clock.now()
         for job in (self.transcription, self.job):
             if job and not job.done() and job != asyncio.current_task():

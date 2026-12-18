@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -82,10 +83,15 @@ class Executor:
                 res.error = "stopped by kill switch"
                 break
             if ev.kind == "sleep":
-                await asyncio.sleep(ev.ms / 1000.0)
+                end = time.monotonic() + ev.ms / 1000.0
+                while time.monotonic() < end:
+                    if self.killswitch.stopped:
+                        res.error = "stopped by kill switch"
+                        return
+                    await asyncio.sleep(min(0.05, end - time.monotonic()))
                 continue
             if self.live and prev is not None and prev.kind == "mouse_move" and ev.kind == "mouse_down":
-                await asyncio.sleep(0.015)  # let the target see hover before the press
+                await asyncio.sleep(0.006)  # brief hover before press (live path should feel snappy)
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 break

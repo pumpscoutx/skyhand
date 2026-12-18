@@ -23,6 +23,7 @@ import hmac
 import itertools
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -43,10 +44,11 @@ MAX_HISTORY = 60
 MODEL_STATE_TTL_S = 1.0  # the window's model status is at most this old
 CLICK_SEEN_S = 10.0  # "click X" ends early when X was on screen this recently
 MODEL_WARM_S = 60.0  # the model replies fast this long after its last call
-DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "cursor": True, "hotkey": "ctrl+shift+space",
+DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "hud_pin": False, "cursor": True, "hotkey": "ctrl+shift+space",
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
-                 "listen_on_open": True, "ask_first": False, "speak_replies": True,
-                 "wake_word": True, "auto_update": True, "show_in_recordings": False, "engine": "loop"}
+                 "listen_on_open": True, "listen_until_stop": True, "ask_first": False, "speak_replies": True,
+                 "wake_word": True, "auto_update": True, "show_in_recordings": False, "engine": "live",
+                 "live_turbo": True}
 
 
 def _data(name: str) -> Path:
@@ -80,6 +82,8 @@ def _save(name: str, value) -> None:
 
 def spoken_result(item: dict) -> str:
     """What Skyhand says when a voice request ends: the result, short."""
+    if item.get("continuing"):
+        return ""
     if item.get("status") == "done":
         return item.get("summary") or "Done."
     if item.get("status") == "stopped":
@@ -95,16 +99,23 @@ class DesktopApp:
         self.port = 0
         self.links: set[AppLink] = set()
         self.prefs = {**DEFAULT_PREFS, **_load("app.json", {})}
+        if hasattr(cfg, "live_turbo"):
+            self.cfg.live_turbo = bool(self.prefs.get("live_turbo", True))
         self.history: list[dict] = _load("app-history.json", [])
         self.task: TaskState | None = None
         self.runner: asyncio.Task | None = None
         self.hold: dict = {"killswitch": None}
+        self._task_queue: list[tuple[str, bool, bool]] = []
         from .speaker import Speaker
 
         self.speaker = Speaker()
         self.quick = None  # instant keys ("left", "up"), made on first use
         self.eyes = None  # the screen's elements, read ahead for instant clicks
         self.live_engine = None  # Settings > Live engine: the realtime model, made on first use
+        if sys.platform == "win32":
+            from ..act import apps
+
+            apps.preload()  # Start-menu app list (~4 s once) for instant "open Chrome" etc.
         self._model_used_at = -1e9  # last model call (a task or a warm-up), for _warm_model
         self.task_by_voice = False
         self._confirms: dict[int, asyncio.Future] = {}
@@ -199,11 +210,12 @@ class DesktopApp:
     def snapshot(self) -> dict:
         from .. import __version__
 
+        pill_open = bool(self.shell and getattr(self.shell, "orb", None) and self.shell.orb.open)
         return {"type": "state", "task": self.task.d if self.task else None, "prefs": self.prefs,
                 "model": self._model_state(), "version": __version__, "platform": sys.platform,
                 "recent": list(dict.fromkeys(h["text"] for h in self.history))[:6],
                 "busy": bool(self.runner and not self.runner.done()), "voice": self.voice_state,
-                "update": self.updater.state, "extension": self._extension_info()}
+                "pill_open": pill_open, "update": self.updater.state, "extension": self._extension_info()}
 
     def broadcast(self, msg: dict | None = None) -> None:
         msg = msg or self.snapshot()
@@ -243,8 +255,35 @@ class DesktopApp:
         from .live_engine import LiveEngine
 
         if self.live_engine is None:
-            self.live_engine = LiveEngine(self.cfg, self.on_event)
+            self.live_engine = LiveEngine(self.cfg, self.on_event, keep_open=self._keep_live_open)
         return self.live_engine
+
+    def _voice_muted(self) -> bool:
+        if self.speaker.speaking:
+            return True
+        if self.shell is not None and getattr(self.shell.orb, "typing", False):
+            return True
+        return False
+
+    def _keep_live_open(self) -> bool:
+        """Keep the realtime session while the listening pill or mic is active."""
+        v = self.voice_state
+        if v.get("listening") and not v.get("waiting"):
+            return True
+        if self.shell is not None and getattr(self.shell, "orb", None) and self.shell.orb.open:
+            return True
+        return False
+
+    def submit_request(self, text: str, *, by_voice: bool = False, from_typing: bool = False) -> None:
+        """One path for voice finals and pill chat: same live reflexes, then the same task runner."""
+        text = text.strip()[:2000]
+        if not text:
+            raise ValueError("Tell Skyhand what to do first.")
+        if self._live_on():
+            asyncio.ensure_future(self._engine().warm())
+        if from_typing:
+            self.hold["typed"] = True
+        self.start_task(text, self.prefs.get("mode") == "live", by_voice=by_voice or from_typing)
 
     # -------------------------------------------------------------- tasks
     def start_task(self, text: str, live: bool, by_voice: bool = False) -> None:
@@ -254,24 +293,43 @@ class DesktopApp:
         if not text:
             raise ValueError("Tell Skyhand what to do first.")
         if self.runner and not self.runner.done() and self.live_engine is not None and self.live_engine.busy:
-            asyncio.ensure_future(self.live_engine.add(text))  # more for the live request in progress
+            from ..live.pill_request import is_follow_up
+
+            if is_follow_up(text, self.hold):
+                asyncio.ensure_future(self.live_engine.add(text))
+                if self.task:
+                    self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
+                self.broadcast()
+                return
+            self._task_queue.append((text, live, by_voice))
             if self.task:
-                self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
+                self.task.apply({"kind": "note", "text": f"Queued next: “{text}”"})
             self.broadcast()
             return
         if self.runner and not self.runner.done():
-            # More for the task already running: it joins that task.
             brain = self.hold.get("brain")
-            if brain is None:
-                raise ValueError("Skyhand is just starting. Say it again in a moment.")
-            brain.follow_up(text)
-            if self.task:
-                self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
-            self.broadcast()
+            if brain is not None:
+                brain.follow_up(text)
+                if self.task:
+                    self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
+                self.broadcast()
+                return
+            if self.live_engine is not None and self.live_engine.busy:
+                from ..live.pill_request import is_follow_up
+
+                if is_follow_up(text, self.hold):
+                    asyncio.ensure_future(self.live_engine.add(text))
+                    if self.task:
+                        self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
+                    self.broadcast()
+                    return
+            self._task_queue.append((text, live, by_voice))
             return
         self.loop = asyncio.get_running_loop()
         self.task_by_voice = bool(by_voice)
         self.task = TaskState(text, live)
+        self.hold["continuous_pill"] = bool(self.prefs.get("listen_until_stop", True) and self.shell
+                                            and getattr(self.shell, "orb", None) and self.shell.orb.open)
         self.hold.pop("brain", None)  # the last task's; this one's is set when it starts
         self.hold.pop("early_words", None)
         self.hold.pop("voice_base", None)  # the last task's spoken request
@@ -279,29 +337,68 @@ class DesktopApp:
         self.broadcast()
 
         async def go():
-            if self.shell:
-                await asyncio.to_thread(self.shell.task_starting)  # hide the window before the first screenshot
             msg = None
-            if live and self._live_on():
-                msg = await self._engine().run(text, self.hold)
-                if msg.get("fallback"):  # no Gemini key or no connection: the loop does it
-                    self.task.apply({"kind": "note", "text": msg.get("error") or "Live mode couldn't start"})
-                    self.broadcast()
-                    msg = None
-            if msg is None:
-                msg = await run_screen_task(self.cfg, text, live, self.on_event, self.confirm, self.hold,
-                                            prefs=self.prefs, hud=self.shell.hud if self.shell else None)
-            self._model_used_at = time.monotonic()  # the task kept the model warm
-            item = self.task.finish(msg)
-            if self.task_by_voice and self.prefs.get("speak_replies", True):
-                self.speaker.say(spoken_result(item))
-            self.history = [item, *self.history][:MAX_HISTORY]
-            _save("app-history.json", self.history)
-            self.broadcast()
+            t0 = time.monotonic()
+            user_stopped = False
+            try:
+                if self.shell:
+                    await asyncio.to_thread(self.shell.task_starting)  # hide the window before the first screenshot
+                if live and self._live_on():
+                    msg = await self._engine().run(text, self.hold)
+                    if msg.get("fallback"):  # no Gemini key or no connection: the loop does it
+                        self.task.apply({"kind": "note", "text": msg.get("error") or "Live mode couldn't start"})
+                        self.broadcast()
+                        msg = None
+                if msg is None:
+                    msg = await run_screen_task(self.cfg, text, live, self.on_event, self.confirm, self.hold,
+                                                prefs=self.prefs, hud=self.shell.card if self.shell else None)
+                self._model_used_at = time.monotonic()  # the task kept the model warm
+            except asyncio.CancelledError:
+                user_stopped = True
+                if not msg:
+                    msg = {"status": "stopped", "summary": "", "ms": round((time.monotonic() - t0) * 1000)}
+            finally:
+                self.hold.pop("voice_started", None)
+                self.hold.pop("_last_partial", None)
+                if self.task and msg is not None and not (user_stopped and self.task.d.get("endedAt")):
+                    item = self.task.finish(msg)
+                    if not user_stopped:
+                        self.history = [item, *self.history][:MAX_HISTORY]
+                        _save("app-history.json", self.history)
+                    if self.task_by_voice and self.prefs.get("speak_replies", True) and not user_stopped:
+                        line = spoken_result(item)
+                        if line:
+                            self.speaker.say(line)
+                if not (msg and msg.get("continuing")):
+                    self.hold.pop("voice_shown", None)
+                self.runner = None
+                self._ensure_voice_listening()
+                self.broadcast()
+                if self._task_queue and not user_stopped:
+                    qt, ql, qb = self._task_queue.pop(0)
+                    self.start_task(qt, ql, by_voice=qb)
 
         self.runner = asyncio.create_task(go())
 
     # -------------------------------------------------------------- voice
+    def _ensure_voice_listening(self) -> None:
+        """After each task: keep the pill mic live for the next utterance."""
+        if not self.prefs.get("listen_until_stop", True):
+            return
+        if not self._pill_open():
+            return
+        if self.voice and self.voice.active:
+            self.voice.set_direct(True)
+            self.voice.clear_transcript()
+            return
+        self.voice_start(direct=True)
+
+    @staticmethod
+    def _same_spoken(a: str, b: str) -> bool:
+        na = re.sub(r"[^\w ]+", "", (a or "").lower()).strip()
+        nb = re.sub(r"[^\w ]+", "", (b or "").lower()).strip()
+        return bool(na and nb and (na == nb or na.startswith(nb) or nb.startswith(na)))
+
     def voice_start(self, direct: bool = True) -> None:
         """Listen until stopped. The task starts as soon as the request is clear.
 
@@ -322,7 +419,7 @@ class DesktopApp:
             # listening without "Hey Sky": a fresh session below adds it
             asyncio.ensure_future(self.voice.stop())
         self.voice = VoiceSession(self.cfg, self._voice_changed, self._voice_intent, self._voice_final,
-                                  on_partial=self._voice_partial, muted=lambda: self.speaker.speaking,
+                                  on_partial=self._voice_partial, muted=self._voice_muted,
                                   wake=wake, direct=direct, context=self._doing, quick_end=self._complete_command)
         self.voice.start()
         if self.prefs.get("speak_replies", True):
@@ -348,8 +445,35 @@ class DesktopApp:
         if self.prefs.get("wake_word", True) and self.snapshot()["model"]["ready"]:
             self.voice_start(direct=False)
 
+    def _pill_open(self) -> bool:
+        return bool(self.shell and getattr(self.shell, "orb", None) and self.shell.orb.open)
+
+    async def pill_dormant(self) -> None:
+        """Pill hidden: no mic, no live session, no screen control until the user opens the pill again."""
+        self.stop_task("pill closed")
+        self._task_queue.clear()
+        self.hold.pop("continuous_pill", None)
+        self.hold.pop("pill_thread", None)
+        self.task = None  # no progress card or "done" toast after the pill is closed
+        self.speaker.stop()
+        if self.voice:
+            await self.voice.stop()
+        self.voice_state = {"listening": False, "waiting": False}
+        brain = self.hold.get("brain")
+        if brain is not None:
+            brain.speech_over()
+        if self.live_engine is not None:
+            try:
+                await self.live_engine.close()
+            except Exception:
+                pass
+        self.broadcast()
+
     async def voice_rest(self) -> None:
-        """The widget closed: back to waiting for "Hey Sky", or stop listening when that's off."""
+        """While the pill is open: back to waiting for "Hey Sky", or stop listening when that's off."""
+        if not self._pill_open():
+            await self.pill_dormant()
+            return
         if self.voice and self.voice.active and self.voice.wake and self.prefs.get("wake_word", True):
             self.voice.set_direct(False)
             brain = self.hold.get("brain")
@@ -373,7 +497,7 @@ class DesktopApp:
             self.voice_start()
 
     def _voice_changed(self, state: dict) -> None:
-        if (self._live_on() and state.get("listening") and not state.get("waiting")
+        if (self._pill_open() and self._live_on() and state.get("listening") and not state.get("waiting")
                 and not (self.voice_state.get("listening") and not self.voice_state.get("waiting"))):
             # "Hey Sky" (or the shortcut): connect live mode now, so the first command finds it ready.
             asyncio.ensure_future(self._engine().warm())
@@ -492,14 +616,40 @@ class DesktopApp:
         if self._busy() or self._live_on():
             return  # (live: reflexes act on the words as they come; the finished words go to the model)
         try:
-            self.start_task(text, self.prefs.get("mode") == "live", by_voice=True)
+            self.submit_request(text, by_voice=True)
         except ValueError:
             return
         self.hold["voice_started"] = text  # this utterance already has its task
 
+    def _live_follow_up(self, text: str, *, final: bool) -> bool:
+        """Route pill speech into the live engine while a live request is running."""
+        engine = self.live_engine
+        if not (self._live_on() and engine is not None and engine.busy and engine.agent is not None):
+            return False
+        from ..live.pill_request import prepare
+
+        if final:
+            merged, follow = prepare(text, self.hold)
+            if follow:
+                engine.agent.begin_follow_up(merged, raw=text)
+                asyncio.ensure_future(engine.agent.backend.send_text(merged))
+                if self.task:
+                    self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
+                    self.broadcast()
+            else:
+                return False
+        else:
+            engine.heard(text)
+        return True
+
     def _correct(self, text: str, final: bool) -> None:
         """More of the request arrived after its task started: the task now works on the fuller words."""
         if not self._busy():
+            return
+        if self._live_follow_up(text, final=final):
+            if final and self.task:
+                self.task.apply({"kind": "note", "text": f"You said: “{text}”"})
+                self.broadcast()
             return
         brain = self.hold.get("brain")
         if brain is None:
@@ -539,10 +689,14 @@ class DesktopApp:
     def _voice_partial(self, text: str) -> None:
         if self.voice_for is not None:
             return self.voice_for._voice_partial(text)
+        if text:
+            prev = self.hold.get("_last_partial") or ""
+            if len(text.split()) >= len(prev.split()):
+                self.hold["_last_partial"] = text
         self._warm_model()
         from .quick import can_see_screen, click_target, is_stop, quick_keys
 
-        if self._live_on() and quick_keys(text) is None and not is_stop(text) and \
+        if self._live_on() and self._busy() and quick_keys(text) is None and not is_stop(text) and \
                 not (click_target(text) is not None and self._quick_on()):
             self._engine().heard(text)  # a reflex may act on the words before they are finished
 
@@ -552,7 +706,7 @@ class DesktopApp:
             return  # "left", "click Next": done at once when it's finished, never added to a running task
         started = self.hold.get("voice_started")
         if started:
-            if len(text) > len(started) + 3:
+            if len(text.split()) > len(started.split()):
                 self.hold["voice_started"] = text
                 self._correct(text, final=False)
             return
@@ -567,42 +721,86 @@ class DesktopApp:
     def _voice_final(self, text: str) -> None:
         if self.voice_for is not None:
             return self.voice_for._voice_final(text)
+        last = self.hold.pop("_last_partial", "") or ""
+        if len(last.split()) > len((text or "").split()):
+            text = last
         if self.hold.pop("quick_done", None) is not None or self._quick(text) or self._quick_click(text):
             return
         self._voice_final_model(text)
 
     def _voice_final_model(self, text: str) -> None:
         """A finished request for the model: a new task, or more for the running one."""
+        last = self.hold.get("_last_partial") or ""
+        if len(last.split()) > len((text or "").split()):
+            text = last
         started = self.hold.pop("voice_started", None)
         if started is not None:
-            # Never run the same request twice. If its task already ended, it acted on what it heard by then.
-            self._correct(text, final=True)
+            if self._busy() or self.hold.get("brain") is not None:
+                self._correct(text, final=True)
+            elif not self._same_spoken(text, started):
+                try:
+                    self.submit_request(text, by_voice=True)
+                except ValueError:
+                    pass
             self.hold["voice_base"] = text
             return
         if self._busy():
-            # A follow-up while working: it adds to the request, never replaces it.
             base = self.hold.get("voice_base")
             full = _join(base, text) if base else text
+            if self._live_follow_up(full, final=True):
+                self.hold["voice_base"] = full
+                self.hold.pop("voice_shown", None)
+                if self.task:
+                    self.task.apply({"kind": "note", "text": f"You said: “{full}”"})
+                self.broadcast()
+                return
+            # Loop planner task: merge into the running brain.
             self._correct(full, final=True)
             self.hold["voice_base"] = full
             self.hold.pop("voice_shown", None)
             return
         try:
-            self.start_task(text, self.prefs.get("mode") == "live", by_voice=True)
+            self.submit_request(text, by_voice=True)
         except ValueError:
             return
         self.hold["voice_base"] = text
+        if self.voice and self.voice.active:
+            self.voice.clear_transcript()
 
     def stop_task(self, why: str = "stopped") -> None:
+        """Stop immediately: kill in-flight actions, cancel the runner, refresh the UI."""
         self.speaker.stop()
+        self._task_queue.clear()
+        ks = self.hold.get("killswitch")
+        if ks and not ks.stopped:
+            ks.trigger(why)
         if self.live_engine is not None:
             self.live_engine.stop()
-        ks = self.hold.get("killswitch")
-        if ks:
-            ks.trigger(why)
+        brain = self.hold.get("brain")
+        if brain is not None:
+            brain.interrupt(why)
         for fut in self._confirms.values():
             if not fut.done():
                 fut.set_result(False)
+        if self.task and not self.task.d.get("endedAt"):
+            now = int(time.time() * 1000)
+            self.task.d.update(status="stopped", phase="Stopped", confirm=None, endedAt=now,
+                               summary="", ms=now - int(self.task.d.get("startedAt") or now))
+            for s in self.task.d.get("steps") or []:
+                if s.get("status") == "running":
+                    s["status"] = "error"
+            self.broadcast()
+        run = self.runner
+        if run is not None and not run.done():
+            run.cancel()
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(self._abort_live_turn)
+
+    def _abort_live_turn(self) -> None:
+        eng = self.live_engine
+        if eng is None or eng.agent is None:
+            return
+        asyncio.create_task(eng.agent.abort_turn())
 
     async def confirm(self, cmd, verdict) -> bool:
         from ..commands import describe_command
@@ -638,6 +836,20 @@ class DesktopApp:
             clean.pop("theme")
         if "engine" in clean and clean["engine"] not in {"loop", "live"}:
             clean.pop("engine")
+        if "live_turbo" in clean:
+            self.cfg.live_turbo = bool(clean["live_turbo"])
+            from ..live.perf import live_perf
+
+            perf = live_perf(self.cfg)
+            if self.live_engine is not None:
+                self.live_engine._perf = perf
+                self.live_engine._quiet_done_s = perf.quiet_done_s
+                self.live_engine._stable_s = perf.stable_words_s
+            agent = getattr(self.live_engine, "agent", None) if self.live_engine else None
+            if agent is not None:
+                agent.perf = perf
+                agent.idle_gap_s = perf.idle_gap_s
+                agent.busy_hold_s = perf.busy_hold_s
         old = dict(self.prefs)
         self.prefs.update(clean)
         if "wake_word" in clean and clean["wake_word"] != old.get("wake_word", True):
@@ -723,7 +935,7 @@ class AppLink:
                 app.voice_wait_for_wake()
                 app.broadcast()
         elif kind == "task.start":
-            app.start_task(str(msg["text"]), bool(msg.get("live", app.prefs["mode"] == "live")))
+            app.submit_request(str(msg["text"]), from_typing=True)
         elif kind == "voice.start":
             app.voice_start()
         elif kind == "voice.stop":

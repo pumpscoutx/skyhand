@@ -117,14 +117,37 @@ class Config:
 
     # voice
     stt: str = "openai:gpt-4o-mini-transcribe"
-    partial_every_s: float = 1.0
+    partial_every_s: float = 0.22  # how often online STT re-transcribes while you talk (local STT streams)
 
-    # live mode (README: Live mode)
+    # live mode — Turbo default (live_perf.TURBO_PERF when live_turbo is true)
+    live_turbo: bool = True
     live_provider: str = "gemini-live:gemini-3.8-live"  # fastest and cheapest in evals/fast_bench.py (Dec 2026)
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
-    live_silence_ms: int = 300  # end-of-speech silence before the live model answers
-    # How sharp the screen video is for the live model: low can't read ordinary page text.
-    live_media_resolution: str = "MEDIA_RESOLUTION_MEDIUM"
+    live_silence_ms: int = 130  # end-of-speech silence before the live model answers (lower = snappier)
+    live_stable_words_s: float = 0.22  # partial transcript unchanged this long → treat as final for reflexes
+    live_quiet_done_s: float = 1.22  # model quiet after tools before the app ends the request (live_engine)
+    live_fps: float = 8.0  # screen capture rate while the live session is open (Windows host)
+    live_busy_hold_s: float = 1.6  # keep sending frames this long after a tool call
+    live_idle_gap_s: float = 0.95  # min seconds between frames when idle
+    live_frame_busy_s: float = 0.10  # max gap between frames while busy (caps backend fps)
+    live_elements_cache_s: float = 0.85  # reuse UIA lists when the screen hasn't changed
+    live_ax_wait_s: float = 0.24
+    live_screen_cache_s: float = 8.0
+    live_click_wait_strict_s: float = 0.30
+    live_click_wait_loose_s: float = 0.48
+    live_tool_find_wait_s: float = 0.36
+    live_grounder_crop_s: float = 1.6
+    live_continuous_quiet_s: float = 1.75
+    live_driving_quiet_s: float = 2.4
+    live_drive_poll_s: float = 0.08
+    live_drive_quiet_s: float = 0.65
+    live_drive_after_instruction_s: float = 1.55
+    live_reflex_slot_s: float = 0.12
+    live_change_wait_s: float = 0.045
+    live_verify_click_s: float = 0.018
+    live_dismiss_settle_s: float = 0.05
+    # How sharp the screen video is for the live model: LOW is faster; MEDIUM reads small text better.
+    live_media_resolution: str = "MEDIA_RESOLUTION_LOW"
 
     # storage
     runs_dir: str = "runs"

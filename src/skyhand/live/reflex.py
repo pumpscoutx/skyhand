@@ -20,7 +20,7 @@ RISKY = re.compile(r"\b(send|buy|purchase|order|pay|checkout|check out|delete|re
                    r"publish|reply|forward|share|sign out|log ?out|unsubscribe|subscribe|cancel|transfer|install|"
                    r"accept|agree|allow|reset|erase|clear|empty|block|report|upload|download)\b", re.I)
 CLICKABLE = {"AXButton", "AXLink", "AXTab", "AXMenuItem", "AXRadioButton", "AXCheckBox", "AXPopUpButton", "AXCell"}
-LEAD = r"^(?:(?:hey|ok|okay)\s+)?(?:skyhand[,\s]+)?(?:please\s+|can you\s+|could you\s+)*"
+LEAD = r"^(?:(?:hey|ok|okay)\s+)?(?:sky(?:hand)?[,\s]+)?(?:please\s+|can you\s+|could you\s+)*"
 TAIL = r"\s*(?:please|now|for me)?[.!?\s]*$"
 
 
@@ -30,14 +30,17 @@ def _cmd(words: str) -> re.Pattern:
 
 # Moving around: key presses every browser and most apps understand.
 NAV = [
-    (_cmd(r"scroll down|page down|go down|down a bit|scroll"), ["press pagedown"], "scrolled down"),
+    (_cmd(r"scroll down|page down|go down|down a bit"), ["press pagedown"], "scrolled down"),
     (_cmd(r"scroll up|page up|go up|up a bit"), ["press pageup"], "scrolled up"),
+    (_cmd(r"(?:make |go )?full\s*screen|maximize(?:\s+(?:the\s+)?(?:window|screen))?|exit full\s*screen"),
+     ["press f11"], "full screen"),
     (_cmd(r"(?:go |scroll )?(?:to the )?top(?: of the page)?"), ["press home"], "went to the top"),
     (_cmd(r"(?:go |scroll )?(?:to the )?bottom(?: of the page)?"), ["press end"], "went to the bottom"),
     (_cmd(r"go back|back|previous page"), ["press alt+left"], "went back"),
     (_cmd(r"go forward|forward|next page"), ["press alt+right"], "went forward"),
     (_cmd(r"refresh(?: the page)?|reload(?: the page)?"), ["press f5"], "reloaded the page"),
     (_cmd(r"(?:open a )?new tab"), ["press ctrl+t"], "opened a new tab"),
+    (_cmd(r"close (?:this )?tab|close tab"), ["press ctrl+w"], "closed the tab"),
     (_cmd(r"next tab|switch tab"), ["press ctrl+tab"], "switched to the next tab"),
     (_cmd(r"previous tab|last tab"), ["press ctrl+shift+tab"], "switched to the previous tab"),
     (_cmd(r"zoom in|bigger"), ["press ctrl+="], "zoomed in"),
@@ -45,7 +48,7 @@ NAV = [
 ]
 # Media: YouTube's own keys when YouTube is in front.
 MEDIA_YT = [
-    (_cmd(r"pause|stop the video|stop it|play|resume|continue|unpause"), ["press k"], "play/pause"),
+    (_cmd(r"pause|stop the video|stop it|play|resume|unpause"), ["press k"], "play/pause"),
     (_cmd(r"mute|unmute"), ["press m"], "mute"),
     (_cmd(r"full ?screen|exit full ?screen"), ["press f"], "full screen"),
     (_cmd(r"next(?: video)?|skip(?: this)?"), ["press shift+n"], "next video"),
@@ -95,9 +98,9 @@ def match(text: str, elements: list[dict] | None = None, address: str = "") -> R
         return None
     sc = shortcuts.plan(t)
     if sc is not None and not sc.then:  # opening and searching; an email waits for the model's checks
-        # A search must hear its whole query: it fires once the words are final.
-        return Reflex("open", sc.did, shortcut=sc, early="search" not in t.lower() and "play" not in t.lower()
-                      and "google " not in t.lower() and "look up" not in t.lower())
+        # First step only while the user is still talking when more of the request is coming (sc.complete is False).
+        # Single-step opens wait for the final transcript so a partial site name is not treated as the whole request.
+        return Reflex("open", sc.did, shortcut=sc, early=not sc.complete)
     for rx, lines, did in (MEDIA_YT if "youtube.com" in address else []) + NAV:
         if rx.match(t):
             return Reflex("keys", did, lines=list(lines), early=not _may_continue(t))
@@ -112,6 +115,9 @@ def match(text: str, elements: list[dict] | None = None, address: str = "") -> R
         if len(names) == 1:  # one clear target by that exact name
             e = hits[0]
             name = str(e.get("title") or e.get("label"))
+            from .click_target import click_point
+
+            px, py = click_point(want, e)
             return Reflex("click", f"clicked {name}", lines=[f'click @"{name}"'], early=not _may_continue(t),
-                          point=(int(e.get("x", 0) + e.get("w", 0) / 2), int(e.get("y", 0) + e.get("h", 0) / 2)))
+                          point=(px, py))
     return None

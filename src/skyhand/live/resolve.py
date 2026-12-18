@@ -106,8 +106,10 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     return s  # uncapped: a better match must still win when both are good
 
 
-STILL_GIVE_UP_S = 0.3  # a target not on a screen that hasn't changed for this long: stop waiting for it
-GROUNDER_TIMEOUT_S = 6.0
+STILL_GIVE_UP_S = 0.32  # a target not on a screen that hasn't changed for this long: stop waiting for it
+STRICT_AX_WAIT_S = 0.30  # overridden per Resolver(ax_strict_wait_s=…)
+GROUNDER_TIMEOUT_S = 5.0
+GROUNDER_CROP_TIMEOUT_S = 2.0  # overridden per Resolver(grounder_crop_timeout_s=…)
 NEAR = re.compile(r"\s+(?:near|next to|beside|by|for|under|below|of)\s+", re.I)
 
 
@@ -206,17 +208,45 @@ class ProviderGrounder:
         self.input_tokens = 0
         self.output_tokens = 0
 
-    async def locate(self, target: str, frame: Frame) -> tuple[int, int] | None:
+    @staticmethod
+    def _crop_frame(frame: Frame, bbox: tuple[int, int, int, int]) -> tuple[Frame, tuple[int, int]]:
+        from io import BytesIO
+
+        from PIL import Image
+
+        x0, y0, w, h = bbox
+        with Image.open(BytesIO(frame.jpeg)) as im:
+            x0 = max(0, min(x0, im.width - 1))
+            y0 = max(0, min(y0, im.height - 1))
+            x1 = min(im.width, x0 + w)
+            y1 = min(im.height, y0 + h)
+            buf = BytesIO()
+            im.crop((x0, y0, x1, y1)).save(buf, "JPEG", quality=78)
+        sub = Frame(buf.getvalue(), x1 - x0, y1 - y0, frame.t, seq=frame.seq, meta=dict(frame.meta, crop_origin=(x0, y0)))
+        return sub, (x0, y0)
+
+    async def locate(
+        self, target: str, frame: Frame, *, crop_bbox: tuple[int, int, int, int] | None = None,
+    ) -> tuple[int, int] | None:
         from ..commands import GRID, NORM1000, coordinate_space, grid_to_frame
 
+        origin = (0, 0)
+        if crop_bbox is not None:
+            frame, origin = self._crop_frame(frame, crop_bbox)
         grid = coordinate_space(self.provider) == NORM1000  # e.g. Gemini models point on a 0-1000 grid
         units = (f"on a 0-{GRID} grid (0 0 top-left, {GRID} {GRID} bottom-right)" if grid
                  else f"in screenshot pixels (the screenshot is {frame.width}x{frame.height})")
+        crop_note = " (cropped to one post or toolbar)" if origin != (0, 0) else ""
         prompt = (
-            f"Click the center of: {target}.\n"
+            f"Click the center of: {target}{crop_note}.\n"
+            "If several similar toolbar icons are in a row (reply, repost, like, share), click only the one "
+            "that matches the description, not its neighbors.\n"
             f"Reply with exactly one line `click X Y` {units}, or `say \"not found\"` if it is not visible."
         )
-        msgs = [Message("system", "You are a GUI grounding model. Output one command line only."), Message("user", prompt)]
+        msgs = [
+            Message("system", "You are a GUI grounding model. Output one command line only. Never click the wrong icon in a row."),
+            Message("user", prompt),
+        ]
         text = ""
         self.calls += 1
         async for chunk in self.provider.stream(msgs, images=[frame], max_tokens=60):
@@ -224,6 +254,7 @@ class ProviderGrounder:
         t = getattr(self.provider, "timing", None)
         self.input_tokens += getattr(t, "input_tokens", 0) or 0
         self.output_tokens += getattr(t, "output_tokens", 0) or 0
+        ox, oy = origin
         for line in text.splitlines():
             if grid:
                 p = parse_line(line, width=GRID + 1, height=GRID + 1)
@@ -231,7 +262,7 @@ class ProviderGrounder:
             else:
                 p = parse_line(line, width=frame.width, height=frame.height)
             if isinstance(p, Command) and p.verb in POINTER and "x" in p.args:
-                return int(p.args["x"]), int(p.args["y"])
+                return int(p.args["x"]) + ox, int(p.args["y"]) + oy
         return None
 
 
@@ -249,18 +280,34 @@ class Resolver:
         frame: Callable[[], Frame | None],
         chooser=None,
         max_choices: int = 40,
+        stopped: Callable[[], bool] | None = None,
+        ax_strict_wait_s: float | None = None,
+        grounder_crop_timeout_s: float | None = None,
     ):
         self.ax_query = ax_query
         self.grounder = grounder
         self.frame = frame
         self.chooser = chooser  # a Decider; None disables the choice tier
         self.max_choices = max_choices
+        self.stopped = stopped or (lambda: False)
+        self.ax_strict_wait_s = STRICT_AX_WAIT_S if ax_strict_wait_s is None else ax_strict_wait_s
+        self.grounder_crop_timeout_s = (
+            GROUNDER_CROP_TIMEOUT_S if grounder_crop_timeout_s is None else grounder_crop_timeout_s
+        )
         self.stats = {"ax": 0, "ax_choice": 0, "grounder": 0, "miss": 0}
 
-    def _found(self, c: dict, via: str, t0: float, score: float) -> Found:
+    def _aborting(self) -> bool:
+        try:
+            return bool(self.stopped())
+        except Exception:
+            return False
+
+    def _found(self, c: dict, via: str, t0: float, score: float, target: str = "") -> Found:
+        from .click_target import click_point, found_label
+
+        x, y = click_point(target, c)
         return Found(
-            int(c["x"] + c["w"] / 2), int(c["y"] + c["h"] / 2), describe(c), via,
-            (time.perf_counter() - t0) * 1000, score, c.get("role", ""),
+            x, y, found_label(c, target), via, (time.perf_counter() - t0) * 1000, score, c.get("role", ""),
             options=c.get("options") or None,
         )
 
@@ -280,9 +327,15 @@ class Resolver:
             instructions=f"Elements of the app on screen, in reading order (top to bottom). Which one does the user mean by: {target!r}?",
             options=options,
         )
+        decide = asyncio.create_task(self.chooser.decide([q]))
         try:
-            answers = await asyncio.wait_for(self.chooser.decide([q]), 6)
-        except Exception:
+            while not decide.done():
+                if self._aborting():
+                    decide.cancel()
+                    return None
+                await asyncio.wait({decide}, timeout=0.05)
+            answers = decide.result()
+        except (asyncio.CancelledError, Exception):
             return None
         a = answers[0] if answers else None
         if a is None or not a.choice or a.choice == "none of these":
@@ -292,43 +345,93 @@ class Resolver:
             return None
         return usable[options.index(a.choice)] if a.choice in options else None
 
-    async def find(self, target: str, *, wait_s: float = 1.5) -> Found | None:
+    async def _ax(self, *, fresh: bool = False) -> list[dict] | None:
+        if self.ax_query is None:
+            return None
+        try:
+            return await self.ax_query(fresh=fresh)  # type: ignore[call-arg]
+        except TypeError:
+            return await self.ax_query()
+
+    async def find(self, target: str, *, wait_s: float = 1.5, strict: bool = False) -> Found | None:
         """AX first (retrying briefly: the element may be about to appear),
         then the grounder."""
+        from .ax_enrich import enrich_candidates
+
         t0 = time.perf_counter()
+        if strict:
+            wait_s = max(wait_s, self.ax_strict_wait_s)
         deadline = t0 + wait_s
         cands: list[dict] | None = None
         still_since, last_sig = t0, None
+        frame = self.frame()
+        ax_pass = 0
         while self.ax_query is not None:
-            cands = await self.ax_query()
+            if self._aborting():
+                return None
+            cands = await self._ax(fresh=strict and ax_pass == 0)
+            ax_pass += 1
+            if cands is not None:
+                cands = enrich_candidates(cands)
             if cands is None:  # client cannot answer AX queries
                 break
-            m = match_ax(target, cands)
+            if strict:
+                from .click_guard import match_ax_strict
+
+                m = match_ax_strict(target, cands)
+            else:
+                from .click_target import pick_for_click
+
+                m = pick_for_click(target, cands, strict=False)
             if m:
                 c, s = m
                 self.stats["ax"] += 1
-                return self._found(c, "ax", t0, s)
+                return self._found(c, "ax", t0, s, target)
             now = time.perf_counter()
             sig = len(cands), tuple(sorted(str(c.get("title") or "") for c in cands))
             if sig != last_sig:
                 still_since, last_sig = now, sig
-            # Wait for an element that may be about to appear only while the screen is changing:
-            # on a still screen it isn't coming, and waiting cost up to 1.5 s per miss.
-            if now >= deadline or now - still_since >= STILL_GIVE_UP_S:
+            if now >= deadline:
                 break
-            await asyncio.sleep(0.1)
+            if not strict and now - still_since >= STILL_GIVE_UP_S:
+                break
+            if strict and ax_pass >= 2 and now - still_since >= STILL_GIVE_UP_S:
+                break
+            if self._aborting():
+                return None
+            await asyncio.sleep(0.04 if strict else 0.05)
         # Not by name: the model choosing from the list and the vision grounder run at once, and
         # the first good answer wins (one after the other they cost two model calls in a row).
-        frame = self.frame()
+        frame = frame or self.frame()
         jobs: dict[asyncio.Task, str] = {}
         if cands and self.chooser is not None:
             jobs[asyncio.create_task(self._choose(target, cands))] = "choice"
         if self.grounder is not None and frame is not None:
-            jobs[asyncio.create_task(asyncio.wait_for(self.grounder.locate(target, frame), GROUNDER_TIMEOUT_S))] = "grounder"
+            crop = None
+            if cands:
+                from .click_target import grounding_crop_bbox
+
+                crop = grounding_crop_bbox(target, cands, frame.width, frame.height)
+            if crop is not None:
+                jobs[
+                    asyncio.create_task(
+                        asyncio.wait_for(
+                            self.grounder.locate(target, frame, crop_bbox=crop), self.grounder_crop_timeout_s
+                        )
+                    )
+                ] = "grounder_crop"
+            elif not strict:
+                jobs[
+                    asyncio.create_task(asyncio.wait_for(self.grounder.locate(target, frame), GROUNDER_TIMEOUT_S))
+                ] = "grounder"
         pending = set(jobs)
         try:
             while pending:
-                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                if self._aborting():
+                    return None
+                done, pending = await asyncio.wait(pending, timeout=0.05, return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    continue
                 for t in done:
                     try:
                         r = t.result()
@@ -338,9 +441,23 @@ class Resolver:
                         continue
                     if jobs[t] == "choice":
                         self.stats["ax_choice"] += 1
-                        return self._found(r, "ax+choice", t0, 0.8)
-                    self.stats["grounder"] += 1
-                    return Found(r[0], r[1], target, f"grounder:{self.grounder.name}", (time.perf_counter() - t0) * 1000, 0.7)
+                        return self._found(r, "ax+choice", t0, 0.8, target)
+                    via = f"grounder:{self.grounder.name}"
+                    if jobs[t] == "grounder_crop":
+                        via += "+crop"
+                        self.stats["grounder_crop"] = self.stats.get("grounder_crop", 0) + 1
+                    else:
+                        self.stats["grounder"] += 1
+                    gx, gy = int(r[0]), int(r[1])
+                    if cands:
+                        from .click_guard import GROUNDER_MIN_SCORE, affirm_grounder_point
+
+                        affirmed = affirm_grounder_point(target, gx, gy, cands)
+                        if affirmed is None:
+                            continue
+                        c, s = affirmed
+                        return self._found(c, via, t0, max(s, GROUNDER_MIN_SCORE), target)
+                    return Found(gx, gy, target, via, (time.perf_counter() - t0) * 1000, GROUNDER_MIN_SCORE)
         finally:
             for t in pending:
                 t.cancel()

@@ -89,6 +89,12 @@ def test_serve_says_where_the_key_came_from(monkeypatch):
 def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("SKYHAND_APP_KEYS", "")  # started by the app, nothing saved
+    def _only_provider_missing(cfg, spec):
+        if spec == cfg.decider:
+            return True
+        return False
+
+    monkeypatch.setattr("skyhand.cli._vendor_has_key", _only_provider_missing)
     assert "not saved in Skyhand.app" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
     monkeypatch.delenv("SKYHAND_APP_KEYS")  # started by hand
     note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
@@ -109,6 +115,10 @@ class _Run:
 
 
 def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
+    import sys
+
+    if sys.platform != "darwin":
+        pytest.skip("Keychain doctor strings are macOS-specific")
     _clear_keys(monkeypatch)
     monkeypatch.setenv("SKYHAND_KEYCHAIN_SERVICE", "ai.skyhand.test")
     run = _Run("OpenRouter", True)

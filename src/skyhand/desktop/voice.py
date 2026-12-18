@@ -31,7 +31,7 @@ OPENROUTER_STT = ("mistralai/voxtral-small-24b-2507", "openai/gpt-audio-mini")
 # requests: claude-haiku-5.5 0.73 s and well judged; gpt-6-luna 2.7 s; mimo flash
 # 0.56 s but starts on half sentences ("Open notes.").
 OPENROUTER_INTENT = "anthropic/claude-haiku-5.5"
-PARTIAL_EVERY_S = 0.6  # how often the words so far are transcribed while you talk (online speech only)
+PARTIAL_EVERY_S = 0.5  # fallback when cfg.partial_every_s isn't used
 MIN_WORDS = 2  # "Open Notepad" can already start
 MUTED_AFTER_S = 2.5  # only digital silence this long: the microphone is muted or off
 MIC_OFF = "Your microphone isn't picking up any sound. Check it isn't muted (a mute key, or Settings → System → Sound → Input)."
@@ -207,6 +207,11 @@ class VoiceSession:
     def active(self) -> bool:
         return bool(self.task and not self.task.done())
 
+    def clear_transcript(self) -> None:
+        """After a request is handled: show Listening again, keep the microphone on."""
+        if self.active:
+            self._push(text="", final=False, hint="")
+
     async def _get_model(self) -> None:
         """The first time: download the on-device speech model, showing progress."""
         from ..audio import local_stt
@@ -273,9 +278,10 @@ class VoiceSession:
             self._push(text=text, final=True)
             self.on_final(text)
 
-        pipe = VoicePipeline(stt, decider, partial_every_s=PARTIAL_EVERY_S, min_words_for_intent=MIN_WORDS,
+        partial_s = getattr(self.cfg, "partial_every_s", None) or PARTIAL_EVERY_S
+        pipe = VoicePipeline(stt, decider, partial_every_s=partial_s, act_threshold=0.65, min_words_for_intent=MIN_WORDS,
                              on_intent=on_intent, on_final=on_final, on_partial=on_partial, gate=self.gate,
-                             context=self.context, quick_end=self.quick_end)
+                             context=self.context, quick_end=self.quick_end, quick_end_ms=120)
         # Open the connections now, so the first words you say don't wait for a handshake.
         from ..providers._http import prewarm
 

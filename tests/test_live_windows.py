@@ -88,7 +88,7 @@ def test_html_select_comboboxes_choose_like_dropdowns():
             return [f"{l} (ok)" for l in lines]
 
     class Res:
-        async def find(self, desc, wait_s=1.5):
+        async def find(self, desc, wait_s=1.5, strict=False):
             if desc == "Guests":
                 return Found(10, 10, "AXComboBox 'Guests'", "ax", 1.0, role="AXComboBox",
                              options=["1", "2", "3", "4"])
@@ -121,7 +121,7 @@ def test_typing_into_a_dropdown_chooses_with_enter():
             return [f"{l} (ok)" for l in lines]
 
     class Res:
-        async def find(self, desc, wait_s=1.5):
+        async def find(self, desc, wait_s=1.5, strict=False):
             role = "AXPopUpButton" if desc == "Day" else "AXTextField"
             return Found(10, 10, desc, "ax", 1.0, role=role)
 
@@ -230,7 +230,7 @@ def _act_agent(request, role_by_name):
             return [f"{l} (ok)" for l in lines]
 
     class Res:
-        async def find(self, desc, wait_s=1.5):
+        async def find(self, desc, wait_s=1.5, strict=False):
             return Found(10, 10, role_by_name.get(desc, desc), "ax", 1.0, role="AXTextField")
 
     a = LiveAgent(Host(), None, Res(), None)
@@ -242,7 +242,7 @@ def test_no_web_search_from_the_address_bar_unless_asked():
     names = {"address bar": "AXTextField 'Address and search bar'"}
     a, sent = _act_agent("search this site for blue widget", names)
     r = asyncio.run(a.tool_act(['click @"address bar"', 'type "blue widget"', "press enter"]))
-    assert not r["ok"] and "not an address" in r["error"] and ['type "blue widget"'] not in sent
+    assert not r["ok"] and "not a valid address" in r["error"] and ['type "blue widget"'] not in sent
     r = asyncio.run(a.tool_act(["press ctrl+l", 'type "127.0.0.1:5000/search.html"', "press enter"]))
     assert r["ok"]
     a, sent = _act_agent("search google for blue widget", names)
@@ -338,6 +338,7 @@ def test_a_spoken_request_is_driven_and_stop_ends_it(monkeypatch):
     a, _ = _driving_agent(monkeypatch)
 
     async def go():
+        a.authorize(True)
         await a._on_event(LiveEvent("transcript_in", text="open the pricing page please", final=True))
         assert a.driving and a.request == "open the pricing page please"
         await a._on_event(LiveEvent("transcript_in", text="stop", final=True))
