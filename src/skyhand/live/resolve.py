@@ -62,6 +62,7 @@ class Found:
     score: float = 1.0
     role: str = ""
     options: list[str] | None = None  # pick-list choices (an HTML <select> in the browser)
+    box: tuple[int, int, int, int] | None = None  # the control (x, y, w, h): where a click may land
 
     def as_dict(self) -> dict[str, Any]:
         return {"x": self.x, "y": self.y, "label": self.label, "via": self.via, "ms": round(self.ms, 1)}
@@ -74,6 +75,50 @@ def candidate_text(c: dict) -> str:
 def describe(c: dict) -> str:
     name = next((c[k] for k in ("title", "label", "placeholder", "id") if c.get(k)), "")
     return f"{c.get('role', '')} '{name}'".strip()
+
+
+def plain(text: Any) -> str:
+    """A name as it is compared: case, punctuation and spacing don't matter ("Don't save" = "dont save")."""
+    return " ".join(re.findall(r"\w+", str(text or "").casefold().replace("'", "").replace("\u2019", "")))
+
+
+LEAD_WORDS = re.compile(r"^(?:(?:click|tap|press|open|select|on|the|a|an)\s+)+")
+NOUNS: dict[str, set[str]] = {
+    **ROLE_WORDS, "icon": BUTTON_ROLES | {"AXImage", "AXCell"}, "option": {"AXMenuItem", "AXCell", "AXRadioButton"},
+    "folder": {"AXCell", "AXRow"}, "file": {"AXCell", "AXRow"}, "shortcut": {"AXCell"}, "app": {"AXCell", "AXButton"},
+    "row": {"AXRow", "AXCell"}, "item": {"AXCell", "AXRow", "AXMenuItem"},
+}
+
+
+def exact_matches(target: str, candidates: list[dict]) -> list[dict]:
+    """The controls whose whole name is what was asked for ("Save" is never "Save as"), with the kind of
+    thing allowed after it ("Adobe folder", "Save button"). A control's own label inside it counts once."""
+    full = plain(target)
+    short = LEAD_WORDS.sub("", full)
+    wants: list[tuple[str, set[str] | None]] = [(full, None), (short, None)]
+    head, _, noun = short.rpartition(" ")
+    if head and noun in NOUNS:
+        wants.append((head, NOUNS[noun]))
+    live = [c for c in candidates if c.get("w", 0) > 0 and c.get("h", 0) > 0 and c.get("enabled", True) is not False]
+    for want, roles in wants:
+        if not want:
+            continue
+        hits = [c for c in live if want in {plain(c.get(k)) for k in ("title", "label", "placeholder")}
+                and (roles is None or c.get("role") in roles)]
+        controls = [c for c in hits if c.get("role") in INTERACTIVE and c.get("role") != "AXStaticText"]
+        out: list[dict] = []
+        for c in sorted(controls or hits, key=lambda c: c["w"] * c["h"]):  # (a link inside a row of the same name)
+            cx, cy = _centre(c)
+            if not any(o["x"] <= cx <= o["x"] + o["w"] and o["y"] <= cy <= o["y"] + o["h"]
+                       or c["x"] <= _centre(o)[0] <= c["x"] + c["w"] and c["y"] <= _centre(o)[1] <= c["y"] + c["h"]
+                       for o in out):
+                out.append(c)
+        if out:
+            return out
+    return []
+
+
+NEGATIONS = {"dont", "not", "never", "no", "without"}
 
 
 def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) -> float:
@@ -94,6 +139,10 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
 
         hit = sum(hit(w) for w in target_words)
         s = hit / len(target_words)
+    said = " ".join(target_words)
+    shown = plain(c.get("title") or c.get("label") or "").split()
+    if target_words and shown and ("don t" in said or bool(NEGATIONS & set(target_words))) != bool(NEGATIONS & set(shown)):
+        s *= 0.6  # "Save" and "Don't save" are opposites, however alike they read
     role = c.get("role", "")
     if roles:
         s = s + 0.3 if role in roles else s * 0.5
@@ -307,12 +356,15 @@ class Resolver:
             return False
 
     def _found(self, c: dict, via: str, t0: float, score: float, target: str = "") -> Found:
-        from .click_target import click_point, found_label
+        from .click_target import click_point, found_label, wants_close_control
 
         x, y = click_point(target, c)
+        # The × of a tab that doesn't list one is a spot on the tab, not the tab: nothing to check it against.
+        part = c.get("role") == "AXTab" and wants_close_control(target)
+        box = None if part else (c.get("x", 0), c.get("y", 0), c.get("w", 0), c.get("h", 0))
         return Found(
             x, y, found_label(c, target), via, (time.perf_counter() - t0) * 1000, score, c.get("role", ""),
-            options=c.get("options") or None,
+            options=c.get("options") or None, box=box,
         )
 
     async def _choose(self, target: str, cands: list[dict]) -> dict | None:

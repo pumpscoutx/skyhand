@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import re
 
-from .resolve import BUTTON_ROLES, NEAR, TEXT_ROLES, _centre, candidate_text, describe, match_ax, score_candidate, words
+from .resolve import (BUTTON_ROLES, NEAR, TEXT_ROLES, _centre, candidate_text, describe, exact_matches, match_ax,
+                      score_candidate, words)
 
 TAB_CLOSE = re.compile(
     r"\b(?:close|shut)\s+(?:this\s+)?(?:tab|page)\b|\btab\s+close\b|\bclose\s+tab\b",
@@ -58,10 +59,10 @@ EDITABLE_ROLES = frozenset({"AXTextField", "AXTextArea", "AXSearchField", "AXDoc
 # Toolbar verbs (X, Facebook, LinkedIn, Reddit, YouTube, …). One key per intent; names must not overlap.
 ACTION_SYNONYMS: dict[str, frozenset[str]] = {
     "reply": frozenset({"reply", "comment", "comments", "respond", "response", "answers", "replies"}),
-    "share": frozenset({"share", "repost", "retweet", "forward", "send", "shared"}),
+    "share": frozenset({"share", "repost", "retweet", "forward", "shared"}),
     "like": frozenset({"like", "favorite", "favourite", "heart", "love", "upvote", "likes"}),
     "dislike": frozenset({"dislike", "downvote"}),
-    "bookmark": frozenset({"bookmark", "save", "saved", "readinglist"}),
+    "bookmark": frozenset({"bookmark", "saved", "readinglist"}),
     "follow": frozenset({"follow", "subscribe", "join"}),
     "view": frozenset({"view", "views", "play", "watch", "listen"}),
     "more": frozenset({"more", "options", "menu"}),
@@ -202,8 +203,7 @@ def score_action_button(action_key: str, c: dict) -> float:
     want = _action_words(action_key)
     if name & want:
         return 1.0
-    blob = " ".join(name)
-    if any(w in blob for w in want):
+    if any(n.startswith(w) for n in name for w in want if len(w) > 3):  # "Liked", not "Dislike"
         return 0.88
     for key, syns in ACTION_SYNONYMS.items():
         if key == action_key:
@@ -211,6 +211,13 @@ def score_action_button(action_key: str, c: dict) -> float:
         if name & syns:
             return 0.0
     return 0.0
+
+
+def _said_first(target: str, pool: list[dict]) -> list[dict]:
+    """Controls showing the very word that was said; the others (synonyms) only when none does:
+    "Subscribe" is not the Follow button while a Subscribe button is there."""
+    said = {w for w in words(target) if w not in ACTION_STOP} & set().union(*ACTION_SYNONYMS.values())
+    return [c for c in pool if said & set(words(candidate_text(c)))] or pool
 
 
 def anchor_phrase(target: str) -> str | None:
@@ -297,8 +304,8 @@ def locate_post_card(anchor: str | None, candidates: list[dict]) -> dict | None:
     return min(cards, key=lambda c: (abs(_centre(c)[1] - card_mid), c.get("y", 0)))
 
 
-def match_action_on_card(action_key: str, card: dict, candidates: list[dict], *, strict: bool) -> tuple[dict, float] | None:
-    pool = [c for c in candidates if _inside_element(c, card) and is_toolbar_control(c)]
+def match_action_on_card(action_key: str, card: dict, candidates: list[dict], *, strict: bool, target: str = "") -> tuple[dict, float] | None:
+    pool = _said_first(target, [c for c in candidates if _inside_element(c, card) and is_toolbar_control(c)])
     scored = [(score_action_button(action_key, c), c) for c in pool]
     scored = [(s, c) for s, c in scored if s >= 0.85]
     if not scored:
@@ -329,11 +336,12 @@ def match_contextual_action(target: str, candidates: list[dict], *, strict: bool
     anchor = anchor_phrase(target)
     card = locate_post_card(anchor, candidates)
     if card is not None:
-        m = match_action_on_card(action_key, card, candidates, strict=strict)
+        m = match_action_on_card(action_key, card, candidates, strict=strict, target=target)
         if m:
             return m
     # Unique action on screen (only one Reply button).
-    hits = [(score_action_button(action_key, c), c) for c in candidates if is_toolbar_control(c)]
+    hits = [(score_action_button(action_key, c), c)
+            for c in _said_first(target, [c for c in candidates if is_toolbar_control(c)])]
     hits = [(s, c) for s, c in hits if s >= 0.88]
     if strict and len(hits) >= 2:
         hits.sort(key=lambda sc: -sc[0])
@@ -525,9 +533,9 @@ def match_dismiss(target: str, candidates: list[dict]) -> tuple[dict, float] | N
     return match_ax(target, candidates, threshold=0.72)
 
 
-def match_icon_target(target: str, candidates: list[dict]) -> tuple[dict, float] | None:
+def match_icon_target(target: str, candidates: list[dict], *, strict: bool = False) -> tuple[dict, float] | None:
     """Small buttons/images when the user asked for an icon or a very short control name."""
-    act = match_contextual_action(target, candidates, strict=False)
+    act = match_contextual_action(target, candidates, strict=strict)
     if act:
         return act
     toks = [t for t in words(target) if t not in {"the", "a", "an", "click", "tap", "press", "icon", "button"}]
@@ -547,7 +555,7 @@ def match_icon_target(target: str, candidates: list[dict]) -> tuple[dict, float]
         m = match_ax(target, small, threshold=0.55)
         if m:
             return m
-    if wants_icon(target):
+    if wants_icon(target) and not strict:  # a guess: never clicked on its own
         # Unnamed chrome icons: smallest plausible control near top chrome or in modal.
         modal = detect_foreground_modal(candidates)
         pool = small
@@ -597,10 +605,6 @@ def refine_to_actionable(chosen: dict, target: str, candidates: list[dict], scor
         ]
         if len(near) == 1:
             return near[0]
-    if _area(chosen) >= _LARGE_AREA and actionable:
-        small = [c for c in actionable if _area(c) <= _SMALL_BTN_MAX * _SMALL_BTN_MAX]
-        if len(small) == 1:
-            return small[0]
     return chosen
 
 
@@ -637,6 +641,12 @@ def _match_ax_safe(target: str, pool: list[dict], threshold: float) -> tuple[dic
 def pick_for_click(target: str, candidates: list[dict], *, strict: bool = False) -> tuple[dict, float] | None:
     threshold = 0.68 if strict else 0.5
     pool, modal = scoped_pool(target, candidates)
+    for where in (pool, candidates) if modal is not None else (candidates,):
+        exact = [c for c in exact_matches(target, where) if not click_blocked_for_target(target, c, request=target)]
+        if len(exact) == 1:  # the name as it is on screen: nothing to interpret
+            return exact[0], 1.2
+        if exact:
+            break
     msg = match_message_field(target, pool)
     if msg:
         c, s = msg
@@ -646,7 +656,8 @@ def pick_for_click(target: str, candidates: list[dict], *, strict: bool = False)
         c, s = ctx
         return refine_to_actionable(c, target, candidates, s), s
     for fn in (match_tab_close, match_dismiss, match_icon_target):
-        m = fn(target, pool, threshold) if fn is match_tab_close else fn(target, pool)
+        m = (fn(target, pool, threshold) if fn is match_tab_close
+             else fn(target, pool, strict=strict) if fn is match_icon_target else fn(target, pool))
         if m:
             c, s = m
             return refine_to_actionable(c, target, candidates, s), s
@@ -683,7 +694,7 @@ def click_point(target: str, c: dict) -> tuple[int, int]:
         inset = min(14, max(8, w // 8))
         return int(x + w - inset), int(y + h / 2)
 
-    if wants_close_control(target) or name in DISMISS_NAMES:
+    if role not in BUTTON_ROLES and (wants_close_control(target) or name in DISMISS_NAMES):  # its × corner
         inset_x = min(16, max(10, w // 6))
         inset_y = min(14, max(8, h // 4))
         return int(x + w - inset_x), int(y + inset_y)

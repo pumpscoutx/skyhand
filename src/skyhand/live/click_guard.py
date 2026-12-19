@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import re
 
-from .resolve import _centre, candidate_text, match_ax, score_candidate, words
+from .resolve import (NEAR, ORDINALS, ROLE_WORDS, _centre, candidate_text, exact_matches, match_ax, score_candidate,
+                      words)
 
 CLICK_MIN_SCORE = 0.72
 CLICK_AMBIGUITY_GAP = 0.12
@@ -16,9 +17,15 @@ FORBIDDEN_UNLESS_ASKED = NEW_TAB_KEYS | {"ctrl+n", "cmd+n"}
 
 def match_ax_strict(target: str, candidates: list[dict]) -> tuple[dict, float] | None:
     """Like match_ax, but refuse weak or ambiguous matches (two good targets)."""
-    from .click_target import pick_for_click
+    from .click_target import pick_for_click, scoped_pool, wants_close_control
 
+    pool, _ = scoped_pool(target, candidates)
+    same = exact_matches(target, pool)
+    if len(same) > 1 and not (wants_close_control(target) or NEAR.search(target) or set(words(target)) & set(ORDINALS)):
+        return None  # several controls with that very name: the model says which, Skyhand never guesses
     m = pick_for_click(target, candidates, strict=True)
+    if m and m[1] >= 1.2:
+        return m
     if m and m[1] < CLICK_MIN_SCORE:
         m = None
     if not m:
@@ -27,7 +34,7 @@ def match_ax_strict(target: str, candidates: list[dict]) -> tuple[dict, float] |
         return None
     best_c, best_s = m
     toks = words(target)
-    content = [t for t in toks if t not in {"the", "a", "an", "click", "tap", "press", "button", "link"}]
+    content = [t for t in toks if t not in {"the", "a", "an", "click", "tap", "press"} and t not in ROLE_WORDS]
     scored: list[tuple[float, dict]] = []
     for c in candidates:
         s = score_candidate(content, None, c)
@@ -43,7 +50,7 @@ def match_ax_strict(target: str, candidates: list[dict]) -> tuple[dict, float] |
     p0 = (round(c0.get("x", 0) / 16), round(c0.get("y", 0) / 16))
     p1 = (round(c1.get("x", 0) / 16), round(c1.get("y", 0) / 16))
     if p0 != p1:
-        from .click_target import _area, _inside_element, detect_foreground_modal, wants_icon
+        from .click_target import _inside_element, detect_foreground_modal
 
         modal = detect_foreground_modal(candidates)
         if modal and (_inside_element(c0, modal) ^ _inside_element(c1, modal)):
@@ -57,9 +64,8 @@ def match_ax_strict(target: str, candidates: list[dict]) -> tuple[dict, float] |
                 return c0, s0
             if sa1 >= 0.85 and sa0 < 0.5:
                 return c1, s1
-        if wants_icon(target):
-            pick = min((c0, c1), key=_area)
-            return (pick, s0 if pick is c0 else s1)
+        if wants_close_control(target) or NEAR.search(target) or set(toks) & set(ORDINALS):
+            return m  # already told apart by the tab, the text beside it, or its place in the list
         return None
     return m
 
@@ -68,7 +74,7 @@ def element_at_point(candidates: list[dict], x: int, y: int) -> dict | None:
     """Smallest interactive element under (x, y)."""
     from .click_target import BUTTON_ROLES, TEXT_ROLES, _ACTIONABLE, _area
 
-    hits: list[tuple[int, dict]] = []
+    hits: list[tuple[bool, int, dict]] = []
     for c in candidates:
         bx, by = c.get("x", 0), c.get("y", 0)
         w, h = c.get("w", 0), c.get("h", 0)
@@ -79,11 +85,12 @@ def element_at_point(candidates: list[dict], x: int, y: int) -> dict | None:
             continue
         if c.get("role") not in _ACTIONABLE | TEXT_ROLES | BUTTON_ROLES:
             continue
-        hits.append((_area(c), c))
+        # One that holds the point comes before a neighbour the point is only close to.
+        hits.append((not _inside_hit(c, x, y), _area(c), c))
     if not hits:
         return None
-    hits.sort(key=lambda t: t[0])
-    return hits[0][1]
+    hits.sort(key=lambda t: t[:2])
+    return hits[0][2]
 
 
 def affirm_grounder_point(

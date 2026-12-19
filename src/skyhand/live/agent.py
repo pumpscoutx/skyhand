@@ -714,6 +714,16 @@ class LiveAgent:
         await self.s.emit("ink.draw", shape="circle", params={"x": f.x - 14, "y": f.y - 14, "w": 28, "h": 28}, color="#4285ff", ttl_ms=900)
         return {"ok": True, "found": True, "ref": self._ref(f), "label": f.label, "via": f.via}
 
+    async def _land(self, box, point) -> tuple[int, int] | str | None:
+        """Ask the system, just before a click, what is really there (see WindowsLiveHost.clear_point)."""
+        probe = getattr(self.s, "clear_point", None)
+        if probe is None or not box:
+            return None
+        try:
+            return await probe(box, point)
+        except Exception:
+            return None
+
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
         m = REF.search(line)
@@ -729,7 +739,8 @@ class LiveAgent:
                 why_click = forbid_click(desc, self.request or self.user_text)
                 if why_click:
                     return None, why_click
-                strict = line.lstrip().lower().split(" ", 1)[0] in ("click", "double", "move")
+                verb0 = line.lstrip().lower().split(" ", 1)[0]
+                strict = verb0 in ("click", "double", "move")
                 f = await self.resolver.find(
                     desc,
                     wait_s=self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s,
@@ -753,6 +764,18 @@ class LiveAgent:
                     )
                     if why_v:
                         return None, why_v
+                if verb0 in ("click", "double"):
+                    spot = await self._land(f.box, (f.x, f.y))
+                    if isinstance(spot, str):  # it moved, or something opened over it: look once more
+                        again = await self.resolver.find(desc, wait_s=self.perf.click_wait_strict_s, strict=True)
+                        if again is None:
+                            return None, f"{desc!r} is no longer clickable ({spot})"
+                        f, spot = again, await self._land(again.box, (again.x, again.y))
+                        if isinstance(spot, str):
+                            return None, (f"didn't click {desc!r}: {spot}. Deal with what is over it first, "
+                                          "or scroll it into view.")
+                    if spot is not None:
+                        f.x, f.y = spot
                 self._ref(f)
                 if strict and line.lstrip().lower().startswith("click"):
                     await self._preview_pointer(f)
@@ -1682,6 +1705,13 @@ class LiveAgent:
             if self.unsaved and any(policy.leaves_task(l, "", True, "") for l in r.lines):
                 self._reflexed = False
                 return
+            if r.point:
+                spot = await self._land(r.box, r.point)
+                if isinstance(spot, str):  # the names were read a moment ago and it isn't there now
+                    self._reflexed = False
+                    return
+                if spot is not None:
+                    lines = [f"click {spot[0]} {spot[1]}"]
             self._shortcut_busy = True
             try:
                 async with self.act_lock:

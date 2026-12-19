@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -20,17 +21,48 @@ from ..elements import ElementStore, ElementTable, parse_table
 Emit = Callable[[dict], None]
 
 
+SNAP_ROLES = {"button", "splitbutton", "link", "checkbox", "radiobutton", "tabitem", "menuitem", "listitem"}
+SNAP_PX = 8  # a point this close to one control, and on nothing else, means that control
+
+
+def snap(x: float, y: float, table: ElementTable | None) -> tuple[int, int] | None:
+    """The centre of the small control a model's X Y is on, or just beside; None leaves the point
+    alone (text fields, sliders, big areas: the exact place matters there, or nothing is near)."""
+    near = []
+    for el in (table.elements.values() if table is not None else ()):
+        ex, ey, w, h = el.get("x", 0), el.get("y", 0), el.get("w", 0), el.get("h", 0)
+        gap = max(ex - x, x - (ex + w), ey - y, y - (ey + h), 0)
+        if w <= 0 or h <= 0 or gap > SNAP_PX or el.get("role") in ("text", "image", "list", "tab", "document"):
+            continue
+        near.append((gap, w * h, el))
+    on = sorted((n for n in near if n[0] == 0), key=lambda n: n[1])
+    pick = on[0][2] if on else near[0][2] if len(near) == 1 else None
+    if pick is None or pick.get("role") not in SNAP_ROLES or pick.get("enabled") is False:
+        return None
+    w, h = pick["w"], pick["h"]
+    if w > 320 or h > (32 if pick["role"] == "link" else 110):  # (a link over two lines has no useful centre)
+        return None
+    return int(pick["x"] + w / 2), int(pick["y"] + h / 2)
+
+
 class AnnouncingExecutor(Executor):
     """Executor that tells the UI what it is about to do, and how it went."""
 
     def __init__(self, *a, on_action: Emit | None = None, **kw):
         super().__init__(*a, **kw)
         self.on_action = on_action
+        self.elements = None  # ElementStore: where the controls are, for a click given as X Y
         self._n = 0
 
     async def execute(self, cmd, frame):
         if cmd.verb in ELEMENT_VERBS:
             return await self._element(cmd, frame)
+        table = self.elements.latest if self.elements is not None and cmd.verb in ("click", "double") else None
+        if table is not None and frame is not None and table.frame_seq == frame.seq and "x" in cmd.args \
+                and table.fits(frame.width, frame.height):
+            spot = snap(cmd.args["x"], cmd.args["y"], table)
+            if spot is not None:
+                cmd = replace(cmd, args={**cmd.args, "x": spot[0], "y": spot[1]})
         self._n += 1
         n = self._n
         announce = self.on_action and cmd.verb in (INPUT_VERBS - {"wait"}) | {"launch"}
@@ -188,6 +220,7 @@ async def run_screen_task(cfg, text: str, live: bool, emit: Emit,
 
         if sys.platform == "win32":
             elements = WindowsElements(capturer.ring)  # what is on screen, by name: read and count exactly
+            executor.elements = elements
         brain = Brain(
             provider=provider, elements=elements, decider=decider, ring=capturer.ring, executor=executor, gate=gate, clock=clock,
             telemetry=tele, tasks=TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id, fresh=True),

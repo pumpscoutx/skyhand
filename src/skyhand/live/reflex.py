@@ -68,6 +68,7 @@ class Reflex:
     lines: list[str] | None = None
     shortcut: shortcuts.Shortcut | None = None
     point: tuple[int, int] | None = None  # where the named element is (a click needs no second read)
+    box: tuple[int, int, int, int] | None = None  # the control at `point`, checked just before the click
     early: bool = True  # may fire before the user has finished speaking
 
 
@@ -111,13 +112,15 @@ def match(text: str, elements: list[dict] | None = None, address: str = "") -> R
             return None
         hits = [e for e in elements if e.get("role") in CLICKABLE and e.get("w", 0) > 0
                 and _norm(str(e.get("title") or e.get("label") or "")) == want]
-        names = {_norm(str(e.get("title") or e.get("label") or "")) for e in hits}
-        if len(names) == 1:  # one clear target by that exact name
+        from .resolve import exact_matches
+
+        hits = exact_matches(want, hits)  # (a row and the link in it are one target)
+        if len(hits) == 1:  # one clear target by that exact name
             e = hits[0]
             name = str(e.get("title") or e.get("label"))
             from .click_target import click_point
 
             px, py = click_point(want, e)
             return Reflex("click", f"clicked {name}", lines=[f'click @"{name}"'], early=not _may_continue(t),
-                          point=(px, py))
+                          point=(px, py), box=(e.get("x", 0), e.get("y", 0), e["w"], e.get("h", 0)))
     return None

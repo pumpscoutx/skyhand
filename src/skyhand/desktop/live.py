@@ -73,10 +73,10 @@ class WindowsLiveHost:
 
         cfg = self.cfg
         self._elements_fresh_s = float(getattr(cfg, "live_elements_cache_s", ELEMENTS_FRESH_S))
-        cap_fps = float(getattr(cfg, "live_fps", cfg.fps)) if live else cfg.fps
+        cap_fps = float(getattr(cfg, "live_fps", cfg.fps)) if self.live else cfg.fps
         self.clock = SessionClock()
         self.capturer = Capturer(make_backend("auto", cfg.exclude_bundle_ids), pick_display(cfg.display), self.clock,
-                                 FrameRing(cfg.ring_size), fps=max(cfg.fps, cap_fps) if live else cfg.fps,
+                                 FrameRing(cfg.ring_size), fps=max(cfg.fps, cap_fps) if self.live else cfg.fps,
                                  max_edge=cfg.max_edge, jpeg_quality=cfg.jpeg_quality,
                                  gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s))
         if self.live and sys.platform == "win32":
@@ -237,6 +237,34 @@ class WindowsLiveHost:
         self._elements = (t0, mark, rows)
         return rows
 
+    async def clear_point(self, box, point) -> tuple[int, int] | str | None:
+        """Just before a click: a place (frame pixels) where Windows says the click really lands on
+        the control at `box`, trying `point` first; the reason when nothing there is clickable
+        (covered, or it moved); None when Windows can't say (then the point stands)."""
+        if sys.platform != "win32" or not self.live:
+            return None
+        from ..act import uia_win
+        from ..act.mapping import Mapping
+
+        frame = self.ring.newest()
+        if frame is None or frame.display is None:
+            return None
+        d = frame.display
+        sx, sy = d.width_pt / frame.width, d.height_pt / frame.height
+        x, y, w, h = box
+        rect = (d.x + x * sx, d.y + y * sy, w * sx, h * sy)
+        m = Mapping.for_frame(frame)
+        spots = uia_win.click_spots(box, point)
+        job = asyncio.get_running_loop().run_in_executor(
+            self._pool, uia_win.landing, rect, [m.to_global(*p) for p in spots])
+        try:
+            i, covering = await asyncio.wait_for(asyncio.shield(job), timeout=0.35)
+        except Exception:
+            return None  # a slow or silent app: no worse than not asking
+        if i is not None:
+            return spots[i]
+        return f"covered by {covering!r}" if covering else "it moved or is covered"
+
     async def start(self, text: str):
         if self.job is not None and not self.job.done():
             raise ValueError("busy, stop the active task first")
@@ -245,6 +273,7 @@ class WindowsLiveHost:
         if not self.can_delegate:
             raise ValueError("delegating to the planner is not available with the demo model")
         from ..act.ax import element_chain
+        from ..brain import Brain, BrainConfig
         from ..capture.displays import cursor_position
         from ..providers import get_provider
         from ..safety import SafetyGate

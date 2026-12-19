@@ -39,6 +39,10 @@ ROLES = {
 SKIP_ROLES = {50033, 50026, 50021, 50037, 50038, 50014, 50027, 50022, 50017, 50010, 50025, 50032, 50040}
 ACTIONABLE = {50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 50016, 50019, 50024, 50029, 50031, 50035}
 
+DESKTOPS = {"Progman", "WorkerW"}
+TRAYS = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+GWL_EXSTYLE, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = -20, 0x20, 0x80, 0x08000000
+
 # property ids
 P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE, P_HAS_KEYBOARD_FOCUS = (
     30001, 30003, 30005, 30010, 30019, 30021, 30022, 30045, 30008)
@@ -52,6 +56,7 @@ WM_GETOBJECT, OBJID_CLIENT, UIA_ROOT_OBJECT_ID, SMTO_ABORTIFHUNG = 0x003D, -4, -
 UNK_RELEASE = 2
 UIA_ELEMENT_FROM_HANDLE, UIA_CONTROL_VIEW_CONDITION, UIA_CREATE_CACHE_REQUEST = 6, 18, 20
 CR_ADD_PROPERTY = 3
+UIA_ELEMENT_FROM_POINT_BUILD_CACHE = 11
 EL_FIND_ALL_BUILD_CACHE, EL_GET_CACHED_PROPERTY_VALUE = 8, 12
 EL_CACHED_CONTROL_TYPE, EL_CACHED_NAME, EL_CACHED_IS_ENABLED = 53, 55, 60
 EL_CACHED_IS_PASSWORD, EL_CACHED_ITEM_TYPE, EL_CACHED_IS_OFFSCREEN, EL_CACHED_RECT = 67, 69, 70, 75
@@ -119,6 +124,11 @@ class _Reader:
         self.user32.GetForegroundWindow.restype = wintypes.HWND
         self.user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
         self.user32.FindWindowW.restype = wintypes.HWND
+        self.user32.WindowFromPoint.restype = wintypes.HWND
+        self.user32.WindowFromPoint.argtypes = [wintypes.POINT]
+        self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        self.user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        self.user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         self.user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
         self.user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
 
@@ -203,14 +213,98 @@ class _Reader:
         with self._lock:
             return self._read(hwnd)
 
+    def _class(self, hwnd) -> str:
+        buf = ctypes.create_unicode_buffer(64)
+        self.user32.GetClassNameW(hwnd, buf, 64)
+        return buf.value
+
+    def _pid(self, hwnd) -> int:
+        pid = wintypes.DWORD()
+        self.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
+
+    def _targets(self, front: int | None) -> list[int]:
+        """The windows to read: the one in front; but when that is Skyhand's own (its pill, while you
+        type a request) or the taskbar, the app or the desktop you are looking at behind it."""
+        tray = front and self._class(front) in TRAYS
+        if front and not tray and self._pid(front) != os.getpid():
+            return [front]
+        behind: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        def each(h, _):  # front to back
+            if not self.user32.IsWindowVisible(wintypes.HWND(h)) or self.user32.IsIconic(wintypes.HWND(h)):
+                return True
+            if self._pid(h) == os.getpid() or self._class(h) in TRAYS | DESKTOPS:
+                return True
+            if self.user32.GetWindowLongW(h, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE):
+                return True
+            cloaked = wintypes.DWORD()  # "visible" but not shown: suspended Store apps, other desktops
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), 14, ctypes.byref(cloaked), 4)
+            r = wintypes.RECT()
+            self.user32.GetWindowRect(h, ctypes.byref(r))
+            if cloaked.value or r.right - r.left < 120 or r.bottom - r.top < 80:
+                return True
+            behind.append(h)
+            return False
+
+        self.user32.EnumWindows(each, 0)
+        if not behind:
+            desk = self.user32.FindWindowW("Progman", None)
+            behind = [desk] if desk else []
+        return behind + ([front] if tray else [])
+
+    def landing(self, rect, points) -> tuple[int | None, str]:
+        """The first of `points` (screen pixels) where a click reaches the control at `rect`
+        (x, y, w, h), as (index, ""); (None, what is there instead) when none does."""
+        with self._lock:
+            uia = self._uia()
+            covering = ""
+            for i, (px, py) in enumerate(points):
+                pt = wintypes.POINT(round(px), round(py))
+                top = self.user32.WindowFromPoint(pt)
+                if top and self._pid(top) == os.getpid():
+                    covering = covering or "Skyhand's own window"
+                    continue
+                hit = self._at(uia, pt)
+                if hit is None or lands(rect, hit):
+                    return i, ""
+                covering = covering or hit.name
+            return None, covering[:80]
+
+    def _at(self, uia, pt) -> Element | None:
+        req, el = ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+            for pid in (P_RECT, P_CTYPE, P_NAME):
+                _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
+            if _call(uia, UIA_ELEMENT_FROM_POINT_BUILD_CACHE, pt, req, ctypes.byref(el),
+                     argtypes=(wintypes.POINT, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))) != 0 or not el:
+                return None
+            r = wintypes.RECT()
+            _call(el, EL_CACHED_RECT, ctypes.byref(r), argtypes=(ctypes.POINTER(wintypes.RECT),))
+            if r.right <= r.left or r.bottom <= r.top:
+                return None
+            ctype = self._int(el, EL_CACHED_CONTROL_TYPE)
+            return Element(ROLES.get(ctype, "element"), " ".join(self._bstr(el, EL_CACHED_NAME).split()), "",
+                           r.left, r.top, r.right - r.left, r.bottom - r.top, True, ctype in ACTIONABLE)
+        finally:
+            _release(el)
+            _release(req)
+
     def _read(self, hwnd: int | None) -> list[Element]:
+        if hwnd:
+            return self._read_window(hwnd)
+        out: list[Element] = []
+        for h in self._targets(self.user32.GetForegroundWindow()):
+            out += self._read_window(h)
+        return out
+
+    def _read_window(self, hwnd: int) -> list[Element]:
         uia = self._uia()
-        hwnd = hwnd or self.user32.GetForegroundWindow()
-        if not hwnd:
-            return []
         cls = ctypes.create_unicode_buffer(64)
         self.user32.GetClassNameW(hwnd, cls, 64)
-        desktop = cls.value in ("Progman", "WorkerW")
+        desktop = cls.value in DESKTOPS
         if cls.value.startswith("Chrome_WidgetWin"):
             self._wake_web(hwnd)
         if desktop:
@@ -336,6 +430,42 @@ def read_foreground() -> list[Element]:
     if _reader is None:
         _reader = _Reader()
     return _reader.read()
+
+
+def landing(rect, points) -> tuple[int | None, str]:
+    """See _Reader.landing. (0, "") where there is nothing to ask."""
+    global _reader
+    if sys.platform != "win32":
+        return 0, ""
+    if _reader is None:
+        _reader = _Reader()
+    return _reader.landing(rect, points)
+
+
+def click_spots(box, point) -> list[tuple[int, int]]:
+    """Places to try on a control, best first: the chosen point, then others well inside it (a link
+    wrapped over two lines has nothing at its centre; a row may have another button there)."""
+    x, y, w, h = box
+    spots = [(int(point[0]), int(point[1]))]
+    for fx, fy in ((0.5, 0.5), (0.25, 0.5), (0.75, 0.5), (0.5, 0.25), (0.5, 0.75), (0.1, 0.25), (0.9, 0.75)):
+        p = int(x + w * fx), int(y + h * fy)
+        if p not in spots and (w > 16 or h > 16):
+            spots.append(p)
+    return spots
+
+
+def lands(rect, hit: Element, slack: float = 4) -> bool:
+    """Does a click whose topmost element is `hit` reach the control at `rect`?"""
+    x, y, w, h = rect
+    hx, hy, hw, hh = hit.x, hit.y, hit.w, hit.h
+    if hx >= x - slack and hy >= y - slack and hx + hw <= x + w + slack and hy + hh <= y + h + slack:
+        # It, or something in it. A much smaller control inside is another target (a row's own menu button).
+        return not (hit.actionable and hit.role != "image" and hw * hh < 0.5 * w * h)
+    if hx <= x + slack and hy <= y + slack and hx + hw >= x + w - slack and hy + hh >= y + h - slack:
+        return True  # what holds it: some apps only report the container
+    ix = max(0.0, min(x + w, hx + hw) - max(x, hx))
+    iy = max(0.0, min(y + h, hy + hh) - max(y, hy))
+    return ix * iy > 0.5 * min(w * h, hw * hh) and not hit.actionable
 
 
 def table_payload(elements: list[Element], frame_seq: int, width: int, height: int,
