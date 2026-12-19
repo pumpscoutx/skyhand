@@ -34,8 +34,8 @@ STARTING_S = 30.0  # after opening, the widget shows at once while the microphon
 
 
 def _pill_pinned(snapshot: dict) -> bool:
-    """Keep the pill up between messages when the user opened it and asked to listen until Stop."""
-    return bool(snapshot.get("pill_open")) and bool((snapshot.get("prefs") or {}).get("listen_until_stop", True))
+    """The user opened the pill: it stays until they close it, whatever the microphone or a task does."""
+    return bool(snapshot.get("pill_open"))
 
 
 def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: float | None = None) -> dict | None:

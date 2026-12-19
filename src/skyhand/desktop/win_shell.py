@@ -30,10 +30,16 @@ from ctypes import wintypes
 from pathlib import Path
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
-gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+# Drawing keeps Python's lock from start to end (PyDLL). With WinDLL each of the ~100 small calls in a
+# frame gives the lock away and queues for it again: one frame took 800 ms while a task was busy.
+gdi32 = ctypes.PyDLL("gdi32")
+fast32 = ctypes.PyDLL("user32")  # the quick window calls made in every frame
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-gdiplus = ctypes.WinDLL("gdiplus")
+gdiplus = ctypes.PyDLL("gdiplus")
+dwmapi = ctypes.WinDLL("dwmapi")
+
+from ..act import glide  # noqa: E402
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
@@ -166,6 +172,17 @@ _sig(user32, "SystemParametersInfoW", wintypes.BOOL, U, U, P, U)
 _sig(user32, "UpdateLayeredWindow", wintypes.BOOL, wintypes.HWND, wintypes.HDC, ctypes.POINTER(POINT),
      ctypes.POINTER(SIZE), wintypes.HDC, ctypes.POINTER(POINT), wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION),
      wintypes.DWORD)
+_sig(fast32, "UpdateLayeredWindow", wintypes.BOOL, wintypes.HWND, wintypes.HDC, ctypes.POINTER(POINT),
+     ctypes.POINTER(SIZE), wintypes.HDC, ctypes.POINTER(POINT), wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION),
+     wintypes.DWORD)
+_sig(fast32, "GetWindow", wintypes.HWND, wintypes.HWND, U)
+_sig(fast32, "GetForegroundWindow", wintypes.HWND)
+_sig(fast32, "IsWindowVisible", wintypes.BOOL, wintypes.HWND)
+_sig(fast32, "GetWindowRect", wintypes.BOOL, wintypes.HWND, ctypes.POINTER(RECT))
+_sig(fast32, "GetWindowThreadProcessId", wintypes.DWORD, wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+_sig(fast32, "PeekMessageW", wintypes.BOOL, ctypes.POINTER(MSG), wintypes.HWND, U, U, U)
+_sig(dwmapi, "DwmFlush", ctypes.c_long)
+_sig(dwmapi, "DwmGetWindowAttribute", ctypes.c_long, wintypes.HWND, wintypes.DWORD, P, wintypes.DWORD)
 _sig(user32, "GetDC", wintypes.HDC, wintypes.HWND)
 _sig(user32, "ReleaseDC", I, wintypes.HWND, wintypes.HDC)
 _sig(user32, "SetWindowDisplayAffinity", wintypes.BOOL, wintypes.HWND, wintypes.DWORD)
@@ -287,6 +304,51 @@ def work_area() -> RECT:
     r = RECT()
     user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0)  # SPI_GETWORKAREA
     return r
+
+
+def covered(hwnd) -> tuple[int, int, int, int, bool] | None:
+    """Where another program's window lies over ours (left, top, right, bottom), and whether it is a
+    solid one (not a see-through display clicks pass through, like a volume indicator); or None."""
+    me, other, pid, cloaked = RECT(), RECT(), wintypes.DWORD(), wintypes.DWORD()
+    fast32.GetWindowRect(hwnd, ctypes.byref(me))
+    h = fast32.GetWindow(hwnd, 3)  # GW_HWNDPREV: the one just above
+    for _ in range(5000):  # most are hidden ones; a window that closes meanwhile ends the walk
+        if not h:
+            break
+        if fast32.IsWindowVisible(h):
+            fast32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            fast32.GetWindowRect(h, ctypes.byref(other))
+            if pid.value != os.getpid() and other.left < me.right and me.left < other.right \
+                    and other.top < me.bottom and me.top < other.bottom:
+                dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), 4)  # "visible" but not shown
+                if not cloaked.value:
+                    solid = not user32.GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT
+                    return other.left, other.top, other.right, other.bottom, solid
+        h = fast32.GetWindow(h, 3)
+    return None
+
+
+def keep_on_top(hwnd) -> tuple[int, int, int, int, bool] | None:
+    """On screen and above everything, without taking the keyboard. Returns what was lying over it."""
+    if not fast32.IsWindowVisible(hwnd):
+        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+    over = covered(hwnd)
+    if over or not user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST:
+        user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)  # NOSIZE | NOMOVE | NOACTIVATE
+    return over
+
+
+def beside(area, size, over, gap: float) -> tuple[int, int] | None:
+    """A place at the top of `area` for something of `size` next to `over`, which keeps its own place:
+    right of it, left of it, or below. None when it fills the screen (then only staying on top helps)."""
+    (al, at, ar, ab), (w, h), (l, t, r, b) = area, size, over
+    if r + gap + w <= ar:
+        return round(r + gap), round(at + gap)
+    if l - gap - w >= al:
+        return round(l - gap - w), round(at + gap)
+    if b + gap + h <= ab:
+        return round((al + ar - w) / 2), round(b + gap)
+    return None
 
 
 # The Skyhand mark: a pointer (the "hand" that acts on screen), 24-unit grid. Same path as the web UI's .mark.
@@ -473,7 +535,8 @@ class Canvas:
         gdiplus.GdipDeleteFont(font)
         return box.Width
 
-    def text(self, s, x, y, w, h, size, color, bold=False, align=0, family="Segoe UI Variable Text", valign=1):
+    def text(self, s, x, y, w, h, size, color, bold=False, align=0, family="Segoe UI Variable Text", valign=1,
+             trim=3):
         fam = P()
         if gdiplus.GdipCreateFontFamilyFromName(family, None, ctypes.byref(fam)) != 0:
             gdiplus.GdipCreateFontFamilyFromName("Segoe UI", None, ctypes.byref(fam))
@@ -481,7 +544,7 @@ class Canvas:
         gdiplus.GdipCreateFont(fam, size, 1 if bold else 0, 2, ctypes.byref(font))  # UnitPixel
         fmt = P()
         gdiplus.GdipCreateStringFormat(0x1000, 0, ctypes.byref(fmt))  # NoWrap
-        gdiplus.GdipSetStringFormatTrimming(fmt, 3)  # EllipsisCharacter
+        gdiplus.GdipSetStringFormatTrimming(fmt, trim)  # 3: EllipsisCharacter
         gdiplus.GdipSetStringFormatAlign(fmt, align)
         gdiplus.GdipSetStringFormatLineAlign(fmt, valign)
         b = self._brush(color)
@@ -531,6 +594,14 @@ class Orb:
         self.draft = ""
         self._prev_fg = None
         self._ignore_deactivate_until = 0.0
+        # Motion: the pill widens and narrows, fades in and out, and follows your voice without jumps.
+        self.pill_w = self.level = self.alpha = self.ring = 0.0
+        self.leaving = False
+        self.settled = True
+        self.home = None  # where it belongs; `pos` is where it is, sliding there when they differ
+        self.contested = 0  # checks in a row that the same always-on-top window lay over it
+        self.avoid = None  # that window's place, once the pill has moved beside it
+        self._drawn_at = 0.0
 
     def create(self, hinst, proc) -> None:
         cls = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0x0008, proc, 0, 0, hinst, None,
@@ -550,6 +621,8 @@ class Orb:
         from .orb import orb_view
 
         self.snap = snap
+        if self.open:
+            snap = {**snap, "pill_open": True}  # this news may have been sent a moment before it opened
         t, v = snap.get("task") or {}, snap.get("voice") or {}
         if t.get("endedAt") and self._ended_id != t.get("id"):
             self._ended_id = t.get("id")
@@ -570,17 +643,27 @@ class Orb:
         if self.view is None:
             self.hide()
         else:
-            self.draw()
+            self.leaving = False
+            if not self.visible:
+                self.draw()  # from then on the next frame shows every change
 
-    def tick(self) -> None:
+    def tick(self, now: float | None = None) -> None:
+        """One frame."""
         from .orb import idle_too_long
 
-        if not self.open:
-            return self.hide()
+        if self.leaving or not self.open:
+            return self.fade_out()
         if not self.typing and idle_too_long(self.snap, self.quiet_since, time.monotonic()):
             self.close()
             return
         self.update(self.snap)
+        if self.visible and not self.leaving:
+            self.draw()
+
+    def due(self, now: float) -> bool:
+        """Every frame while something moves; every other one while it only breathes."""
+        busy = self.leaving or not self.settled or self.level > 0.02 or (self.view or {}).get("mode") == "working"
+        return self.visible and now - self._drawn_at >= (0.012 if busy else 0.028)
 
     def show(self) -> None:
         """Open the widget and start listening (the app shortcut, a second start)."""
@@ -598,15 +681,59 @@ class Orb:
 
     def hide(self) -> None:
         if self.visible:
-            user32.ShowWindow(self.hwnd, SW_HIDE)
-            user32.KillTimer(self.hwnd, 1)
-            self.visible = False
+            self.leaving = True  # the next frames fade it out
+
+    def fade_out(self) -> None:
+        if not self.visible:
+            return
+        now = time.monotonic()
+        self.alpha -= min(0.05, now - self._drawn_at) / 0.12
+        self._drawn_at = now
+        if self.alpha > 0:
+            blend = BLENDFUNCTION(0, 0, round(255 * self.alpha), AC_SRC_ALPHA)
+            fast32.UpdateLayeredWindow(self.hwnd, None, None, None, None, None, 0, ctypes.byref(blend), ULW_ALPHA)
+            return
+        user32.ShowWindow(self.hwnd, SW_HIDE)
+        user32.KillTimer(self.hwnd, 1)
+        self.visible = self.leaving = False
+        self.avoid, self.contested = None, 0  # next time: top centre again
+        self.alpha = self.pill_w = 0.0
 
     # ----------------------------------------------------------- drawing
+    def _slide(self, dt: float) -> None:
+        if not self.pos or not self.home or self.pos == self.home:
+            return
+        k = 1 - math.exp(-dt / 0.07)
+        x, y = (p + (h - p) * k for p, h in zip(self.pos, self.home))
+        self.pos = self.home if math.dist((x, y), self.home) < 1 else (x, y)
+
+    def place(self, area, over) -> None:
+        """Top centre of the screen; beside another always-on-top window that keeps claiming that spot."""
+        al, at, ar, ab = area
+        w, h = round(self.W * self.s), round(138 * self.s)
+        centre = (al + (ar - al - w) // 2, at + round(6 * self.s))
+        self.contested = self.contested + 1 if over else max(0, self.contested - 1)
+        if over and self.contested >= 3 and self.avoid is None:
+            self.avoid = over  # raising it again and again would only flicker
+        self.home = (self.avoid and beside(area, (w, h), self.avoid, 6 * self.s)) or centre
+        if self.pos is None:
+            self.pos = self.home
+
+    def _ease_width(self, want: float, dt: float) -> float:
+        self.pill_w = self.pill_w or want
+        self.pill_w += (want - self.pill_w) * (1 - math.exp(-dt / 0.05))
+        if abs(want - self.pill_w) < 0.6:
+            self.pill_w = want
+        self.settled = self.pill_w == want and self.alpha >= 1 and self.pos == (self.home or self.pos)
+        return self.pill_w
+
     def draw(self) -> None:
         view, s = self.view, self.s
         v = self.snap.get("voice") or {}
         now = time.monotonic()
+        dt = min(0.05, now - self._drawn_at)
+        self._drawn_at = now
+        self.alpha = min(1.0, self.alpha + dt / 0.14)
         W = round(self.W * s)
         R = 25 * s  # the logo
         cx, cy = W / 2, 50 * s
@@ -616,7 +743,11 @@ class Orb:
         c = Canvas(W, H)
         try:
             mode = view["mode"]
-            level = float(v.get("level") or 0.0) if mode == "listening" else 0.0
+            loud = float(v.get("level") or 0.0) if mode == "listening" else 0.0
+            self.level += (loud - self.level) * (1 - math.exp(-dt / (0.05 if loud > self.level else 0.16)))
+            level = self.level
+            self._slide(dt)
+            self.ring = (self.ring + dt * (0.55 + 0.5 * level)) % 1.0
             hot = {"typing": "ff7a1a", "listening": "ff7a1a", "working": "ff8a35", "done": "ff9a40", "failed": "ff5a4a", "error": "ff5a4a"}[mode]
             # a soft glow that breathes, and grows with your voice
             breathe = 0.5 + 0.5 * math.sin(now * 2.2)
@@ -628,7 +759,7 @@ class Orb:
             if mode == "listening":
                 # three rings travel outward from the logo, like the rings in it
                 for i in range(3):
-                    ph = (now * (0.55 + 0.5 * level) + i / 3) % 1.0
+                    ph = (self.ring + i / 3) % 1.0
                     r = R + 2 * s + ph * (20 + 10 * level) * s
                     c.arc(cx, cy, r, 0, 360, argb("ffb25c", round(170 * (1 - ph) ** 1.5)), 1.6 * s)
             elif mode == "working":
@@ -652,7 +783,7 @@ class Orb:
             size = 13 * s
             tw = min(c.measure(text, size, bold=text in {"Listening", "Needs your OK", "Done", "Stopped"}), W - 80 * s)
             btn = 26 * s
-            pw = max(150 * s, 16 * s + tw + 12 * s + btn + 6 * s)
+            pw = self._ease_width(max(150 * s, 16 * s + tw + 12 * s + btn + 6 * s), dt)
             px = cx - pw / 2
             for i in range(8, 0, -1):  # a soft drop shadow, mostly below
                 g = i * 1.1 * s
@@ -661,7 +792,7 @@ class Orb:
             c.rounded(px, pill_y, pw, pill_h, pill_h / 2, fill=argb("ffffff", 248), stroke=argb("000000", 18), width=1 * s)
             ink = {"failed": "c0392b", "error": "c0392b"}.get(mode, "1d2129")
             c.text(text, px + 16 * s, pill_y, pw - 16 * s - btn - 14 * s, pill_h, size, argb(ink),
-                   bold=text in {"Listening", "Needs your OK", "Done", "Stopped"})
+                   bold=text in {"Listening", "Needs your OK", "Done", "Stopped"}, trim=3 if self.settled else 0)
             bx, by = px + pw - btn - 5 * s, pill_y + (pill_h - btn) / 2
             hov = self.hover == "stop"
             c.circle(bx + btn / 2, by + btn / 2, btn / 2, argb("33373f" if hov else "111317"))
@@ -674,26 +805,24 @@ class Orb:
             c.close()
 
     def _present(self, c: Canvas, W: int, H: int) -> None:
-        wa = work_area()
         if self.pos is None:
-            self.pos = (wa.left + (wa.right - wa.left - W) // 2, wa.top + round(6 * self.s))
-        pt = POINT(*self.pos)
+            wa = work_area()
+            self.place((wa.left, wa.top, wa.right, wa.bottom), None)
+        pt = POINT(round(self.pos[0]), round(self.pos[1]))
         size, src = SIZE(W, H), POINT(0, 0)
-        blend = BLENDFUNCTION(0, 0, 255, AC_SRC_ALPHA)
-        screen = user32.GetDC(None)
-        user32.UpdateLayeredWindow(self.hwnd, screen, ctypes.byref(pt), ctypes.byref(size), c.dc, ctypes.byref(src), 0,
+        blend = BLENDFUNCTION(0, 0, round(255 * self.alpha), AC_SRC_ALPHA)
+        fast32.UpdateLayeredWindow(self.hwnd, None, ctypes.byref(pt), ctypes.byref(size), c.dc, ctypes.byref(src), 0,
                                    ctypes.byref(blend), ULW_ALPHA)
-        user32.ReleaseDC(None, screen)
         if not self.visible:
             user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
-            user32.SetTimer(self.hwnd, 1, 33, None)  # ~30 frames a second while shown
+            user32.SetTimer(self.hwnd, 1, 100, None)  # only for when a menu holds the frames: see Shell._frames
             self.visible = True
 
     def _draw_typing(self, c: Canvas, cx: float, pill_y: float, pill_h: float, W: int, now: float) -> None:
         s = self.s
         size = 13 * s
         btn = 26 * s
-        pw = min(W - 24 * s, 380 * s)
+        pw = self._ease_width(min(W - 24 * s, 380 * s), 1 / 60)
         px = cx - pw / 2
         for i in range(8, 0, -1):
             g = i * 1.1 * s
@@ -804,6 +933,8 @@ class Orb:
         if name == "stop" and stop == "task":
             self.shell.call_app(lambda app: app.stop_task("stopped from the voice widget"))
         elif name == "stop":
+            if self.ended_at is not None and time.monotonic() - self.ended_at < 0.6:
+                return  # meant for the task, which ended just under the mouse: the pill stays
             self.close()
         elif name == "pill":
             self.start_typing()
@@ -1113,9 +1244,13 @@ class Pointer:
         self.s = max(1.0, user32.GetDpiForSystem() / 96)
         self.hwnd = None
         self.visible = False
-        self.x = self.y = 0.0
-        self.frm = self.to = (0.0, 0.0)
-        self.t0, self.dur = 0.0, 0.0
+        self.path = glide.cursor  # where it is and when it arrives, shared with the clicks
+        self.path.origin = self._mouse
+        self.bob = 0.0  # how much it sways while thinking: eases in and out
+        self.label_a = 0.0
+        self._drawn_at = 0.0
+        self._spot = None
+        self._over = None  # the task whose ending was already shown
         self.label = ""
         self.label_w = 0.0
         self.thinking = False
@@ -1134,60 +1269,61 @@ class Pointer:
         if os.environ.get("SKYHAND_CARD_IN_CAPTURE") != "1":
             user32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
 
+    @staticmethod
+    def _mouse() -> tuple[float, float]:
+        pt = POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        return float(pt.x), float(pt.y)
+
+    def _appear(self) -> None:
+        if self.visible:
+            return
+        if not self.path.shown:
+            self.path.place(*self._mouse())
+            self.path.shown = True
+        self.visible = True
+        self.draw()
+        user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+        user32.SetTimer(self.hwnd, 2, 100, None)  # only for when a menu holds the frames: see Shell._frames
+
     def update(self, snapshot: dict) -> None:
         t = snapshot.get("task")
-        if not t or not snapshot.get("prefs", {}).get("cursor", True):
+        self.path.enabled = bool(snapshot.get("prefs", {}).get("cursor", True))
+        if not t or not self.path.enabled:
             self.hide()
             return
-        tid = t.get("id")
-        if tid is not None and tid != self._task_id:
+        tid, now = t.get("id"), time.monotonic()
+        if tid != self._task_id:
             self._task_id = tid
             self.rippled.clear()
             self.key = None
+            self.ended_t0 = 0.0
+            self.set_label("")
+        if t.get("endedAt"):
+            if self._over == tid or not self.visible:
+                self._over = tid  # it is gone already: later news (your voice) must not bring it back
+                return
+            self.ended_t0 = self.ended_t0 or now
+        self.thinking = t.get("status") == "thinking"
         steps = [s for s in t.get("steps", []) if s.get("kind") == "action" and s.get("gx") is not None]
         step = steps[-1] if steps else None
-        if step is None and t.get("live") and t.get("status") in ("thinking", "running", "starting", "acting"):
-            now = time.monotonic()
-            self.thinking = True
-            if not self.visible:
-                pt = POINT()
-                user32.GetCursorPos(ctypes.byref(pt))
-                self.x, self.y = float(pt.x), float(pt.y)
-                self.frm, self.to = (self.x, self.y), (self.x, self.y)
-                self.dur, self.t0 = 0.0, now
-                user32.SetTimer(self.hwnd, 2, 16, None)
-                self.draw()
-                user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
-                self.visible = True
-            else:
-                self.tick()
-            return
         if step is None:
+            if t.get("live") and t.get("status") in ("thinking", "running", "starting", "acting"):
+                self.thinking = True
+                self._appear()
             return
-        now = time.monotonic()
-        key = (t.get("id"), step.get("id"))
+        key, spot = (tid, step.get("id")), (step["gx"], step["gy"])
         if key != self.key:
-            self.key = key
-            if not self.visible:
-                pt = POINT()
-                user32.GetCursorPos(ctypes.byref(pt))
-                self.x, self.y = float(pt.x), float(pt.y)
-            self.frm, self.to = (self.x, self.y), (float(step["gx"]), float(step["gy"]))
-            dist = math.hypot(self.to[0] - self.x, self.to[1] - self.y)
-            self.t0, self.dur = now, min(0.2, max(0.05, dist / (5200 * self.s)))
-            self.set_label(step.get("label") or "")
-            self.ended_t0 = 0.0
+            same = self.key is not None and spot == self._spot
+            self.key, self._spot = key, spot
+            if not step.get("aimed"):  # otherwise whoever clicks has set it off already
+                self.path.aim(*spot)
+            if not (same and self.label):  # the press that follows a glide keeps its label
+                self.set_label(step.get("label") or "")
         if step.get("status") == "done" and step.get("verb") in self.CLICKS and key not in self.rippled:
             self.rippled.add(key)
-            self.ripple_t0 = max(now, self.t0 + self.dur)
-        self.thinking = t.get("status") == "thinking"
-        if t.get("endedAt") and not self.ended_t0:
-            self.ended_t0 = now
-        if not self.visible:
-            self.visible = True
-            user32.SetTimer(self.hwnd, 2, 16, None)
-            self.draw()
-            user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+            self.ripple_t0 = now + self.path.left(now)
+        self._appear()
 
     def set_label(self, text: str) -> None:
         text = text if len(text) <= 34 else text[:33].rstrip() + "…"
@@ -1201,34 +1337,44 @@ class Pointer:
             user32.ShowWindow(self.hwnd, SW_HIDE)
             user32.KillTimer(self.hwnd, 2)
             self.visible = False
+            self.path.shown = False
         self.key = None
 
-    def tick(self) -> None:
+    def due(self, now: float) -> bool:
+        """Is there anything to redraw? A cursor at rest costs next to nothing."""
+        return self.visible and (self.path.left(self._drawn_at) > 0 or self.thinking or self.bob > 0.01
+                                 or 0 < self.label_a < 1 or bool(self.ended_t0) or now - self.ripple_t0 < 0.5
+                                 or now - self._drawn_at > 0.1)
+
+    def tick(self, now: float | None = None) -> None:
         if not self.visible:
             return
-        now = time.monotonic()
+        now = now or time.monotonic()
         if self.ended_t0 and now - self.ended_t0 > 1.6:
+            self._over = self._task_id
             self.hide()
             return
-        k = 1.0 if self.dur <= 0 else min(1.0, (now - self.t0) / self.dur)
-        e = 1 - (1 - k) ** 3  # ease out
-        self.x = self.frm[0] + (self.to[0] - self.frm[0]) * e
-        self.y = self.frm[1] + (self.to[1] - self.frm[1]) * e
         self.draw(now)
 
     def draw(self, now: float | None = None) -> None:
         now = now or time.monotonic()
+        dt, self._drawn_at = min(0.05, max(0.0, now - self._drawn_at)), now
         s = self.s
         pad = 24 * s
-        moving = now - self.t0 < self.dur
-        bx = by = 0.0
-        if self.thinking and not moving:  # a small figure eight: it is thinking, not stuck
-            ph = (now % 1.6) / 1.6 * 2 * math.pi
-            bx, by = math.sin(ph) * 2.2 * s, math.sin(ph * 2) * 1.2 * s
+        x, y = self.path.at(now)
+        sway = 1.0 if self.thinking and not self.ended_t0 and self.path.left(now) <= 0 else 0.0
+        self.bob += (sway - self.bob) * (1 - math.exp(-dt / 0.12))
+        ph = (now % 1.6) / 1.6 * 2 * math.pi  # a small figure eight: it is thinking, not stuck
+        left, top = math.floor(x - pad), math.floor(y - pad)
+        # The part of a pixel left over is drawn too: it glides instead of stepping from pixel to pixel.
+        bx = math.sin(ph) * 2.2 * s * self.bob + x - pad - left
+        by = math.sin(ph * 2) * 1.2 * s * self.bob + y - pad - top
         alpha = 1.0
         if self.ended_t0:
             alpha = max(0.0, 1 - max(0.0, now - self.ended_t0 - 1.0) / 0.6)
-        show_label = bool(self.label) and not self.thinking and not self.ended_t0
+        want = bool(self.label) and not self.thinking and not self.ended_t0
+        self.label_a = min(1.0, self.label_a + dt / 0.12) if want else max(0.0, self.label_a - dt / 0.12)
+        show_label = bool(self.label) and self.label_a > 0
         lw = self.label_w + 22 * s if show_label else 0
         W = round(pad + 24 * s + max(lw, 0) + pad)
         H = round(pad + 26 * s + (28 * s if show_label else 0) + pad)
@@ -1247,17 +1393,15 @@ class Pointer:
             c.polygon(pts, fill=argb(ACCENT, int(255 * alpha)), stroke=argb("ffffff", int(245 * alpha)), width=1 * s)
             if show_label:
                 lx, ly = tx + 16 * s, ty + 24 * s
-                c.rounded(lx, ly + 2 * s, lw, 24 * s, 12 * s, fill=argb("000000", int(40 * alpha)))
-                c.rounded(lx, ly, lw, 24 * s, 12 * s, fill=argb(SURFACE, int(240 * alpha)),
-                          stroke=argb("ffffff", int(26 * alpha)), width=1)
-                c.text(self.label, lx, ly, lw, 24 * s, 12 * s, argb(FG, int(255 * alpha)), bold=True, align=1)
-            pt = POINT(round(self.x - pad), round(self.y - pad))
+                c.rounded(lx, ly + 2 * s, lw, 24 * s, 12 * s, fill=argb("000000", int(40 * alpha * self.label_a)))
+                c.rounded(lx, ly, lw, 24 * s, 12 * s, fill=argb(SURFACE, int(240 * alpha * self.label_a)),
+                          stroke=argb("ffffff", int(26 * alpha * self.label_a)), width=1)
+                c.text(self.label, lx, ly, lw, 24 * s, 12 * s, argb(FG, int(255 * alpha * self.label_a)), bold=True, align=1)
+            pt = POINT(left, top)
             size, src = SIZE(W, H), POINT(0, 0)
             blend = BLENDFUNCTION(0, 0, 255, AC_SRC_ALPHA)
-            screen = user32.GetDC(None)
-            user32.UpdateLayeredWindow(self.hwnd, screen, ctypes.byref(pt), ctypes.byref(size), c.dc, ctypes.byref(src), 0,
+            fast32.UpdateLayeredWindow(self.hwnd, None, ctypes.byref(pt), ctypes.byref(size), c.dc, ctypes.byref(src), 0,
                                        ctypes.byref(blend), ULW_ALPHA)
-            user32.ReleaseDC(None, screen)
         finally:
             c.close()
 
@@ -1339,7 +1483,7 @@ class Shell:
                 return self._orb_msg(hwnd, msg, wp, lp)
             if hwnd == self.pointer.hwnd:
                 if msg == WM_TIMER:
-                    self.pointer.tick()
+                    self._draw_frame(only_if_stalled=True)
                     return 0
                 return user32.DefWindowProcW(hwnd, msg, wp, lp)
             if msg == WM_CALL:
@@ -1348,7 +1492,8 @@ class Shell:
                 return 0
             if msg == WM_STATE:
                 snap = self._last_state
-                if snap:
+                if snap and snap is not self._shown_state:  # several at once: only the newest counts
+                    self._shown_state = snap
                     self._apply_capture((snap.get("prefs") or {}).get("show_in_recordings", False))
                     self.orb.update(snap)
                     self.card.update(snap)
@@ -1407,7 +1552,7 @@ class Shell:
         try:
             x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short((lp >> 16) & 0xFFFF).value
             if msg == WM_TIMER:
-                self.orb.tick()
+                self._draw_frame(only_if_stalled=True)
                 return 0
             if msg == WM_LBUTTONDOWN:
                 if self.orb.hit(x, y) == "pill":
@@ -1496,7 +1641,9 @@ class Shell:
         tip = "Skyhand · ready" if snap.get("model", {}).get("ready") else "Skyhand · choose a model"
         if t and not t.get("endedAt"):
             tip = f"Skyhand · {t.get('phase', 'working')}"
-        self._tray(NIM_MODIFY, tip)
+        if tip != self._tip:  # asking the taskbar is slow: only when the words change
+            self._tip = tip
+            self._tray(NIM_MODIFY, tip)
 
     def _menu(self) -> None:
         busy = bool(self._last_state and self._last_state.get("busy"))
@@ -1651,6 +1798,55 @@ class Shell:
 
     # ------------------------------------------------------------------ run
     _last_state: dict | None = None
+    _shown_state: dict | None = None
+    _tip = ""
+    _frame_at = _checked_at = 0.0
+    _front = None
+
+    def _draw_frame(self, only_if_stalled: bool = False) -> None:
+        now = time.monotonic()
+        if only_if_stalled and now - self._frame_at < 0.08:
+            return  # the frames are running
+        self._frame_at = now
+        for w in (self.pointer, self.orb):
+            try:
+                if w.due(now):
+                    w.tick(now)
+            except Exception:
+                log_error("drawing")
+        front = fast32.GetForegroundWindow()
+        if front != self._front or now - self._checked_at > 0.4:
+            self._front, self._checked_at = front, now
+            self._stay_visible()
+
+    def _stay_visible(self) -> None:
+        """Whatever opens, goes full screen or changes the display: the pill and the cursor stay on top."""
+        if self.orb.visible and not self.orb.leaving:
+            wa, over = work_area(), keep_on_top(self.orb.hwnd)
+            if wa.right > wa.left:  # zero for a moment while the display changes
+                self.orb.place((wa.left, wa.top, wa.right, wa.bottom), over[:4] if over and over[4] else None)
+        if self.pointer.visible:
+            keep_on_top(self.pointer.hwnd)
+
+    def _frames(self) -> None:
+        """Messages first, then one drawing in step with the screen's own refresh. Nothing shown: it sleeps."""
+        msg = MSG()
+        while True:
+            while fast32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                if msg.message == 0x0012:  # WM_QUIT
+                    return
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+            if not (self.orb.visible or self.pointer.visible):
+                if user32.GetMessageW(ctypes.byref(msg), None, 0, 0) <= 0:
+                    return
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+                continue
+            self._draw_frame()
+            t = time.perf_counter()
+            if dwmapi.DwmFlush() != 0 or time.perf_counter() - t < 0.001:
+                time.sleep(0.008)  # no refresh to wait for (display asleep, remote session)
 
     def _on_state(self, snap: dict) -> None:
         """(brain thread) remember the newest state and wake the UI thread."""
@@ -1733,10 +1929,9 @@ class Shell:
         else:
             self._tray(NIM_MODIFY, "Skyhand", f"Press {self.hotkey.title()} to type, or {self.voice_hotkey.title()} to talk.", "Skyhand is ready")
 
-        msg = MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
+        sys.setswitchinterval(0.001)  # this thread gets its turn quickly while a task is busy,
+        ctypes.WinDLL("winmm").timeBeginPeriod(1)  # and Windows' timers are fine enough to notice
+        self._frames()
         return 0
 
     def quit(self) -> None:

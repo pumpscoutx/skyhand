@@ -257,12 +257,16 @@ class _Reader:
     def landing(self, rect, points) -> tuple[int | None, str]:
         """The first of `points` (screen pixels) where a click reaches the control at `rect`
         (x, y, w, h), as (index, ""); (None, what is there instead) when none does."""
+        from .overlay_win import let_through
+
         with self._lock:
             uia = self._uia()
             covering = ""
             for i, (px, py) in enumerate(points):
                 pt = wintypes.POINT(round(px), round(py))
                 top = self.user32.WindowFromPoint(pt)
+                if top and self._pid(top) == os.getpid() and let_through(px, py, 0.4):
+                    top = self.user32.WindowFromPoint(pt)  # the pill lets this click through
                 if top and self._pid(top) == os.getpid():
                     covering = covering or "Skyhand's own window"
                     continue

@@ -773,10 +773,19 @@ class LiveAgent:
                                           "or scroll it into view.")
                     if spot is not None:
                         f.x, f.y = spot
+                    wait = max(await self._preview_pointer(f), self.perf.pointer_settle_s)
+                    if wait > 0:
+                        await asyncio.sleep(wait)  # the cursor arrives, then the press
+                        spot = await self._land(f.box, (f.x, f.y))  # the page may have moved meanwhile
+                        if isinstance(spot, str):
+                            again = await self.resolver.find(desc, wait_s=self.perf.click_wait_strict_s, strict=True)
+                            if again is not None:
+                                f, spot = again, await self._land(again.box, (again.x, again.y))
+                            if isinstance(spot, str):
+                                return None, f"didn't click {desc!r}: it moved or was covered just before the click ({spot})"
+                        if spot is not None:
+                            f.x, f.y = spot
                 self._ref(f)
-                if strict and line.lstrip().lower().startswith("click"):
-                    await self._preview_pointer(f)
-                    await asyncio.sleep(self.perf.pointer_settle_s)
             else:
                 f = self.refs.get(m.group(3))
                 if f is None:
@@ -1320,27 +1329,30 @@ class LiveAgent:
         self._screen_text_cache = (now, out)
         return {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
 
-    async def _preview_pointer(self, found: Found) -> None:
-        """Skyhand's on-screen cursor glides to the target before the OS click lands."""
+    async def _preview_pointer(self, found: Found) -> float:
+        """Skyhand's on-screen cursor sets off for the target. Returns the seconds until it is there."""
         frame = self.s.ring.newest()
         if frame is None or frame.display is None:
-            return
+            return 0.0
+        from ..act import glide
         from ..act.mapping import Mapping
 
         try:
             gx, gy = Mapping.for_frame(frame).to_global(found.x, found.y)
         except Exception:
-            return
+            return 0.0
         n = getattr(self.s, "_ui_action_id", 90_000) + 1
         self.s._ui_action_id = n
         emit = getattr(self.s, "_emit", None)
         if emit is None:
-            return
+            return 0.0
+        wait = glide.cursor.aim(round(gx), round(gy))
         emit(
             {
                 "kind": "action",
                 "id": n,
-                "verb": "click",
+                "verb": "point",  # not the click yet: the ripple belongs to the real press
+                "aimed": True,
                 "text": f'click @"{found.label}"',
                 "gx": round(gx),
                 "gy": round(gy),
@@ -1348,6 +1360,7 @@ class LiveAgent:
             }
         )
         emit({"kind": "action.done", "id": n})
+        return wait
 
     async def fast_command(self, text: str, *, continue_session: bool = False) -> dict | None:
         """AX/reflex click or keys without waiting on the live model (milliseconds when target is clear).

@@ -83,9 +83,12 @@ def key_input(vk: int, up: bool, scan: int = 0, unicode: bool = False) -> INPUT:
 
 def normalize_abs(x: float, y: float, vx: int, vy: int, vw: int, vh: int) -> tuple[int, int]:
     """Virtual-desktop pixel -> SendInput's 0..65535 absolute range."""
-    nx = round((x - vx) * 65535 / max(vw - 1, 1))
-    ny = round((y - vy) * 65535 / max(vh - 1, 1))
-    return min(max(nx, 0), 65535), min(max(ny, 0), 65535)
+    def axis(p: float, start: int, size: int) -> int:
+        px = min(max(int((p - start + 0.5) // 1), 0), max(size - 1, 0))
+        # The middle of the pixel: Windows rounds down, so its edge can land on the one before.
+        return min(((2 * px + 1) * 65536) // (2 * max(size, 1)), 65535)
+
+    return axis(x, vx, vw), axis(y, vy, vh)
 
 
 def utf16_units(text: str) -> list[int]:
@@ -148,6 +151,15 @@ class Win32Backend:
     def _key(self, vk: int, up: bool) -> INPUT:
         return key_input(vk, up, scan=self.user32.MapVirtualKeyW(vk, 0))
 
+    def _through(self, seconds: float) -> None:
+        """Skyhand's pill may float over the target: its own clicks go to the app underneath."""
+        from .overlay_win import let_through
+
+        try:
+            let_through(*self._cursor(), seconds)
+        except OSError:
+            pass
+
     # -- public
     def post(self, e: OSEvent) -> None:
         if e.kind == "sleep":
@@ -161,6 +173,7 @@ class Win32Backend:
             if e.x is not None and (e.x, e.y) != self._cursor():
                 self._move(e.x, e.y)
             down_flag, up_flag = BUTTONS[e.button]
+            self._through(0.4)
             self._send(mouse_input(down_flag if e.kind == "mouse_down" else up_flag))
             return
         if e.kind == "key_down":
@@ -188,6 +201,7 @@ class Win32Backend:
             time.sleep(0.004)
             return
         if e.kind == "scroll":
+            self._through(0.25)
             # events.py uses CGEvent line units: dy > 0 is up, dx > 0 is left.
             # Windows: wheel > 0 is up, hwheel > 0 is right.
             if e.dy:

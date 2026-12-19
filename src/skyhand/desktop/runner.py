@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from ..act import glide
 from ..act.executor import INPUT_VERBS, Executor
 from ..act.mapping import Mapping
 from ..commands import ELEMENT_VERBS, Command, describe_command
@@ -67,20 +68,30 @@ class AnnouncingExecutor(Executor):
         n = self._n
         announce = self.on_action and cmd.verb in (INPUT_VERBS - {"wait"}) | {"launch"}
         if announce:
-            where = {}
-            x, y = cmd.args.get("x"), cmd.args.get("y")
+            where, wait, a = {}, 0.0, cmd.args
+            x, y = a.get("x", a.get("x1")), a.get("y", a.get("y1"))
+            if a.get("points"):
+                x, y = a["points"][0]
             if frame is not None and isinstance(x, (int, float)) and isinstance(y, (int, float)):
                 try:
                     gx, gy = Mapping.for_frame(frame).to_global(x, y)
-                    where = {"gx": round(gx), "gy": round(gy)}
+                    where = {"gx": round(gx), "gy": round(gy), "aimed": True}
+                    wait = glide.cursor.aim(where["gx"], where["gy"])
                 except Exception:
                     pass
             self.on_action({"kind": "action", "id": n, "verb": cmd.verb, "text": describe_command(cmd),
                             "live": self.live, **where})
+            if wait > 0 and cmd.verb in ("click", "double", "drag", "stroke"):
+                await asyncio.sleep(wait)  # the press happens when the cursor is there, not before
         res = await super().execute(cmd, frame)
         if announce:
             self.on_action({"kind": "action.done", "id": n, "error": res.error})
         return res
+
+    async def _post(self, ev) -> None:
+        await super()._post(ev)
+        if ev.kind == "mouse_drag" and ev.x is not None:
+            glide.cursor.place(ev.x, ev.y)
 
     async def _element(self, cmd, frame):
         """`click #N`, `focus #N`, `type #N "..."` on Windows: a click at the element's

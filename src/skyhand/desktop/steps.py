@@ -122,7 +122,7 @@ class TaskState:
         elif kind == "action":
             d = describe_step(ev.get("text", ""), ev.get("verb", ""))
             step = {"id": ev.get("id"), "kind": "action", "verb": ev.get("verb"), **d, "status": "running", "at": now,
-                    "gx": ev.get("gx"), "gy": ev.get("gy")}
+                    "gx": ev.get("gx"), "gy": ev.get("gy"), "aimed": bool(ev.get("aimed"))}
             for i, s in enumerate(t["steps"]):
                 if s.get("kind") == "action" and s.get("id") == step["id"]:
                     t["steps"][i] = {**s, **step}

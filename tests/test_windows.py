@@ -39,9 +39,9 @@ def test_every_named_key_has_a_windows_code():
 @needs_win_modules
 def test_absolute_coordinates_span_the_virtual_desktop():
     # Two monitors: one left of the primary at x=-1920, 3840x1080 in total.
-    assert normalize_abs(-1920, 0, -1920, 0, 3840, 1080) == (0, 0)
-    assert normalize_abs(1919, 1079, -1920, 0, 3840, 1080) == (65535, 65535)
-    assert normalize_abs(5000, -50, -1920, 0, 3840, 1080) == (65535, 0)  # clamped
+    assert normalize_abs(-1920, 0, -1920, 0, 3840, 1080) == (8, 30)
+    assert normalize_abs(1919, 1079, -1920, 0, 3840, 1080) == (65527, 65505)
+    assert normalize_abs(5000, -50, -1920, 0, 3840, 1080) == (65527, 30)  # clamped
 
 
 @needs_win_modules
