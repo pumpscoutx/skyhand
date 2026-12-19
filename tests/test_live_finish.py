@@ -292,3 +292,34 @@ def test_a_long_name_without_its_end_is_the_one_that_begins_so():
 def test_a_search_field_is_the_pages_not_the_address_bar():
     assert match_ax_strict("search field", [BAR, TAB_SEARCH]) is None
     assert match_ax_strict("address bar", [BAR, TAB_SEARCH])[0] is BAR
+
+
+def test_a_page_that_never_answered_is_asked_again_until_it_is_read(monkeypatch):
+    import sys
+
+    if sys.platform != "win32":
+        return
+    from skyhand.act import uia_win as u
+
+    asked, clock = [], [100.0]
+
+    class User32:
+        def EnumChildWindows(self, h, each, _):
+            each(7, 0)
+
+        def GetClassNameW(self, h, buf, n):
+            buf.value = "Chrome_RenderWidgetHostHWND"
+
+        def SendMessageTimeoutW(self, *a):
+            asked.append(clock[0])
+
+    r = u._Reader.__new__(u._Reader)
+    r.user32 = User32()
+    monkeypatch.setattr(u.time, "monotonic", lambda: clock[0])
+    for clock[0] in (100.0, 100.1, 100.7):
+        r._wake_web(1)
+    assert sorted(set(asked)) == [100.0, 100.7]
+    r._answered.add(1)  # its page has been read
+    clock[0] = 200.0
+    r._wake_web(1)
+    assert 200.0 not in asked

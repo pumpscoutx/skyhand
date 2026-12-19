@@ -50,6 +50,7 @@ P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE
 # Chromium's <select> (Chrome, Edge, Electron) says only that it has no editable text.
 P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK = 30046, 30040, 30024
 P_HELP, P_DESCRIPTION = 30013, 30159  # what a field without a name says about itself
+WAKE_AGAIN_S = 0.5
 FIELDS = {50003, 50004}  # combo box, edit
 TREESCOPE_DESCENDANTS = 4
 WM_GETOBJECT, OBJID_CLIENT, UIA_ROOT_OBJECT_ID, SMTO_ABORTIFHUNG = 0x003D, -4, -25, 0x0002
@@ -193,7 +194,8 @@ class _Reader:
     def _wake_web(self, hwnd: int) -> None:
         """Chrome, Edge and Electron build a page's accessibility tree only once a screen reader
         asks the page's own window for it; until then the page is missing from the read (its
-        links, fields and buttons). Ask once per page window, as a screen reader would."""
+        links, fields and buttons). Ask each page window, as a screen reader would, and again while its
+        page is still missing: one that was busy or covered when asked never heard it."""
         found: list[int] = []
 
         @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
@@ -205,11 +207,13 @@ class _Reader:
             return True
 
         self.user32.EnumChildWindows(wintypes.HWND(hwnd), each, 0)
-        woken = self.__dict__.setdefault("_woken", set())
+        woken = self.__dict__.setdefault("_woken", {})  # page window -> when it was last asked
+        answered = self.__dict__.setdefault("_answered", set())  # windows whose page has been read
+        now = time.monotonic()
         for child in found:
-            if child in woken:
+            if child in woken and (hwnd in answered or now - woken[child] < WAKE_AGAIN_S):
                 continue
-            woken.add(child)
+            woken[child] = now
             result = ctypes.c_size_t()
             for objid in (UIA_ROOT_OBJECT_ID, OBJID_CLIENT):
                 self.user32.SendMessageTimeoutW(wintypes.HWND(child), wintypes.UINT(WM_GETOBJECT), wintypes.WPARAM(0),
@@ -217,6 +221,7 @@ class _Reader:
                                                 wintypes.UINT(200), ctypes.byref(result))
         if len(woken) > 512:
             woken.clear()
+            answered.clear()
 
     def read(self, hwnd: int | None = None) -> list[Element]:
         with self._lock:
@@ -487,6 +492,8 @@ class _Reader:
         finally:
             for o in (arr, req, cond, root):
                 _release(o)
+        if cls.value.startswith("Chrome_WidgetWin"):
+            (self._answered.add if any(e.role == "document" for e in out) else self._answered.discard)(hwnd)
         name_fields(out)
         if desktop:
             kinds = desktop_kinds()
