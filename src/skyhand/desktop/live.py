@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
+from ..act.focus import failed
 # The live resolver (live.resolve) matches "the Pricing link" with the Mac's role names.
 AX_ROLES = {
     "button": "AXButton", "splitbutton": "AXMenuButton", "link": "AXLink", "textfield": "AXTextField",
@@ -97,7 +98,7 @@ class WindowsLiveHost:
         # The brain only carries out lines here (the realtime model writes them): its dispatch
         # has the focus guard, safety gate and timing every task uses.
         self.brain = Brain(provider=get_provider("fake:demo", cfg), decider=decider, ring=self.ring,
-                           executor=self.executor, gate=SafetyGate(decider, mode="off", live=self.live),
+                           executor=self.executor, gate=SafetyGate(decider, mode="off", live=self.live, confirm=self._confirm),
                            clock=self.clock, killswitch=self.killswitch, tasks=self.tasks,
                            printer=lambda line: None, config=BrainConfig(dry_run=not self.live))
         self.brain.task = "Live"
@@ -131,6 +132,15 @@ class WindowsLiveHost:
         agent.cancel_tools()
         self._emit({"kind": "note", "text": f"Stopped what it was doing: you used the {kind.split('_')[0]}"})
 
+    async def _confirm(self, cmd, verdict) -> bool:
+        """What the safety gate would ask about: only a drag this request's own drawing or moving
+        step worked out, once. Everything else it stops stays stopped."""
+        lines = getattr(self.agent, "pressable", None) or set()
+        if cmd.verb in ("drag", "stroke") and cmd.raw in lines:
+            lines.discard(cmd.raw)
+            return True
+        return False
+
     # --------------------------------------------------- what LiveAgent calls
     async def emit(self, kind: str, **kw) -> None:
         self._emit({"kind": kind, **kw})
@@ -162,7 +172,7 @@ class WindowsLiveHost:
             lines = ["press win+r", f"wait {max(ms, 150)}", f'type "{url}"', "press enter",
                      f"wait {max(settle, 550)}"]
         out = await self.live_act(lines)
-        bad = [x for x in out if any(w in x.lower() for w in ("denied", "error", "skipped", "busy", "refused"))]
+        bad = [x for x in out if failed(x)]
         if bad:
             raise RuntimeError(f"could not open {url}: {bad[-1][:160]}")
 

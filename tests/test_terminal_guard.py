@@ -31,3 +31,20 @@ def test_process_name_of_this_process_is_python():
 
     name = process_name(os.getpid())
     assert name.startswith("python") if sys.platform == "win32" else name == ""
+
+
+def test_only_keys_that_leave_the_terminal_pass():
+    def why(*keys):
+        return terminal_refusal("press", TERMINAL, "open the notes app", name_of=names, keys=keys)
+
+    assert why("cmd") is None and why("option", "tab") is None
+    for keys in (("enter",), ("escape",), ("cmd", "v"), ("control", "c"), ("cmd", "r"), ()):
+        assert why(*keys)
+
+
+def test_a_result_is_judged_by_its_outcome_not_by_the_words_typed():
+    from skyhand.act.focus import failed
+
+    assert failed("press win (refused: a terminal is in front)") and failed('type "hi" (error: no field)')
+    assert failed("click 5 5 (denied: no)") and failed("click 5 5 (skipped: interrupted)")
+    assert not failed('type "the error was refused, \\"busy\\"" (ok)') and not failed("click 5 5 (ok)")

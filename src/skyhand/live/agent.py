@@ -28,7 +28,8 @@ from ..decide.base import Question
 from ..osinfo import IS_WINDOWS
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
-from . import harness, places, policy, reflex, shortcuts
+from ..act.focus import failed
+from . import drawing, harness, places, policy, reflex, shortcuts
 from .perf import LivePerf, live_perf
 from .resolve import ADDRESS_BAR, TEXT_ROLES, Found, Resolver
 
@@ -40,8 +41,10 @@ Tools:
 - act(lines): run Skyhand command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
-    goto "https://..." launch "App name"
+    goto "https://..." launch "App name"     drag @"item" @"place"
+    draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
+  Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
   Popups: use the words on the popup (Accept, Cancel, ×). Social feeds: click @"Reply" with post context (e.g. @"Reply under this post" or @"Reply near [unique words from the post]") so Skyhand does not hit Share/Like. Icons: use the accessibility name (Reply, Share, Comment). Many similar items: "near …" or "second …". Skyhand targets leaf controls, not row centres.
   To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. In a chat: type into the message box the user is already in (click @"message field"); don't start a new conversation or change its settings unless they asked. When they say "type here" / "in this chat", click the focused multiline field (or type if it already has focus). To open a site: goto "https://its-address" (one step, from any app; you know the addresses of well-known sites). To open an installed app: launch "its name". The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page). Never type a product search or plain words into the address bar. After Skyhand opens a site or search URL for you, do not press ctrl+l or type the site's URL again—read() the page and work there.
   Describe targets with the words shown on screen (their language), never in another language.
@@ -69,7 +72,8 @@ if IS_WINDOWS:
 TOOLS = [
     ToolSpec(
         "act",
-        "Run Skyhand command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait). Use @\"description\" or a find ref instead of coordinates.",
+        "Run Skyhand command lines in order (click @\"target\", type \"text\", press KEY, scroll, wait, drag @\"item\" @\"place\", "
+        "draw line|curve|oval with numbers 0-1000). Use @\"description\" or a find ref instead of coordinates.",
         {
             "type": "object",
             "properties": {"lines": {"type": "array", "items": {"type": "string"}, "description": "One command per item."}},
@@ -165,6 +169,7 @@ ACTED_KEEP = 48  # evidence kept across long tasks / follow-ups
 DRIVE_MAX_STEPS = 120
 DRIVE_MAX_S = 20 * 60
 MAX_FINISH_REJECTIONS = 2  # finish said not_done this often: stop rather than redo (a second order, a second booking)
+ASKS_TO_MOVE = re.compile(r"\b(drag|move|drop|put|place|reorder|rearrange|sort|swap|slide|arrange)\b", re.I)
 STOP_WORDS = re.compile(r"^\s*(stop|cancel|wait|hold on|pause|never ?mind|that'?s (?:it|all|enough))\b", re.I)
 
 
@@ -723,7 +728,14 @@ class LiveAgent:
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
         line = re.sub(r'^(\s*(?:click|double|move|scroll)\s+)(?=")', r"\1@", line, flags=re.I)  # click "Save": the @ forgotten
+        if drawing.is_drawing(line):
+            stroke, why = drawing.to_screen(line, await self._drawing_square())
+            if stroke:
+                self._let_press(stroke)
+            return stroke, why
         m = REF.search(line)
+        if m and line.lstrip().lower().startswith("drag"):
+            return await self._resolve_drag(line)
         if m:
             desc = m.group(1) or m.group(2)
             frame = self.s.ring.newest()
@@ -745,6 +757,9 @@ class LiveAgent:
                 )
                 if f is None:
                     msg = f"could not find {desc!r} on screen"
+                    near = self._names_like(desc)
+                    if near:
+                        return None, msg + f". On screen now: {near}. Use one of these exact names if it is what you mean."
                     if strict:
                         msg += " (or several things matched—be more specific, e.g. near a product name)"
                     return None, msg
@@ -805,6 +820,75 @@ class LiveAgent:
                 return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
 
+    async def _drawing_square(self) -> tuple[float, float, float]:
+        """Where drawings go, the same for a whole request: later strokes fit the earlier ones."""
+        if getattr(self, "_square", None) is None:
+            frame = self.s.ring.newest()
+            els = await self._read_elements(fresh=True)
+            self._square = drawing.free_square(els or [], frame.width, frame.height)
+        return self._square
+
+    async def _resolve_drag(self, line: str) -> tuple[str | None, str | None]:
+        """drag @"item" @"place": both ends by name."""
+        ends = []
+        for m in REF.finditer(line):
+            desc = m.group(1) or m.group(2)
+            f = self.refs.get(m.group(3)) if not desc else await self.resolver.find(
+                desc, wait_s=self.perf.click_wait_strict_s, strict=True)
+            if f is None:
+                return None, f"could not find {desc or m.group(3)!r} on screen"
+            ends += [f.x, f.y]
+        if len(ends) != 4:
+            return None, 'drag needs two things on screen: drag @"item" @"place"'
+        if not ASKS_TO_MOVE.search(self.request or self.user_text):
+            return None, "the user did not ask to move anything"
+        drag = "drag " + " ".join(map(str, ends))
+        self._let_press(drag)
+        return drag, None
+
+    def _let_press(self, line: str) -> None:
+        """This exact drag was worked out by Skyhand (a stroke on a free part of a canvas, or one named
+        thing onto another, as asked): the safety gate lets it run once. Any other drag stays refused."""
+        self.pressable = {*getattr(self, "pressable", ()), line}
+
+    def _names_like(self, desc: str) -> str:
+        """Names on screen close to one that wasn't found, so the next try can be exact."""
+        import difflib
+
+        cache = getattr(self, "_screen_cache", None)
+        names = list(dict.fromkeys(str(e.get("title") or e.get("label") or "").strip() for e in (cache[1] if cache else []) or []))
+        want = set(re.findall(r"\w{3,}", desc.lower()))
+        near = [n for n in names if n and len(n) <= 60 and (
+            want & set(re.findall(r"\w{3,}", n.lower()))
+            or difflib.SequenceMatcher(None, desc.lower(), n.lower()).ratio() > 0.6)]
+        return ", ".join(f'"{n}"' for n in near[:6])
+
+    async def _picture_changed(self, before, found=None) -> bool:
+        """Did the picture change although no text did? Canvases, games and highlighted buttons list
+        nothing new. After a click only the place clicked counts: a video elsewhere proves nothing."""
+        try:
+            t = self.last_act_t
+            if found is None:  # only a drawing is worth waiting for; a click uses what has already arrived
+                await self.s.ring.wait_for(lambda f: f.t > t + 0.03, timeout=0.3)
+            after = self.s.ring.newest()
+            if before is None or after is None or after.t <= max(before.t, t):
+                return False
+            if found is None:
+                a, b = (Image.open(BytesIO(f.jpeg)).convert("RGB") for f in (before, after))
+                return diff_box(a, b)[1] is not None
+            x, y, w, h = found.box or (found.x - 20, found.y - 20, 40, 40)
+            spots = []
+            for f in (before, after):
+                im = Image.open(BytesIO(f.jpeg))
+                full = im.width
+                im.draft("RGB", (im.width // 2, im.height // 2))  # half size unpacks several times faster
+                k = im.width / full
+                spots.append(im.crop((int(max(0, x - 12) * k), int(max(0, y - 12) * k), int(min(full, x + w + 12) * k),
+                                      int(min(im.height / k, y + h + 12) * k))).convert("RGB"))
+            return diff_box(*spots)[1] is not None
+        except Exception:
+            return False
+
     async def tool_act(self, lines: list[str] | str = ()) -> dict:
         """Every action follows policy.py: don't abandon the task, check the effect, and never
         repeat a failure a third time. Silent when things go right."""
@@ -814,7 +898,7 @@ class LiveAgent:
             lines = list(lines or ())
         if not lines:
             return {"ok": False, "error": "no lines"}
-        if len(lines) > 12:
+        if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else 12):
             return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most 12. "
                                           "Nothing was done: split it into smaller batches."}
         why_batch = harness.check_act_batch(
@@ -905,6 +989,8 @@ class LiveAgent:
         page_moved = False
         effect_wait_s = 0.0
         ambiguous_click = None
+        picture = self.s.ring.newest() if hasattr(self.s, "ring") else None
+        drew = any(re.match(r"\s*(draw|stroke|drag)\b", l, re.I) for l in lines)
         async with self.act_lock:
             for idx, line in enumerate(lines):
                 self._last_found = None
@@ -953,7 +1039,7 @@ class LiveAgent:
                             field_at = f0
                             if not c.get("focused"):
                                 pre = await self.s.live_act([f"click {f0.x} {f0.y}"])
-                                if any("denied" in s or "error" in s for s in pre):
+                                if any(failed(s) for s in pre):
                                     return {"ok": False, "done": done, "error": pre[-1]}
                                 editing = True
                         else:
@@ -1032,7 +1118,7 @@ class LiveAgent:
                 opener = getattr(self.s, "open_url", None) if verb == "goto" else None
                 out = [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
                 status = out[-1] if out else "no result"
-                status_ok = not any(w in status.lower() for w in ("denied", "error", "skipped", "busy"))
+                status_ok = not failed(status)
                 if verb == "click" and click_found is not None and status_ok and deep_verify:
                     miss = await self._verify_click(click_found, click_before if click_before is not None else before)
                     if miss:
@@ -1088,7 +1174,7 @@ class LiveAgent:
                     invalidate = getattr(self.s, "invalidate_elements", None)
                     if invalidate is not None:
                         invalidate()
-                if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
+                if failed(status):
                     return {"ok": False, "done": done, "error": status}
         res = {"ok": True, "done": done}
         harness.note_act(getattr(self, "scope", None))
@@ -1096,6 +1182,10 @@ class LiveAgent:
         if cleared:
             res["dismissed"] = cleared
         changed = await self._what_changed(before, wait_s=effect_wait_s or None)
+        if changed.startswith("Nothing") and (drew or self._last_found is not None) \
+                and await self._picture_changed(picture, None if drew else self._last_found):
+            changed = ("The strokes show on the canvas now." if drew else
+                       f"{self._last_found.label} looks different now (the text on screen is the same).")
         after = getattr(self, "_after", None)
         if after is not None and before is not None and _address(after) != _address(before):
             self.unsaved = False  # another page: nothing typed is waiting here any more
@@ -1425,7 +1515,7 @@ class LiveAgent:
                     before_snap = self._snap_of(els)
                     async with self.act_lock:
                         out = await self.s.live_act(lines)
-                    ok = bool(out) and not any(w in out[-1].lower() for w in ("denied", "error", "skipped", "busy"))
+                    ok = bool(out) and not failed(out[-1])
                     if not ok:
                         return {"ok": False, "error": out[-1] if out else "type failed"}
                     after_els = await self._read_elements(fresh=True)
@@ -1733,7 +1823,7 @@ class LiveAgent:
             finally:
                 self._shortcut_busy = False
             status = out[-1] if out else "no result"
-            ok = not any(w in status for w in ("denied", "error", "skipped", "busy"))
+            ok = not failed(status)
             if ok:
                 self.acted.append(f"{r.lines[0]} -> {status}"[:200])
                 self.last_act_t = self.s.clock.now()
@@ -1873,6 +1963,8 @@ class LiveAgent:
     def begin(self, request: str) -> None:
         """A new request: what finish checks against, and the state it compares with."""
         self.request = request
+        self._square = None
+        self.pressable = set()
         self.seen_text = ""
         self.outcome = None
         self.acted = []
@@ -2037,7 +2129,9 @@ class LiveAgent:
                 await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
             # With the screen's text at hand the judge reads it: a screenshot added made it doubt
             # plain confirmations (0.3 against 0.85 for the same evidence) and costs time.
-            frame = None if (fresh.get("text") or "").strip() else self.s.ring.newest()
+            # (A drawing is the exception: only the picture shows it.)
+            drew = any(re.match(r"(draw|stroke|drag)\b", a) for a in self.acted)
+            frame = None if (fresh.get("text") or "").strip() and not drew else self.s.ring.newest()
             q = Question(name="step_done", kind="predicate",
                          instructions="Was the request completed? Use the latest screenshot, the screen text and the "
                                       "list of actions carried out as evidence.")

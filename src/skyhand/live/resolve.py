@@ -118,6 +118,19 @@ def exact_matches(target: str, candidates: list[dict]) -> list[dict]:
     return []
 
 
+def name_part(c: dict, candidates: list[dict]) -> dict | None:
+    """A row in a list is as wide as all its columns: the part of it that holds its name, when it has
+    one. (The middle of the row may be a date, or another row action.)"""
+    if c.get("role") not in ("AXCell", "AXRow") or not plain(c.get("title")):
+        return None
+    inside = [p for p in candidates or () if p is not c and p.get("w", 0) > 0 and p.get("h", 0) > 0
+              and p["w"] * p["h"] < 0.8 * c["w"] * c["h"]
+              and c["x"] - 2 <= p["x"] and p["x"] + p["w"] <= c["x"] + c["w"] + 2
+              and c["y"] - 2 <= p["y"] and p["y"] + p["h"] <= c["y"] + c["h"] + 2
+              and plain(c.get("title")) in (plain(p.get("value")), plain(p.get("title")))]
+    return min(inside, key=lambda p: p["x"]) if inside else None
+
+
 ADDRESS_BAR = re.compile(r"address (?:and search )?bar|location bar|omnibox|page address", re.I)
 NEGATIONS = {"dont", "not", "never", "no", "without"}
 
@@ -359,10 +372,14 @@ class Resolver:
         except Exception:
             return False
 
-    def _found(self, c: dict, via: str, t0: float, score: float, target: str = "") -> Found:
+    def _found(self, c: dict, via: str, t0: float, score: float, target: str = "", cands: list[dict] = ()) -> Found:
         from .click_target import click_point, found_label, wants_close_control
 
         x, y = click_point(target, c)
+        part_named = name_part(c, cands)
+        if part_named is not None:
+            c = {**c, **{k: part_named[k] for k in ("x", "y", "w", "h")}}
+            x, y = int(c["x"] + min(c["w"] / 2, 24)), int(c["y"] + c["h"] / 2)  # where its text begins
         # The × of a tab that doesn't list one is a spot on the tab, not the tab: nothing to check it against.
         part = c.get("role") == "AXTab" and wants_close_control(target)
         box = None if part else (c.get("x", 0), c.get("y", 0), c.get("w", 0), c.get("h", 0))
@@ -448,7 +465,7 @@ class Resolver:
             if m:
                 c, s = m
                 self.stats["ax"] += 1
-                return self._found(c, "ax", t0, s, target)
+                return self._found(c, "ax", t0, s, target, cands)
             now = time.perf_counter()
             sig = len(cands), tuple(sorted(str(c.get("title") or "") for c in cands))
             if sig != last_sig:

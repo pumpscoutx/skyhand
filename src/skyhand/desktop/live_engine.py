@@ -16,6 +16,9 @@ import time
 from typing import Any, Callable
 
 IDLE_CLOSE_S = 120.0
+# Why a request ended for good: starting it up again would repeat what failed, or act against the user.
+FINAL_STOPS = ("the user took over", "you stopped it", "too many", "the finish check", "step or time budget",
+               "waiting for the user", "aborted")
 REQUEST_LIMIT_S = 300.0
 QUIET_DONE_S = 2.0  # default; overridden from cfg.live_quiet_done_s in LiveEngine
 STABLE_WORDS_S = 0.48  # default; overridden from cfg.live_stable_words_s in LiveEngine
@@ -327,7 +330,7 @@ class LiveEngine:
                     elif agent.outcome is None and agent.drive_stopped.startswith("done by a reflex") and same_thread:
                         agent.driving = True
                         agent.drive_stopped = ""
-                    elif same_thread and (
+                    elif same_thread and not agent.drive_stopped.startswith(FINAL_STOPS) and (
                         agent.outcome is None or agent.outcome.get("status") == "not_done"
                     ):
                         agent.driving = True
@@ -357,7 +360,9 @@ class LiveEngine:
             elif status in ("not_done", "unverified"):
                 status = "unverified"
             if status == "unverified" and hold.get("continuous_pill"):
-                return {"status": "done", "summary": (summary or "Say the next step on screen.")[:400],
+                gave_up = agent.drive_stopped.startswith(("too many", "step or time"))
+                return {"status": "done", "summary": (summary or ("I couldn't finish that. What should I try?" if gave_up
+                                                                  else "Say the next step on screen."))[:400],
                         "continuing": True, "ms": round((time.monotonic() - started) * 1000)}
             if status in ("not_done", "timeout", "unverified") and follow and hold.get("continuous_pill"):
                 return {"status": "done", "summary": (summary or "Keep going — say continue or the next click.")[:400],

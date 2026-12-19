@@ -13,6 +13,7 @@ now; elsewhere `front_window` returns None and nothing is checked.
 """
 from __future__ import annotations
 
+import re
 import sys
 
 GUARDED = {"click", "double", "drag", "stroke", "type", "press", "hold", "el_type"}  # land in whatever is in front
@@ -72,9 +73,20 @@ def process_name(pid: int) -> str:
         k32.CloseHandle(h)
 
 
-def terminal_refusal(verb: str, now: Front | None, task: str, name_of=process_name) -> str | None:
+LEAVES_WINDOW = ({"cmd"}, {"option", "tab"})  # Windows key, Alt+Tab: Windows takes them, the terminal gets nothing
+FAILED = re.compile(r"\b(denied|error|skipped|busy|refused)\b", re.I)
+
+
+def failed(status: str) -> bool:
+    """Did this action's result line say it didn't run? Words typed or named by the action don't count."""
+    return bool(FAILED.search(re.sub(r'"(?:\\.|[^"\\])*"', '""', status)))
+
+
+def terminal_refusal(verb: str, now: Front | None, task: str, name_of=process_name, keys=()) -> str | None:
     """Why keys must not go to the window in front: it is a terminal and the request isn't about one."""
     if verb not in KEY_VERBS or now is None or len(now) < 3:
+        return None
+    if verb == "press" and set(keys) in LEAVES_WINDOW:
         return None
     if name_of(now[2]) not in TERMINALS:
         return None

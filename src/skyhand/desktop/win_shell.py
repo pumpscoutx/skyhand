@@ -1275,6 +1275,7 @@ class Pointer:
         self.path.origin = self._mouse
         self.bob = 0.0  # how much it sways while thinking: eases in and out
         self.label_a = 0.0
+        self._drawn_xy = None
         self._drawn_at = 0.0
         self._spot = None
         self._over = None  # the task whose ending was already shown
@@ -1369,7 +1370,7 @@ class Pointer:
 
     def due(self, now: float) -> bool:
         """Is there anything to redraw? A cursor at rest costs next to nothing."""
-        return self.visible and (self.path.left(self._drawn_at) > 0 or self.thinking or self.bob > 0.01
+        return self.visible and (self.path.left(self._drawn_at) > 0 or self.path.at(now) != self._drawn_xy or self.thinking or self.bob > 0.01
                                  or 0 < self.label_a < 1 or bool(self.ended_t0) or now - self.ripple_t0 < 0.5
                                  or now - self._drawn_at > 0.1)
 
@@ -1388,7 +1389,7 @@ class Pointer:
         dt, self._drawn_at = min(0.05, max(0.0, now - self._drawn_at)), now
         s = self.s
         pad = 24 * s
-        x, y = self.path.at(now)
+        x, y = self._drawn_xy = self.path.at(now)
         sway = 1.0 if self.thinking and not self.ended_t0 and self.path.left(now) <= 0 else 0.0
         self.bob += (sway - self.bob) * (1 - math.exp(-dt / 0.12))
         ph = (now % 1.6) / 1.6 * 2 * math.pi  # a small figure eight: it is thinking, not stuck

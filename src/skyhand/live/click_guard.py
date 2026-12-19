@@ -173,7 +173,10 @@ def validate_resolved_click(
         if not check or check[1] < 0.55:
             toks = set(words(desc))
             name = set(words(candidate_text(el)))
-            if toks and name and not (toks & name) and not any(t in candidate_text(el).casefold() for t in toks if len(t) > 3):
+            row = found.via == "ax" and any(  # a column of the very row that was asked for
+                c.get("role") in ("AXCell", "AXRow") and _inside_hit(c, found.x, found.y) and toks & set(words(str(c.get("title") or "")))
+                for c in candidates)
+            if toks and name and not row and not (toks & name) and not any(t in candidate_text(el).casefold() for t in toks if len(t) > 3):
                 return f"resolved to {candidate_text(el)!r}, which does not match {desc!r}; use the exact name from read()."
     return ""
 
