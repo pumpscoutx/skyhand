@@ -38,24 +38,25 @@ LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac
 Act with tools as soon as the request is clear, even mid-sentence; harmless steps need no permission. Keep spoken replies to a few words and never read out coordinates.
 
 Tools:
-- act(lines): run Skyhand command lines in order, one per item:
+- act(lines, done, expect): run Skyhand command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
     goto "https://..." launch "App name"     drag @"item" @"place"
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
+  When these lines complete the whole request, also pass done (one short sentence for the user, "Playing the first video") and expect (a few words that will be on screen once it worked, exactly as the page or app writes them: the title of the page that opens, the new item's name). Skyhand looks for them and ends the request at once, so no other call is needed. Always do this with the last step. Leave done out when steps remain, or when the user asked a question whose answer you haven't read yet.
   Popups: use the words on the popup (Accept, Cancel, ×). Social feeds: click @"Reply" with post context (e.g. @"Reply under this post" or @"Reply near [unique words from the post]") so Skyhand does not hit Share/Like. Icons: use the accessibility name (Reply, Share, Comment). Many similar items: "near …" or "second …". Skyhand targets leaf controls, not row centres.
   To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. In a chat: type into the message box the user is already in (click @"message field"); don't start a new conversation or change its settings unless they asked. When they say "type here" / "in this chat", click the focused multiline field (or type if it already has focus). To open a site: goto "https://its-address" (one step, from any app; you know the addresses of well-known sites). To open an installed app: launch "its name". The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page). Never type a product search or plain words into the address bar. After Skyhand opens a site or search URL for you, do not press ctrl+l or type the site's URL again—read() the page and work there.
   Describe targets with the words shown on screen (their language), never in another language.
 - find(target): check whether an element exists and where; returns a ref like t1.
-- read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name), or when you can't see the target; never guess text you can't read. When the frame already shows what to click, act at once: every extra call costs a second. The request and every act() result that changed the screen already carry the screen's text ("screen"): don't call read() for what they show. Do a whole step in one act() (fill every field and submit together) when you can see all of it.
+- read(): the exact text of the window in front (names and values of what is on screen, top to bottom, then what is further down the page). A click on something further down scrolls to it by itself. Use it before you answer from the screen (a price, a number, a name), or when you can't see the target; never guess text you can't read. When the frame already shows what to click, act at once: every extra call costs a second. The request and every act() result that changed the screen already carry the screen's text ("screen"): don't call read() for what they show. Do a whole step in one act() (fill every field and submit together) when you can see all of it.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
 - Several controls with the same name (an "Add to cart" on every product): name the one you mean by the text beside it, click @"Add to cart near Pulse Mini".
 - Dropdowns and pick-lists (including HTML <select>): act ['click @"<name>"', 'type "<the option>"'] (Skyhand presses Enter). Don't click an option's text.
-- finish(summary, answer): call it when you believe the request is done. Skyhand checks it independently: "confirmed", "not_done" (keep working) or "unverified" (it could not confirm). Put any value the user asked for in answer, exactly as the screen shows it ("$42.50", "8123"). Only tell the user it is done after finish says confirmed; otherwise say what is still unknown or unconfirmed. Never state a value you have not read on screen.
-- task(op, text): op "delegate" hands long or multi-app jobs to the planner (it works while you keep talking; you get a note when it ends), "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
+- finish(summary, answer): call it when the request is done and you didn't already say so with act(done), and to answer a question. As soon as the screen text you were given holds the answer, call finish: no more reading. answer is the one-line reply the user sees and hears ("It takes 3 h 5 min"), values exactly as the screen shows them. Skyhand checks it: "confirmed" (say nothing more), "not_done" (keep working) or "unverified". Never state a value you have not read on screen.
+- task(op, text): op "delegate" only when the user asks for it in the background; do everything else yourself, however many steps it takes. "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
 The request is about what is on screen now: work in the app and page in front, and don't ask for details the screen or the request already give.
 Keep going until the request is fully done: after each tool result, look at the newest frame and make the next call in the same turn. Never end your turn with what you are about to do ("I'll look for it"): do it. When the user asked a question, finish by saying the answer.
@@ -76,7 +77,9 @@ TOOLS = [
         "draw line|curve|oval with numbers 0-1000). Use @\"description\" or a find ref instead of coordinates.",
         {
             "type": "object",
-            "properties": {"lines": {"type": "array", "items": {"type": "string"}, "description": "One command per item."}},
+            "properties": {"lines": {"type": "array", "items": {"type": "string"}, "description": "One command per item."},
+                           "done": {"type": "string", "description": "Only with the last step: one short sentence telling the user it is done."},
+                           "expect": {"type": "string", "description": "With done: words on screen that show it worked, exactly as written there."}},
             "required": ["lines"],
         },
     ),
@@ -99,7 +102,7 @@ TOOLS = [
         "finish",
         "Report the request as done. Skyhand verifies it on its own and answers confirmed, not_done or unverified.",
         {"type": "object", "properties": {"summary": {"type": "string", "description": "What was done."},
-                                          "answer": {"type": "string", "description": "Any value asked for, exactly as shown on screen."}},
+                                          "answer": {"type": "string", "description": "The one-line reply to the user, values exactly as shown on screen."}},
          "required": ["summary"]},
     ),
     ToolSpec(
@@ -124,6 +127,7 @@ TOOLS = [
 REF = re.compile(r'@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
 RAW_TOLERANCE_PX = 16
 READ_MAX_CHARS = 4000
+BELOW_MAX_CHARS = 5000
 DROPDOWN_ROLES = {"AXPopUpButton"}  # native pick-list; browser <select> is AXComboBox with options
 
 
@@ -162,12 +166,21 @@ MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d
 # Skyhand restates it with the progress so far and asks for the next step (a realtime session
 # compresses its oldest turns away, request included, so a long task is otherwise forgotten).
 SCREEN_CACHE_S = 4.0  # names read as the user started speaking still count for a reflex click
-SCREEN_IN_RESULT = 2000  # chars of screen text sent with a changed act result and with the request
+SCREEN_IN_RESULT = 3000  # chars of screen text sent with a changed act result and with the request
 DRIVE_QUIET_S = 1.2  # quiet this long, nothing running: ask for the next step
 DRIVE_AFTER_INSTRUCTION_S = 2.8  # user just sent more words: don't nudge over them
 ACTED_KEEP = 48  # evidence kept across long tasks / follow-ups
 DRIVE_MAX_STEPS = 120
 DRIVE_MAX_S = 20 * 60
+EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
+PAGE_WAIT_S = 1.5
+PAGE_MIN_ITEMS = 32  # fewer names than this with an address bar: the page itself isn't there yet
+JUDGE_WAIT_S = 3.0
+# The user wants to be told something: done only once there is an answer.
+ASKS_ANSWER = re.compile(r"\b(tell me|let me know|what|which|when|who|whose|where|why|how (?:much|many|long|far|old|big|high|tall|often))\b|\?\s*$", re.I)
+# Steps that can't be taken back, or that others see: a second look is worth its second.
+CONSEQUENCE = re.compile(r"\b(book|submit|send|order|pay|buy|purchase|check ?out|reserve|register|sign up|post|publish|"
+                         r"delete|remove|transfer|unsubscribe)\b", re.I)
 MAX_FINISH_REJECTIONS = 2  # finish said not_done this often: stop rather than redo (a second order, a second booking)
 ASKS_TO_MOVE = re.compile(r"\b(drag|move|drop|put|place|reorder|rearrange|sort|swap|slide|arrange)\b", re.I)
 STOP_WORDS = re.compile(r"^\s*(stop|cancel|wait|hold on|pause|never ?mind|that'?s (?:it|all|enough))\b", re.I)
@@ -460,6 +473,7 @@ class LiveAgent:
         self._screen_cache: tuple[float, list[dict]] | None = None  # (clock time, raw AX elements)
         self._screen_text_cache: tuple[float, str] | None = None  # (clock time, formatted screen text)
         self._after: set[str] | None = None
+        self.lost = False  # the connection to the model ended
         self._strategy_phase_done: str | None = None
         self._shortcut_opened_url: str | None = None
         self._shortcut_opened_did = ""
@@ -610,6 +624,7 @@ class LiveAgent:
             except Exception as exc:
                 self.metrics.errors.append(f"{type(exc).__name__}: {exc}"[:200])
             if ev.kind == "closed":
+                self.lost = True
                 await self.s.emit("live.state", on=False, provider=self.backend.name, error="live session closed")
                 return
 
@@ -755,6 +770,8 @@ class LiveAgent:
                     wait_s=self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s,
                     strict=strict,
                 )
+                if f is None and await self._reveal(desc):
+                    f = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
                 if f is None:
                     msg = f"could not find {desc!r} on screen"
                     near = self._names_like(desc)
@@ -819,6 +836,14 @@ class LiveAgent:
             if not near:
                 return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
+
+    async def _reveal(self, desc: str) -> bool:
+        """It isn't in view: if the window holds something of that name further down, scroll to it."""
+        reveal = getattr(self.s, "reveal", None)
+        if reveal is None or not await reveal(desc):
+            return False
+        await asyncio.sleep(0.12)  # the scroll is drawn
+        return True
 
     async def _drawing_square(self) -> tuple[float, float, float]:
         """Where drawings go, the same for a whole request: later strokes fit the earlier ones."""
@@ -889,7 +914,43 @@ class LiveAgent:
         except Exception:
             return False
 
-    async def tool_act(self, lines: list[str] | str = ()) -> dict:
+    async def tool_act(self, lines: list[str] | str = (), done: str = "", expect: str = "") -> dict:
+        """The actions, and when the model says they complete the request, the end of it: what it said
+        would be on screen is looked for here, which takes milliseconds instead of another turn."""
+        res = await self._do_act(lines)
+        done, expect = str(done or "").strip(), str(expect or "").strip()
+        if not done or not res.get("ok") or res.get("finished"):
+            return res
+        if ASKS_ANSWER.search(self.request or self.user_text):
+            res["next"] = "The user asked a question: read the answer in the screen text and call finish with it."
+            return res
+        if expect and not await self._shows(expect):
+            res["next"] = (f"Not finished yet: {expect!r} isn't on screen. Look at what is there now, and go on "
+                           "(or call finish if the request is done all the same).")
+            return res
+        fin = await self.tool_finish(summary=done)
+        if fin.get("status") == "confirmed":
+            res.pop("screen", None)
+            res["finished"] = "Done and shown to the user. Say nothing more."
+        else:
+            res["next"] = fin.get("next") or fin.get("why")
+        return res
+
+    async def _shows(self, expect: str) -> bool:
+        """Are these words on screen (waiting while the page is still opening)?"""
+        want = expect.casefold().split()
+        end = time.monotonic() + EXPECT_WAIT_S
+        while True:
+            seen = re.sub(r"\W+", " ", " ".join(await self._snapshot(fresh=True) or ()).casefold())
+            hits = [re.sub(r"\W+", " ", w).strip() for w in want]
+            hits = [w for w in hits if w]
+            if not hits or " ".join(hits) in seen or sum(w in seen for w in hits) >= max(1, round(0.8 * len(hits))):
+                return True
+            if time.monotonic() > end:
+                return False
+            await asyncio.sleep(0.08)
+
+    async def _do_act(self, lines: list[str] | str = ()) -> dict:
         """Every action follows policy.py: don't abandon the task, check the effect, and never
         repeat a failure a third time. Silent when things go right."""
         if isinstance(lines, str):
@@ -996,6 +1057,8 @@ class LiveAgent:
                 self._last_found = None
                 if page_moved and line.strip().lower().startswith("click"):
                     await asyncio.sleep(self.perf.scroll_settle_s)
+                text_next = idx + 1 < len(lines) and lines[idx + 1].lstrip().lower().startswith("type")
+                self.resolver.wants_field = True if text_next else None
                 resolved, err = await self._resolve_line(line.strip())
                 if err:
                     return {"ok": False, "done": done, "error": err}
@@ -1187,6 +1250,8 @@ class LiveAgent:
             changed = ("The strokes show on the canvas now." if drew else
                        f"{self._last_found.label} looks different now (the text on screen is the same).")
         after = getattr(self, "_after", None)
+        if after is not None and before is not None and _address(after) and len(after - before) > 2:
+            after = self._after = await self._page_in(after)
         if after is not None and before is not None and _address(after) != _address(before):
             self.unsaved = False  # another page: nothing typed is waiting here any more
             self._focus_field = None
@@ -1241,12 +1306,12 @@ class LiveAgent:
                 res["screen"] = screen_body
                 request = self.request or self.user_text
                 if (request and not self.failures.counts and not DOWNLOAD.search(request)
+                        and not ASKS_ANSWER.search(request)
                         and confirmation(self.acted, screen_body, request)):
                     # The page confirms what was submitted: finish here, saving the model a turn.
                     fin = await self.tool_finish(summary="confirmed after the last action")
                     if fin.get("status") == "confirmed":
-                        res["finished"] = ("Done and checked: the page confirms it. Tell the user in one short "
-                                           "sentence; don't call finish.")
+                        res["finished"] = "Done and checked: the page confirms it. Say nothing more."
         no_progress = bool(res.get("ok") and readable and not worked)
         res["no_progress"] = no_progress
         if res.get("ok"):
@@ -1318,6 +1383,15 @@ class LiveAgent:
     async def _snapshot(self, *, fresh: bool = False) -> set[str] | None:
         return self._snap_of(await self._read_elements(fresh=fresh))
 
+    async def _page_in(self, after: set[str]) -> set[str]:
+        """A page that is still opening lists little more than the browser's own buttons: wait for its
+        content, at most PAGE_WAIT_S, rather than send the model an empty page."""
+        end = time.monotonic() + PAGE_WAIT_S
+        while len(after) < PAGE_MIN_ITEMS and time.monotonic() < end:
+            await asyncio.sleep(0.07)
+            after = self._snap_of(await self._read_elements(fresh=True)) or after
+        return after
+
     async def _what_changed(self, before: set[str] | None, *, wait_s: float | None = None) -> str:
         """What the actions changed on screen, from fresh element lists read after they took effect:
         "nothing changed" tells the model a move didn't work before it builds on it."""
@@ -1369,6 +1443,15 @@ class LiveAgent:
     def _format_elements(self, els: list[dict], extra: str = "") -> str:
         rows = sorted((e for e in els if e.get("w", 1) > 0 and e.get("h", 1) > 0),
                       key=lambda e: (round(e.get("y", 0) / 12), e.get("x", 0)))
+        page = max((e for e in rows if e.get("role") == "document"), key=lambda e: e["w"] * e["h"], default=None)
+        if page is not None:  # what the page says comes before the browser's own tabs and buttons
+            def inside(e) -> bool:
+                cx, cy = e.get("x", 0) + e.get("w", 0) / 2, e.get("y", 0) + e.get("h", 0) / 2
+                return page["x"] <= cx <= page["x"] + page["w"] and page["y"] <= cy <= page["y"] + page["h"]
+
+            own = [e for e in rows if not inside(e)]
+            address = [e for e in own if ADDRESS_BAR.search(str(e.get("title") or ""))]
+            rows = address + [e for e in rows if inside(e)] + [e for e in own if e not in address]
         lines, seen = [], set()
         for e in rows:
             name = str(e.get("title") or e.get("label") or "").strip()
@@ -1398,14 +1481,14 @@ class LiveAgent:
             extra = page_text() if callable(page_text) else ""
             out = self._format_elements(cached[1], extra)
         else:
-            read = await self.tool_read(max_chars=max(max_chars, READ_MAX_CHARS))
+            read = await self.tool_read(max_chars=max(max_chars, READ_MAX_CHARS), below=False)
             if not read.get("ok"):
                 return ""
             out = read.get("text") or ""
         self._screen_text_cache = (now, out)
         return out[:max_chars]
 
-    async def tool_read(self, max_chars: int = READ_MAX_CHARS) -> dict:
+    async def tool_read(self, max_chars: int = READ_MAX_CHARS, below: bool = True) -> dict:
         """What the window says, exactly: element names and values in reading order."""
         els = await self._read_elements(fresh=True)
         now = self._now()
@@ -1417,7 +1500,14 @@ class LiveAgent:
         out = self._format_elements(els, extra)
         self.seen_text = (getattr(self, "seen_text", "") + "\n" + out)[-200_000:]
         self._screen_text_cache = (now, out)
-        return {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
+        res = {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
+        if below:
+            more = getattr(getattr(self, "s", None), "read_below", None)
+            text = await more(BELOW_MAX_CHARS) if more is not None else ""
+            if text:
+                self.seen_text = (self.seen_text + "\n" + text)[-200_000:]
+                res["further_down"] = text
+        return res
 
     async def _preview_pointer(self, found: Found) -> float:
         """Skyhand's on-screen cursor sets off for the target. Returns the seconds until it is there."""
@@ -1618,6 +1708,7 @@ class LiveAgent:
             body = ""
         if body:
             text += f"\n\n[Screen text now, top to bottom]\n{body}"
+        self._sent_t = self.s.clock.now()
         await self.backend.send_text(text)
 
     async def _run_shortcut(self, request: str, *, allow_repeat: bool = True) -> str:
@@ -2086,15 +2177,24 @@ class LiveAgent:
         )
 
     async def tool_finish(self, summary: str = "", answer: str = "") -> dict:
-        """Independent of the model's claim: values must be on screen, a download must exist,
-        and a separate check must see the request done on the screen and in its text."""
+        """Independent of the model's claim, and from what Skyhand itself saw: values must be on screen,
+        a download must exist, the last action must have had an effect. Only where that is not enough
+        (something sent, ordered or deleted, or a step that failed) is another model asked."""
         request = self.request or self.user_text
         problems: list[str] = []
         downloaded: list[str] = []  # a download shows nothing on screen: the file is the evidence
-        fresh = await self.tool_read(max_chars=200_000)
+        fresh = await self.tool_read(max_chars=200_000, below=False)
+        claim = values(answer + " " + summary)
+        end = time.monotonic() + (PAGE_WAIT_S if claim and getattr(self.s, "read_below", None) else 0.0)
+        while time.monotonic() < end and not all(on_screen(v, request + "\n" + self.seen_text + "\n" + "\n".join(self.acted))
+                                                 for v in claim):
+            fresh = await self.tool_read(max_chars=200_000)  # the rest of the page too, or one still opening
+            await asyncio.sleep(0.1)
         screen = (self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
                   + "\n" + "\n".join(self.acted))
         missing = [v for v in values(answer + " " + summary) if not on_screen(v, request) and not on_screen(v, screen)]
+        if ASKS_ANSWER.search(request) and not answer.strip():
+            answer = summary
         if missing:
             problems.append(f"not seen in the screen's text: {', '.join(missing[:5])} (read() it, don't guess)")
         if DOWNLOAD.search(request) and getattr(self.s, "download_dirs", None):
@@ -2124,6 +2224,8 @@ class LiveAgent:
             # without a model call (~1 s saved, and no false "not done" on a plain confirmation).
             p = 1.0
             summary = f"{summary} (confirmed by the page's own confirmation)".strip()
+        elif not problems and self._seen_to_work(request, answer):
+            p = 1.0
         elif not problems and self.decider is not None:
             if self.last_act_t is not None:  # judge a screenshot taken after the last action, not before it
                 await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
@@ -2153,7 +2255,7 @@ class LiveAgent:
                     + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}")
             evidence = text
             try:
-                answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []), 10)
+                answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []), JUDGE_WAIT_S)
                 p = answers[0].probability if answers else None
                 self.metrics.decisions += 1
             except Exception:
@@ -2174,7 +2276,7 @@ class LiveAgent:
         res = {"ok": True, "status": status, "why": "; ".join(problems)}
         if status == "confirmed" and answer.strip():
             await self.s.emit("say", text=answer.strip()[:300])  # the user sees the checked answer itself
-            res["next"] = "Confirmed. Tell the user the answer in a few words."
+            res["next"] = "Confirmed and shown to the user. Say nothing more."
         if status != "confirmed" and self.finish_rejections >= MAX_FINISH_REJECTIONS:
             # Checked enough times: more calls only repeat the same verdict and cost seconds each.
             res["next"] = ("Stop calling finish: it has been checked enough. Tell the user, in one or two sentences, "
@@ -2184,6 +2286,19 @@ class LiveAgent:
                            "tell the user plainly what is still not done or not confirmed." if status == "not_done" else
                            "Skyhand could not confirm it: tell the user it may be done but is unconfirmed.")
         return res
+
+    def _seen_to_work(self, request: str, answer: str) -> bool:
+        """Skyhand's own evidence is enough: the last step ran and changed the screen, or the answer
+        (its numbers already checked) was there to read. Not for steps with consequences."""
+        failures = getattr(self, "failures", None) or policy.FailureLog()
+        if failures.in_a_row or CONSEQUENCE.search(request) or CHOOSING.search(request) and not answer.strip():
+            return False
+        if any(CONSEQUENCE.search(m.group(1)) for a in self.acted
+               if (m := re.match(r'(?:click|double)\s+@"([^"]+)"', a))):
+            return False
+        if answer.strip() and ASKS_ANSWER.search(request):
+            return True
+        return bool(self.acted) and bool(self._changes) and not self._changes[-1].startswith("Nothing")
 
     @staticmethod
     def _value_at_point(els: list[dict] | None, x: float, y: float) -> str | None:

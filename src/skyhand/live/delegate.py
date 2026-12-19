@@ -12,6 +12,15 @@ _HEAVY = re.compile(
 )
 
 
+_ASKS = re.compile(r"\b(delegate|use the planner|in the background)\b", re.I)
+
+
+def asks_to_delegate(text: str) -> bool:
+    """The user wants the planner to do it on the side. Everything else, however long, is done live:
+    the planner looks at a new screenshot for every step and is several times slower."""
+    return bool(_ASKS.search(text or ""))
+
+
 def should_delegate(text: str) -> bool:
     """True for multi-step requests that cost too many live round-trips."""
     t = re.sub(r"\s+", " ", (text or "").strip())

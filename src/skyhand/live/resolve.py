@@ -364,6 +364,7 @@ class Resolver:
         )
         self.still_give_up_s = STILL_GIVE_UP_S if still_give_up_s is None else still_give_up_s
         self.ax_find_poll_s = 0.04 if ax_find_poll_s is None else ax_find_poll_s
+        self.wants_field: bool | None = None  # text is typed right after this click
         self.stats = {"ax": 0, "ax_choice": 0, "grounder": 0, "miss": 0}
 
     def _aborting(self) -> bool:
@@ -457,7 +458,7 @@ class Resolver:
             if strict:
                 from .click_guard import match_ax_strict
 
-                m = match_ax_strict(target, cands)
+                m = match_ax_strict(target, cands, self.wants_field)
             else:
                 from .click_target import pick_for_click
 

@@ -84,7 +84,7 @@ def test_the_same_refused_step_ends_the_request_instead_of_looping():
         a.stop_driving = stopped.append
         for _ in range(FAILURES_TO_STOP):
             assert not stopped
-            res = await a.tool_act(['goto "https://other.example"'])
+            res = await a.tool_act(['press ctrl+t'])
             assert not res["ok"]
         assert len(stopped) == 1 and len(notes) == 1
     asyncio.run(run())

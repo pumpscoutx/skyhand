@@ -1,0 +1,208 @@
+"""The last action ends the request: what should show is looked for by Skyhand itself. Names are made up."""
+from __future__ import annotations
+
+import asyncio
+import time
+import types
+
+import pytest
+
+from skyhand.live import agent as ag
+from skyhand.live.agent import LiveAgent
+from skyhand.live.click_guard import match_ax_strict
+from skyhand.live.harness import build_scope, check_act_line
+
+
+def item(role, title, x=10, y=10, w=80, h=20, **kw):
+    return {"role": role, "title": title, "x": x, "y": y, "w": w, "h": h, **kw}
+
+
+class Judge:
+    def __init__(self, p=0.9):
+        self.asked, self.p = 0, p
+
+    async def decide(self, questions, *, text="", images=(), state=None):
+        from skyhand.decide.base import Answer
+
+        self.asked += 1
+        return [Answer(questions[0].name, questions[0].kind, probability=self.p)]
+
+
+def session(request, before, after, judge=None):
+    """An agent whose one action turns the screen from `before` into `after`."""
+    state = {"els": before, "says": []}
+
+    class Host:
+        class ring:
+            @staticmethod
+            def newest():
+                return None
+
+            @staticmethod
+            async def wait_for(*a, **k):
+                return None
+
+        clock = types.SimpleNamespace(now=time.monotonic)
+
+        async def emit(self, kind, **kw):
+            state["says"].append((kind, kw.get("text")))
+
+        async def live_act(self, lines):
+            state["els"] = after
+            return [f"{l} (ok)" for l in lines]
+
+    class Res:
+        wants_field = None
+        stats: dict = {}
+
+        async def ax_query(self, fresh=False):
+            return state["els"]
+
+        async def find(self, desc, wait_s=1.5, strict=False):
+            from skyhand.live.resolve import Found
+
+            return Found(20, 20, desc, "ax", 1.0, 1.2, role="AXButton")
+
+    a = LiveAgent(Host(), None, Res(), judge)
+    a.begin(request)
+    return a, state
+
+
+LIST = [item("AXButton", "Ferns"), item("AXStaticText", "Plants", y=60)]
+OPENED = [item("AXStaticText", "Ferns of the north", y=60), item("AXButton", "Back")]
+
+
+def test_the_last_action_ends_the_request_without_asking_anyone():
+    judge = Judge()
+    a, _ = session("open Ferns", LIST, OPENED, judge)
+    r = asyncio.run(a.tool_act(['click @"Ferns"'], done="Opened Ferns", expect="Ferns of the north"))
+    assert r["finished"] and a.outcome["status"] == "confirmed" and judge.asked == 0
+
+
+def test_it_does_not_end_while_the_expected_words_are_missing(monkeypatch):
+    monkeypatch.setattr(ag, "EXPECT_WAIT_S", 0.05)
+    a, _ = session("open Ferns", LIST, OPENED, Judge())
+    r = asyncio.run(a.tool_act(['click @"Ferns"'], done="Opened Ferns", expect="Mosses of the south"))
+    assert "finished" not in r and a.outcome is None and "isn't on screen" in r["next"]
+
+
+def test_a_question_is_not_done_before_it_is_answered():
+    a, _ = session("open Ferns and tell me how tall they get", LIST, [*OPENED, item("AXStaticText", "Up to 90 cm", y=90)], Judge())
+
+    async def go():
+        r = await a.tool_act(['click @"Ferns"'], done="Opened Ferns", expect="Ferns")
+        assert "finished" not in r and "answer" in r["next"]
+        wrong = await a.tool_finish("done", answer="Up to 70 cm")
+        right = await a.tool_finish("done", answer="Up to 90 cm")
+        return wrong, right
+
+    wrong, right = asyncio.run(go())
+    assert wrong["status"] == "not_done" and right["status"] == "confirmed" and a.decider.asked == 0
+
+
+async def _at(x, desc):
+    from skyhand.live.resolve import Found
+
+    return Found(x, 20, desc, "ax", 1.0, 1.2, role="AXButton")
+
+
+@pytest.mark.parametrize("request_, button", [("send the note to Ada", "Send"), ("tidy this up", "Delete note")])
+def test_what_cannot_be_taken_back_still_gets_a_second_look(request_, button):
+    judge = Judge(0.1)
+    a, _ = session(request_, [*LIST, item("AXButton", button, x=200)], OPENED, judge)
+    a.resolver.find = lambda desc, **k: _at(210, desc)
+    r = asyncio.run(a.tool_act([f'click @"{button}"'], done="Done", expect="Ferns"))
+    assert judge.asked == 1 and "finished" not in r and a.outcome["status"] == "not_done"
+
+
+# ------------------------------------------------------------- which control is meant
+def test_a_sentence_that_mentions_a_button_is_not_the_button():
+    text = item("AXStaticText", "If you choose Agree to everything we will also use your data to build things", w=400)
+    assert match_ax_strict("Agree to everything", [text]) is None
+    button = item("AXButton", "Agree to everything", y=200)
+    assert match_ax_strict("Agree to everything", [text, button])[0] is button
+
+
+def test_a_field_and_its_button_with_one_name_are_told_apart():
+    field, button = item("AXTextField", "Look up", w=300), item("AXButton", "Look up", x=320, w=30)
+    assert match_ax_strict("Look up", [field, button], True)[0] is field
+    assert match_ax_strict("Look up", [field, button])[0] is field  # empty: it wants text first
+    assert match_ax_strict("Look up", [{**field, "value": "ferns"}, button])[0] is button
+    assert match_ax_strict("Look up", [button, {**button, "y": 300}]) is None  # two buttons: never guess
+
+
+def test_a_page_the_task_needs_may_be_opened_but_wandering_stops():
+    scope = build_scope("get directions to Plum Street")
+
+    def why(n, unsaved=False):
+        line = f'goto "https://site{n}.example"'
+        return check_act_line(line, line, scope=scope, request=scope.request, unsaved=unsaved)
+
+    assert not any(why(n) for n in range(3)) and not why(1)
+    assert why(4)
+    assert check_act_line('goto "https://site1.example"', 'goto "https://site1.example"', scope=scope, request=scope.request, unsaved=True)
+
+
+def test_a_control_further_down_is_scrolled_to_and_found():
+    a, state = session("open Ferns", LIST, OPENED)
+    calls = []
+
+    async def reveal(name):
+        calls.append(name)
+        return True
+
+    async def find(desc, wait_s=1.5, strict=False):
+        from skyhand.live.resolve import Found
+
+        return Found(20, 20, desc, "ax", 1.0, 1.2, role="AXButton") if calls else None
+
+    a.s.reveal, a.resolver.find = reveal, find
+    assert asyncio.run(a.tool_act(['click @"Ferns"']))["ok"] and calls == ["Ferns"]
+
+
+def test_waiting_is_never_shown_as_a_step():
+    from skyhand.desktop.steps import TaskState
+
+    t = TaskState("open Ferns", True)
+    t.apply({"kind": "started", "live": True})
+    t.apply({"kind": "action", "id": 1, "verb": "point", "text": 'click @"AXButton \'Ferns\'"'})
+    t.apply({"kind": "action", "id": 2, "verb": "click", "text": "click 20 20"})
+    for turn in (1, 2, 3):
+        t.apply({"kind": "thinking", "turn": turn})
+        assert t.d["phase"] == "Click \u201cFerns\u201d"
+
+
+def test_the_page_comes_before_the_browsers_own_buttons():
+    a, _ = session("read", [], [])
+    els = [item("AXButton", "Reload", y=5), item("AXTextField", "Address and search bar", y=5, value="ferns.example"),
+           {"role": "document", "title": "Ferns", "x": 0, "y": 40, "w": 800, "h": 600}, item("AXStaticText", "Up to 90 cm", y=90)]
+    text = a._format_elements(els).splitlines()
+    assert text[0].startswith("Address") and text.index("Up to 90 cm") < text.index("Reload")
+
+
+def test_a_lost_connection_is_said_plainly_and_at_once(monkeypatch):
+    from skyhand.config import Config
+    from skyhand.desktop import live_engine as le
+
+    async def offline():
+        return False, "No internet connection."
+
+    monkeypatch.setattr(le, "_why_lost", offline)
+
+    async def go():
+        a, _ = session("open Ferns", LIST, OPENED)
+        e = le.LiveEngine(Config(), lambda ev: None)
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False,
+                                       clock=types.SimpleNamespace(now=time.monotonic))
+
+        async def ask(*a_, **k):
+            a.lost = True
+
+        a.ask, e.agent = ask, a
+        e._connecting = asyncio.create_task(asyncio.sleep(0))
+        t0 = time.monotonic()
+        res = await e.run("look after the ferns on this page", {})
+        assert time.monotonic() - t0 < 2
+        assert res["status"] == "error" and "internet" in res["error"] and not res.get("fallback")
+
+    asyncio.run(go())

@@ -59,7 +59,7 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
             text = "Needs your OK"
         else:
             text = t.get("phase") or "Working"
-            if text in {"Starting", "Thinking"} and t.get("text"):
+            if text in {"Starting", "Thinking", "Working"} and t.get("text"):
                 text = _clip(t["text"])
         return {"mode": "working", "text": _clip(text), "stop": "task"}
     if t and ended_at is not None and now - ended_at < DONE_S:

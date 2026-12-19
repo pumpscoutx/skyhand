@@ -47,6 +47,10 @@ def describe_step(text: str, verb: str = "") -> dict:
     word = (re.match(r"\w+", s) or [""])[0].lower()
     verb = verb or word
     parts = s.split()
+    aimed = re.match(r"""(click|double|move|point)\s+@"(?:AX\w+\s+)?(.+)"\s*$""", s)
+    if aimed:
+        name = aimed.group(2).strip().strip("'").strip()
+        return {"icon": "click", "label": f"Click {_q(_clip(name, 40))}", "detail": name}
     if verb == "click":
         right = re.search(r" right\b", s)
         label = "Right-click" if right else "Click several times" if re.search(r" x[23]\b", s) else "Click"
@@ -109,6 +113,7 @@ class TaskState:
                         "steps": [], "says": [], "startedAt": now, "endedAt": None, "summary": "", "error": "",
                         "confirm": None, "ms": None, "provider": ""}
         self.log: list[str] = []
+        self._named_at = 0
 
     def apply(self, ev: dict) -> bool:
         """Fold one runner event in. False for events no view needs to redraw for."""
@@ -116,9 +121,9 @@ class TaskState:
         now = int(time.time() * 1000)
         if kind == "started":
             t.update(status="running", provider=ev.get("provider", ""), live=ev.get("live", t["live"]),
-                     phase="Looking at the screen")
+                     phase="Working")
         elif kind == "thinking":
-            t.update(status="thinking", phase="Checking the result" if (ev.get("turn") or 0) > 1 else "Looking at the screen")
+            t.update(status="thinking")  # the last thing done stays shown: waiting is not a step
         elif kind == "action":
             d = describe_step(ev.get("text", ""), ev.get("verb", ""))
             step = {"id": ev.get("id"), "kind": "action", "verb": ev.get("verb"), **d, "status": "running", "at": now,
@@ -129,7 +134,11 @@ class TaskState:
                     break
             else:
                 t["steps"].append(step)
-            t.update(status="acting", phase=d["label"])
+            named = t["phase"].startswith("Click \u201c") and now - self._named_at < 2500
+            if d["label"].startswith("Click \u201c"):
+                self._named_at = now
+            # (the press that follows "Click “Save”" knows only where, not what)
+            t.update(status="acting", phase=t["phase"] if d["label"] == "Click" and named else d["label"])
         elif kind == "action.done":
             for s in t["steps"]:
                 if s.get("kind") == "action" and s.get("id") == ev.get("id"):

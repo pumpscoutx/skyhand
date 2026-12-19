@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from .click_guard import FORBIDDEN_UNLESS_ASKED, NEW_TAB_KEYS, forbid_click, forbid_press
-from .delegate import should_delegate
+from .delegate import asks_to_delegate
 from .policy import ASKS_TO_LEAVE, LEAVE_KEYS, leaves_task
 
 _AT = re.compile(r'@"([^"]*)"|@(\S+)', re.I)
@@ -23,12 +23,12 @@ _ASKS_NAV = re.compile(
     re.I,
 )
 _ASKS_NEW_TAB = re.compile(r"\bnew tabs?\b", re.I)
-_ASKS_DELEGATE = re.compile(r"\b(delegate|use the planner|long task|multi[- ]step)\b", re.I)
 _MULTI_STEP = re.compile(r"\b(then|after that|afterwards|finally)\b", re.I)
 _SEARCH_INTENT = re.compile(r"\b(search|find|look up|look for|google)\b", re.I)
 _ADDRESS_KEYS = {"ctrl+l", "cmd+l", "alt+d", "f6"}
 
 MAX_READ_WITHOUT_ACT = 3
+MAX_UNASKED_OPENS = 3
 
 
 @dataclass
@@ -54,7 +54,7 @@ def build_scope(request: str, *, follow_up: bool = False) -> RequestScope:
         allows_nav=bool(_ASKS_NAV.search(low) or re.search(r"https?://|www\.", low)
                         or (_MULTI_STEP.search(low) and len(low) >= 60)),
         allows_new_tab=bool(_ASKS_NEW_TAB.search(low)),
-        allows_delegate=should_delegate(r) or bool(_ASKS_DELEGATE.search(low)),
+        allows_delegate=asks_to_delegate(low),
     )
 
 
@@ -123,8 +123,14 @@ def check_act_line(
         return f"not allowed: {leave}"
 
     if not scope.allows_nav:
-        if verb == "goto" and not named_in_request(resolved_line, req):
-            return "the user did not ask to open another page or URL"
+        if verb in ("goto", "launch") and not named_in_request(resolved_line, req):
+            # Often simply the way to do it ("directions to Plum Street" from a blank page). Text waiting
+            # to be sent is protected above (leaves_task); here only wandering off is stopped.
+            opened = scope.extras.setdefault("opened", [])
+            if low not in opened:
+                if len(opened) >= MAX_UNASKED_OPENS:
+                    return "too many pages or apps opened that the user did not ask for"
+                opened.append(low)
         if verb == "press":
             key = low.split()[-1]
             if key in NEW_TAB_KEYS:
@@ -139,9 +145,6 @@ def check_act_line(
             if key in LEAVE_KEYS and not ASKS_TO_LEAVE.search(req) and not (
                     key in _ADDRESS_KEYS and _SEARCH_INTENT.search(req)):
                 return "the user did not ask to leave, reload, or use the address bar"
-        if verb == "launch" and not named_in_request(resolved_line, req):
-            return "the user did not ask to launch an app"
-
     return ""
 
 

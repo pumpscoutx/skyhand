@@ -4,7 +4,7 @@ Sky does not mix contradictory drivers (shortcut + model both navigating, new ta
 address bar again, planner + live video, hidden browser APIs). Each final utterance
 gets exactly one path:
 
-  DELEGATE  — Long multi-step jobs: planner screenshot loop only (no live tool spam).
+  DELEGATE  — Only when asked ("in the background"): planner screenshot loop.
   ACT_DONE  — Shortcut fully satisfies the request: visible acts only, then stop (no model turn).
   ACT_THEN_LIVE — Shortcut opens and does on-page steps; live model continues on *this* page only.
   LIVE      — No shortcut: live model from the current screen.
@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from . import shortcuts
-from .delegate import should_delegate
+from .delegate import asks_to_delegate
 
 Mode = Literal["delegate", "act_done", "act_then_live", "live"]
 
@@ -42,7 +42,7 @@ def plan(text: str, *, can_delegate: bool = False) -> Strategy:
     low = re.sub(r"[^\w ]+", "", t.lower()).strip()
     if low.startswith(("click ", "tap ", "press ", "scroll ", "move ", "select ", "choose ")):
         return Strategy("live", None, reason="on_screen_command")
-    if can_delegate and should_delegate(t):
+    if can_delegate and asks_to_delegate(t):
         return Strategy("delegate", shortcuts.plan(t), reason="multi_step")
     sc = shortcuts.plan(t)
     if sc is None:

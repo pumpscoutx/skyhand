@@ -61,6 +61,12 @@ EL_FIND_ALL_BUILD_CACHE, EL_GET_CACHED_PROPERTY_VALUE = 8, 12
 EL_CACHED_CONTROL_TYPE, EL_CACHED_NAME, EL_CACHED_IS_ENABLED = 53, 55, 60
 EL_CACHED_IS_PASSWORD, EL_CACHED_ITEM_TYPE, EL_CACHED_IS_OFFSCREEN, EL_CACHED_RECT = 67, 69, 70, 75
 ARR_LENGTH, ARR_GET = 3, 4
+EL_GET_CURRENT_PATTERN_AS, SCROLL_ITEM_PATTERN = 14, 10017
+IID_SCROLL_ITEM = "{b488300f-d015-4f19-9c29-bb595e3645ef}"
+
+
+def plain_name(name: str) -> str:
+    return " ".join("".join(c if c.isalnum() else " " for c in (name or "").casefold()).split())
 
 
 class GUID(ctypes.Structure):
@@ -228,7 +234,7 @@ class _Reader:
         type a request) or the taskbar, the app or the desktop you are looking at behind it."""
         tray = front and self._class(front) in TRAYS
         if front and not tray and self._pid(front) != os.getpid():
-            return [front]
+            return [front, *self._under(front)]
         behind: list[int] = []
 
         @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
@@ -253,6 +259,126 @@ class _Reader:
             desk = self.user32.FindWindowW("Progman", None)
             behind = [desk] if desk else []
         return behind + ([front] if tray else [])
+
+    def _under(self, front: int) -> list[int]:
+        """The window a small pop-up belongs to (a bubble, a menu, a dialog): what the user is looking
+        at is still that window, so it is read too. Nothing when the one in front is a window itself."""
+        u = self.user32
+
+        def box(h):
+            r = wintypes.RECT()
+            u.GetWindowRect(h, ctypes.byref(r))
+            return r
+
+        def area(r):
+            return max(0, r.right - r.left) * max(0, r.bottom - r.top)
+
+        fr, pid = box(front), self._pid(front)
+        main: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        def each(h, _):  # front to back: the first big window of the same app behind it
+            if h == front or self._pid(h) != pid or not u.IsWindowVisible(wintypes.HWND(h)) or u.IsIconic(wintypes.HWND(h)):
+                return True
+            r = box(h)
+            apart = r.right <= fr.left or r.left >= fr.right or r.bottom <= fr.top or r.top >= fr.bottom
+            if apart or area(fr) > 0.4 * area(r):
+                return True
+            cloaked = wintypes.DWORD()
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(h), 14, ctypes.byref(cloaked), 4)
+            if cloaked.value:
+                return True
+            main.append(h)
+            return False
+
+        u.EnumWindows(each, 0)
+        return main
+
+    def _offscreen(self, visit) -> None:
+        """Call visit(element, control type, name) for everything in front that is scrolled out of view,
+        in page order, until it returns True."""
+        uia = self._uia()
+        for hwnd in self._targets(self.user32.GetForegroundWindow()):
+            root, cond, req, arr = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+            try:
+                if _call(uia, UIA_ELEMENT_FROM_HANDLE, wintypes.HWND(hwnd), ctypes.byref(root),
+                         argtypes=(wintypes.HWND, ctypes.POINTER(ctypes.c_void_p))) != 0 or not root:
+                    continue
+                _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+                _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+                for pid in (P_CTYPE, P_NAME, P_OFFSCREEN, P_ENABLED):
+                    _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
+                if _call(root, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
+                         argtypes=(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))) != 0 \
+                        or not arr:
+                    continue
+                end = time.monotonic() + 2 * BUDGET_S
+                for i in range(self._int(arr, ARR_LENGTH)):
+                    if time.monotonic() > end:
+                        break
+                    el = ctypes.c_void_p()
+                    if _call(arr, ARR_GET, i, ctypes.byref(el),
+                             argtypes=(ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))) != 0:
+                        continue
+                    try:
+                        if not self._int(el, EL_CACHED_IS_OFFSCREEN):
+                            continue
+                        ctype = self._int(el, EL_CACHED_CONTROL_TYPE)
+                        if ctype in SKIP_ROLES:
+                            continue
+                        name = " ".join(self._bstr(el, EL_CACHED_NAME).split())
+                        if name and visit(el, ctype, name):
+                            return
+                    finally:
+                        _release(el)
+            finally:
+                for o in (arr, req, cond, root):
+                    _release(o)
+
+    def below(self, max_chars: int) -> str:
+        """The text of what is scrolled out of view, in page order."""
+        lines: list[str] = []
+        size = [0]
+
+        def visit(_el, _ctype, name) -> bool:
+            if not lines or lines[-1] != name[:300]:
+                lines.append(name[:300])
+                size[0] += len(lines[-1]) + 1
+            return size[0] >= max_chars
+
+        with self._lock:
+            self._offscreen(visit)
+        return "\n".join(lines)[:max_chars]
+
+    def reveal(self, name: str) -> bool:
+        """Scroll the control with exactly this name into view, as its app does it. Controls come before
+        plain text of the same name."""
+        want = plain_name(name)
+        if not want:
+            return False
+        done = [False]
+
+        def scroll(el) -> bool:
+            pat, iid = ctypes.c_void_p(), GUID.parse(IID_SCROLL_ITEM)
+            if _call(el, EL_GET_CURRENT_PATTERN_AS, SCROLL_ITEM_PATTERN, ctypes.byref(iid), ctypes.byref(pat),
+                     argtypes=(ctypes.c_int, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p))) != 0 or not pat:
+                return False
+            try:
+                return _call(pat, 3) == 0
+            finally:
+                _release(pat)
+
+        with self._lock:
+            for actionable in (True, False):
+                def visit(el, ctype, shown) -> bool:
+                    if (ctype in ACTIONABLE) is actionable and plain_name(shown) == want:
+                        done[0] = scroll(el)
+                    return done[0]
+
+                self._offscreen(visit)
+                if done[0]:
+                    return True
+        return False
 
     def landing(self, rect, points) -> tuple[int | None, str]:
         """The first of `points` (screen pixels) where a click reaches the control at `rect`
@@ -432,6 +558,27 @@ def desktop_kinds(dirs: list[str] | None = None) -> dict[str, str]:
 
 
 _reader: _Reader | None = None
+
+
+def _the_reader() -> "_Reader | None":
+    global _reader
+    if sys.platform != "win32":
+        return None
+    if _reader is None:
+        _reader = _Reader()
+    return _reader
+
+
+def read_below(max_chars: int = 6000) -> str:
+    """The text that is there but scrolled out of view ("" when none, or off Windows)."""
+    r = _the_reader()
+    return r.below(max_chars) if r else ""
+
+
+def reveal(name: str) -> bool:
+    """Scroll the control with this name into view; False when there is none."""
+    r = _the_reader()
+    return r.reveal(name) if r else False
 
 
 def read_foreground() -> list[Element]:

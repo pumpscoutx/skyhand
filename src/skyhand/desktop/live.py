@@ -176,6 +176,25 @@ class WindowsLiveHost:
         if bad:
             raise RuntimeError(f"could not open {url}: {bad[-1][:160]}")
 
+    async def reveal(self, name: str) -> bool:
+        """Something with this name is there but scrolled out of view: bring it into view."""
+        return bool(await self._on_screen_thread("reveal", name, default=False))
+
+    async def read_below(self, max_chars: int = 6000) -> str:
+        """The text scrolled out of view in the window in front."""
+        return str(await self._on_screen_thread("read_below", max_chars, default="") or "")
+
+    async def _on_screen_thread(self, what: str, arg, default=None):
+        if sys.platform != "win32" or not self.live or self.killswitch.stopped:
+            return default
+        from ..act import uia_win
+
+        try:
+            return await asyncio.wait_for(
+                asyncio.get_running_loop().run_in_executor(self._pool, getattr(uia_win, what), arg), 2.5)
+        except Exception:
+            return default
+
     def invalidate_elements(self) -> None:
         """Drop cached UI lists so clicks after scroll/page keys use fresh AX geometry."""
         self._elements = None

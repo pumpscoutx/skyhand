@@ -20,6 +20,7 @@ IDLE_CLOSE_S = 120.0
 FINAL_STOPS = ("the user took over", "you stopped it", "too many", "the finish check", "step or time budget",
                "waiting for the user", "aborted")
 REQUEST_LIMIT_S = 300.0
+SILENT_LOST_S = 15.0  # the model said nothing at all for this long in the middle of its turn: the line is dead
 QUIET_DONE_S = 2.0  # default; overridden from cfg.live_quiet_done_s in LiveEngine
 STABLE_WORDS_S = 0.48  # default; overridden from cfg.live_stable_words_s in LiveEngine
 
@@ -30,6 +31,27 @@ def _debug(**kw) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"epoch": round(time.time(), 3), **kw}) + "\n")
+
+
+def _online() -> bool:
+    """Can this PC look up the live model's address at all?"""
+    import socket
+
+    try:
+        socket.getaddrinfo("generativelanguage.googleapis.com", 443)
+        return True
+    except OSError:
+        return False
+
+
+async def _why_lost() -> tuple[bool, str]:
+    """(is there internet, what to tell the user)."""
+    try:
+        online = await asyncio.wait_for(asyncio.to_thread(_online), 3)
+    except Exception:
+        online = False
+    return online, ("The connection to the live model was lost. Say it again to carry on." if online
+                    else "No internet connection. Skyhand needs it to work.")
 
 
 def _norm(text: str) -> str:
@@ -61,9 +83,9 @@ class LiveEngine:
     async def ensure(self):
         """The running session, opened if needed (concurrent callers share one opening)."""
         self._used = time.monotonic()
-        if self.agent is not None and not self.host.killswitch.stopped:
+        if self.agent is not None and not self.host.killswitch.stopped and not getattr(self.agent, "lost", False):
             return self.host, self.agent
-        if self.agent is not None:  # stopped with Esc or Stop: a fresh session for the next request
+        if self.agent is not None:  # connection lost, or stopped with Esc or Stop: a fresh session for the next request
             await self.close()
         if self._opening is None or self._opening.done():
             self._opening = asyncio.create_task(self._open())
@@ -209,6 +231,7 @@ class LiveEngine:
         hold["killswitch"] = host.killswitch
         self._hold = hold
         self.busy = True
+        agent.agent_text = ""  # what the model was still saying about the last request
         auth = getattr(agent, "authorize", None)
         if auth:
             auth(True)
@@ -287,6 +310,9 @@ class LiveEngine:
             try:
                 await self._await_model()
             except Exception as exc:
+                online, why = await _why_lost()
+                if not online:  # the loop needs the internet just as much
+                    return {"status": "error", "error": why, "ms": round((time.monotonic() - started) * 1000)}
                 return {"status": "error", "fallback": True, "error": f"Live mode couldn't connect: {str(exc)[:200]}"}
             self.emit({"kind": "thinking", "turn": 1})
             if st.mode == "act_done":
@@ -297,7 +323,11 @@ class LiveEngine:
                             "ms": round((time.monotonic() - started) * 1000)}
             # The engine already began the request and ran the strategy/shortcut phase:
             # ask must not re-begin (that would wipe acted/outcome/nav_hint) or run shortcuts again.
-            await agent.ask(ask_text, skip_shortcut=True, follow_up=follow, begin_request=False)
+            try:
+                await agent.ask(ask_text, skip_shortcut=True, follow_up=follow, begin_request=False)
+            except Exception:
+                if not getattr(agent, "lost", False):
+                    raise
             oc = getattr(agent, "outcome", None) or {}
             if oc.get("status") == "confirmed":
                 summ = (oc.get("summary") or "").strip()
@@ -308,7 +338,18 @@ class LiveEngine:
                 await asyncio.sleep(wait_s)
                 if host.killswitch.stopped:
                     return {"status": "stopped", "summary": "", "ms": round((time.monotonic() - started) * 1000)}
+                oc = getattr(agent, "outcome", None) or {}
+                if oc.get("status") == "confirmed":  # checked and done: nothing the model says now changes that
+                    agent.stop_driving("finish: confirmed")
+                    return self._done(started, oc.get("answer") or oc.get("summary") or "")
                 last = max(agent._last_event_t, agent.last_tool_t or 0.0)
+                silent = not agent.tasks and not agent._turn_ended and \
+                    host.clock.now() - max(last, getattr(agent, "_sent_t", last)) > SILENT_LOST_S
+                if getattr(agent, "lost", False) or silent:
+                    agent.stop_driving("aborted: connection lost")
+                    why = (await _why_lost())[1]
+                    await self.close()
+                    return {"status": "error", "error": why, "ms": round((time.monotonic() - started) * 1000)}
                 quiet_s = self._quiet_done_s
                 pf = getattr(self, "_perf", None)
                 if hold.get("continuous_pill"):

@@ -15,13 +15,41 @@ NEW_TAB_KEYS = {"ctrl+t", "cmd+t"}
 FORBIDDEN_UNLESS_ASKED = NEW_TAB_KEYS | {"ctrl+n", "cmd+n"}
 
 
-def match_ax_strict(target: str, candidates: list[dict]) -> tuple[dict, float] | None:
+def field_or_button(same: list[dict], wants_field: bool | None) -> dict | None:
+    """A field and the button beside it often share a name ("Search"): the field when text comes next
+    or it is still empty, the button once the field holds something. None when they aren't such a pair."""
+    from .click_target import BUTTON_ROLES, TEXT_ROLES
+
+    fields = [c for c in same if c.get("role") in TEXT_ROLES]
+    buttons = [c for c in same if c.get("role") in BUTTON_ROLES]
+    if len(fields) != 1 or len(fields) + len(buttons) != len(same):
+        return None
+    if wants_field is None:
+        wants_field = not str(fields[0].get("value") or "").strip()
+    return fields[0] if wants_field else buttons[0] if len(buttons) == 1 else None
+
+
+def only_mentions(target: str, c: dict) -> bool:
+    """A sentence that merely contains the words asked for: text to read, not the thing to click."""
+    said, shown = words(target), words(str(c.get("title") or c.get("label") or ""))
+    return c.get("role") == "AXStaticText" and len(shown) > 2 * len(said) + 3
+
+
+def match_ax_strict(target: str, candidates: list[dict], wants_field: bool | None = None) -> tuple[dict, float] | None:
     """Like match_ax, but refuse weak or ambiguous matches (two good targets)."""
+    m = _match_ax_strict(target, candidates, wants_field)
+    return None if m and only_mentions(target, m[0]) else m
+
+
+def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | None) -> tuple[dict, float] | None:
     from .click_target import pick_for_click, scoped_pool, wants_close_control
 
     pool, _ = scoped_pool(target, candidates)
     same = exact_matches(target, pool)
     if len(same) > 1 and not (wants_close_control(target) or NEAR.search(target) or set(words(target)) & set(ORDINALS)):
+        pair = field_or_button(same, wants_field)
+        if pair is not None:
+            return pair, 1.2
         return None  # several controls with that very name: the model says which, Skyhand never guesses
     m = pick_for_click(target, candidates, strict=True)
     if m and m[1] >= 1.2:
