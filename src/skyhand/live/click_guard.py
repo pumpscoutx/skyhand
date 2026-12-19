@@ -145,14 +145,14 @@ def validate_resolved_click(
     if el is not None and click_blocked_for_target(desc, el, request=request):
         name = candidate_text(el)
         return (
-            f"blocked {name!r}: that is app chrome, not what you asked for. "
-            'Use @"chat input" / @"message field" for typing, or name the exact button.'
+            f"blocked {name!r}: that is not a place to type. "
+            'Use @"message field" for typing, or name the exact button.'
         )
     if typing_intent(desc, request) and el is not None and el.get("role") not in EDITABLE_ROLES:
         if el.get("role") in ("AXButton", "AXComboBox", "AXMenuButton", "AXPopUpButton", "AXLink"):
             return (
                 f"blocked {candidate_text(el)!r}: use the multiline message field "
-                '(e.g. click @"message field"), not menus or New Chat.'
+                '(e.g. click @"message field"), not a menu or button.'
             )
     act = primary_action(desc)
     if act and el is not None and is_toolbar_control(el):
@@ -221,15 +221,15 @@ def _inside_hit(c: dict, x: int, y: int) -> bool:
 
 def forbid_click(desc: str, request: str) -> str:
     """Block resolving a click to navigation chrome the user did not ask for."""
-    from .click_target import NEW_CHAT_HINT, wants_message_field
+    from .click_target import wants_message_field
 
     low = (desc or "").casefold()
     req = (request or "").casefold()
     if wants_message_field(desc) or re.search(r"\btype\b.{0,60}\b(?:here|chat|message|composer)\b", req):
-        if NEW_CHAT_HINT.search(low) and not NEW_CHAT_HINT.search(req):
+        if re.match(r"(?:start |create |open )?(?:a )?new\b", low) and not re.search(r"\bnew\b", req):
             return (
-                "that sounds like New Chat, not the message box. Use the large text field you type in "
-                '(e.g. click @"chat input" or @"message field"), never New Chat or the model menu unless asked.'
+                "that starts something new, and they asked to type in what is open. Use the text field there "
+                '(e.g. click @"message field").'
             )
     return ""
 

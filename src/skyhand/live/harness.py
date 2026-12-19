@@ -25,7 +25,6 @@ _ASKS_NAV = re.compile(
 _ASKS_NEW_TAB = re.compile(r"\bnew tabs?\b", re.I)
 _ASKS_DELEGATE = re.compile(r"\b(delegate|use the planner|long task|multi[- ]step)\b", re.I)
 _MULTI_STEP = re.compile(r"\b(then|after that|afterwards|finally)\b", re.I)
-_NEW_CHAT = re.compile(r"\bnew\s+chat\b", re.I)
 _SEARCH_INTENT = re.compile(r"\b(search|find|look up|look for|google)\b", re.I)
 _ADDRESS_KEYS = {"ctrl+l", "cmd+l", "alt+d", "f6"}
 
@@ -66,6 +65,27 @@ def _desc(line: str) -> str:
     return (m.group(1) or m.group(2) or m.group(3) or "").strip()
 
 
+_HOST_WORDS = {"www", "com", "org", "net", "app", "web", "http", "https", "en", "m", "home"}
+
+
+def named_in_request(line: str, request: str) -> bool:
+    """The page or app a line opens is one the user named, however they asked for it ("search Plumdeck
+    for lamps", "message Ada on Quill"), or it is a web search they asked for."""
+    m = re.search(r'"([^"]+)"', line)
+    if not m:
+        return False
+    what = m.group(1).lower()
+    said = re.sub(r"[\W_]+", "", (request or "").lower())
+    if line.lstrip().lower().startswith("goto"):
+        host = re.sub(r"^https?://", "", what).split("/")[0].split(":")[0]
+        names = [w for w in host.split(".")[:-1] if w not in _HOST_WORDS]
+        if re.search(r"\b(?:google|the (?:web|internet)|online)\b", (request or ""), re.I) and re.search(r"[?&]\w+=", what):
+            return True
+    else:
+        names = re.findall(r"\w+", what)
+    return any(len(n) >= 3 and re.sub(r"[\W_]+", "", n) in said for n in names)
+
+
 def needs_screen_work(request: str) -> bool:
     return bool(_NEEDS_UI.search(request or ""))
 
@@ -103,7 +123,7 @@ def check_act_line(
         return f"not allowed: {leave}"
 
     if not scope.allows_nav:
-        if verb == "goto":
+        if verb == "goto" and not named_in_request(resolved_line, req):
             return "the user did not ask to open another page or URL"
         if verb == "press":
             key = low.split()[-1]
@@ -119,10 +139,8 @@ def check_act_line(
             if key in LEAVE_KEYS and not ASKS_TO_LEAVE.search(req) and not (
                     key in _ADDRESS_KEYS and _SEARCH_INTENT.search(req)):
                 return "the user did not ask to leave, reload, or use the address bar"
-        if verb == "launch":
+        if verb == "launch" and not named_in_request(resolved_line, req):
             return "the user did not ask to launch an app"
-        if _NEW_CHAT.search(desc.casefold()) and not _NEW_CHAT.search(req):
-            return "the user did not ask to start a new chat"
 
     return ""
 

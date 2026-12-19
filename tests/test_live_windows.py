@@ -571,3 +571,25 @@ def test_a_choice_like_the_cheapest_is_never_confirmed_by_the_page_alone():
     from skyhand.live.agent import confirmation
 
     assert not confirmation(['click @"Place order" -> ok'], "Order placed. Thank you, Ada!", "buy the cheapest headphones")
+
+
+def test_a_target_written_without_its_at_sign_is_still_a_target():
+    asked = []
+
+    async def run():
+        a = LiveAgent.__new__(LiveAgent)
+
+        class Find:
+            async def find(self, target, **kw):
+                asked.append(target)
+
+        class Ring:
+            @staticmethod
+            def newest():
+                return None
+        a.resolver, a.refs, a.request, a.user_text = Find(), {}, "press save", ""
+        a.perf = type("P", (), {"click_wait_strict_s": 0, "click_wait_loose_s": 0})
+        a.s = type("S", (), {"ring": Ring})
+        return await a._resolve_line('click "Save"')
+    line, err = asyncio.run(run())
+    assert asked == ["Save"] and line is None and "could not find" in err

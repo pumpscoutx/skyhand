@@ -28,9 +28,9 @@ from ..decide.base import Question
 from ..osinfo import IS_WINDOWS
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
-from . import harness, policy, reflex, shortcuts
+from . import harness, places, policy, reflex, shortcuts
 from .perf import LivePerf, live_perf
-from .resolve import TEXT_ROLES, Found, Resolver
+from .resolve import ADDRESS_BAR, TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
@@ -40,9 +40,10 @@ Tools:
 - act(lines): run Skyhand command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
+    goto "https://..." launch "App name"
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   Popups: use the words on the popup (Accept, Cancel, ×). Social feeds: click @"Reply" with post context (e.g. @"Reply under this post" or @"Reply near [unique words from the post]") so Skyhand does not hit Share/Like. Icons: use the accessibility name (Reply, Share, Comment). Many similar items: "near …" or "second …". Skyhand targets leaf controls, not row centres.
-  To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. In a chat app (Cursor, Slack, Teams): type into the message box the user is already in—click @"chat input" or @"message field", never @"New Chat" or a model picker unless they asked. When they say "type here" / "in this chat", click the focused multiline field (or type if it already has focus). To go to an address in a browser: press cmd+l, type the address, press enter. The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page). Never type a product search or plain words into the address bar. After Skyhand opens a site or search URL for you, do not press ctrl+l or type the site's URL again—read() the page and work there.
+  To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. In a chat: type into the message box the user is already in (click @"message field"); don't start a new conversation or change its settings unless they asked. When they say "type here" / "in this chat", click the focused multiline field (or type if it already has focus). To open a site: goto "https://its-address" (one step, from any app; you know the addresses of well-known sites). To open an installed app: launch "its name". The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page). Never type a product search or plain words into the address bar. After Skyhand opens a site or search URL for you, do not press ctrl+l or type the site's URL again—read() the page and work there.
   Describe targets with the words shown on screen (their language), never in another language.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - read(): the exact text of the window in front (names and values of what is on screen, top to bottom). Use it before you answer from the screen (a price, a number, a name), or when you can't see the target; never guess text you can't read. When the frame already shows what to click, act at once: every extra call costs a second. The request and every act() result that changed the screen already carry the screen's text ("screen"): don't call read() for what they show. Do a whole step in one act() (fill every field and submit together) when you can see all of it.
@@ -59,7 +60,7 @@ To scroll, use scroll @"the page" 0 5 (down) or 0 -5 (up); to find text on a pag
 On websites, act like a person at the keyboard: open the site, click its search field, type, and press Enter—use on-screen controls, not address-bar tricks to skip to a results URL.
 If a tool fails, fix it or tell the user in a few words. If the user corrects you, follow the correction. Spelled letters ("J E V") mean that exact word.
 When the user gives a new request that is not clearly tied to the previous one, treat it as a fresh task: do not repeat, recap, or re-do what you already finished. Only continue the earlier goal when they say continue, next step, or explicitly chain tasks (after you finish, then …).
-Skyhand may reject act(), finish(), or task() that are outside the request (extra tabs, new chats, address-bar hops, delegation, or finish with no work). Do only what the request requires—no side quests."""
+Skyhand may reject act(), finish(), or task() that are outside the request (extra tabs, address-bar hops, delegation, or finish with no work). Do only what the request requires—no side quests."""
 
 if IS_WINDOWS:
     LIVE_PROMPT = LIVE_PROMPT.replace("on the user's Mac", "on the user's Windows PC").replace(
@@ -286,11 +287,9 @@ def option_aimed_at(line: str, found_label: str) -> str:
     if not tw or tw & set(re.findall(r"\w+", name)) or re.search(r"dropdown|menu|list|select|picker", target, re.I):
         return ""
     return target
-ADDRESS_BAR = re.compile(r"address (?:and search )?bar|location bar|omnibox|page address", re.I)
 WEB_SEARCH = re.compile(r"\b(google|bing|duckduckgo|the web|the internet|online|search engine)\b", re.I)
 SITE_SEARCH = re.compile(r"\b(search|find|look for|look up)\b", re.I)
 _TLD = r"(?:com|org|net|io|co|uk|de|fr|app|ai|dev)"
-_STT_HOST_TYPO = frozenset({"openchest.com", "amazonlcom", "openamazon.com", "amazonl.com", "you tube.com"})
 
 
 def _search_query(url: str) -> str:
@@ -311,17 +310,14 @@ def _same_search_url(a: str, b: str) -> bool:
 
 
 def looks_like_address(line: str) -> bool:
-    """`type "example.com/x"` or a URL, not `type "blue widget"` or `type "amazonlcom"`."""
+    """`type "example.com/x"` or a URL, not `type "blue widget"` or a name run into its ending ("examplecom")."""
     m = re.search(r'"(.*)"', line)
     text = (m.group(1) if m else line).strip().removesuffix("\\n").strip()
     if not text or " " in text:
         return False
     low = text.lower()
-    host = low.split("/")[0].split("?")[0]
-    if host in _STT_HOST_TYPO or low.replace(".", "") in {"amazonlcom", "openchestcom", "openamazoncom"}:
-        return False
     if "." not in low and re.search(r"(?:com|org|net|io|co|uk)$", low, re.I):
-        return False  # e.g. amazonlcom, openchest.com as one token
+        return False
     if re.match(r"^[\w-]+$", low) and "." not in low:
         return False  # bare words are not addresses
     if re.match(rf"^https?://", low, re.I):
@@ -726,6 +722,7 @@ class LiveAgent:
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
+        line = re.sub(r'^(\s*(?:click|double|move|scroll)\s+)(?=")', r"\1@", line, flags=re.I)  # click "Save": the @ forgotten
         m = REF.search(line)
         if m:
             desc = m.group(1) or m.group(2)
@@ -816,6 +813,13 @@ class LiveAgent:
             unsaved=getattr(self, "unsaved", False),
         )
         if why_batch:
+            # A refusal is a failure too: asking again for the same thing never gets a different answer.
+            refused = self.failures = getattr(self, "failures", None) or policy.FailureLog()
+            refused.failed(policy.batch_key(lines), why_batch)
+            if refused.give_up:
+                self.stop_driving("too many refused actions in a row")
+                await self.s.emit("note", text="Stopped: that step isn't allowed for this request.")
+                why_batch += ". That is several refusals in a row: stop and tell the user plainly what is in the way."
             return {"ok": False, "error": why_batch}
         if self.s.clock.now() < getattr(self, "_reflex_until", 0.0) and \
                 reflex._norm(self.user_text) == reflex._norm(getattr(self, "_reflex_text", "")):
@@ -923,7 +927,7 @@ class LiveAgent:
                 if verb == "type" and in_address_bar and not looks_like_address(resolved):
                     if not WEB_SEARCH.search(request or ""):
                         return {"ok": False, "done": done, "error": "that is not a valid address (check spelling—"
-                                "e.g. amazon.com needs a dot). Typed into the address bar it becomes a web search. "
+                                "e.g. example.com needs its dot). Typed into the address bar it becomes a web search. "
                                 "Use read() and click @\"Search\" or @\"search field\" on the page, then type there."}
                 request = self.request or self.user_text
                 if verb == "type" and not in_address_bar and not picking and field_at is None \
@@ -948,7 +952,7 @@ class LiveAgent:
                                 "ok": False,
                                 "done": done,
                                 "error": 'no message field found: click @"chat input" or @"message field" in the pane you '
-                                'are using—not New Chat or the model menu—then type.',
+                                'are using, then type.',
                             }
                     else:
                         return {"ok": False, "done": done, "error": "no input focused: click @\"Search\" or the field "
@@ -1016,7 +1020,8 @@ class LiveAgent:
                     effect_wait_s = max(effect_wait_s, float(getattr(perf, "click_change_wait_s", 0.18)))
                 elif verb in ("type", "press"):
                     effect_wait_s = max(effect_wait_s, float(getattr(perf, "change_wait_s", 0.08)))
-                out = await self.s.live_act(batch)
+                opener = getattr(self.s, "open_url", None) if verb == "goto" else None
+                out = [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
                 status = out[-1] if out else "no result"
                 status_ok = not any(w in status.lower() for w in ("denied", "error", "skipped", "busy"))
                 if verb == "click" and click_found is not None and status_ok and deep_verify:
@@ -1359,6 +1364,8 @@ class LiveAgent:
                         if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
                         or str(e.get("title") or "").startswith("Page address")), "")
         sc = shortcuts.plan(text, address)
+        if sc is not None and sc.app and not sc.complete:
+            sc = None  # the model has the rest to do
         if sc is not None and sc.app and not sc.then:
             from ..act import apps
 
@@ -1530,6 +1537,9 @@ class LiveAgent:
                     res = await self.tool_act(sc.then)
                     if not res.get("ok"):
                         return f"Opened {shown}, but {res.get('error', 'the next step failed')}"
+                if not sc.complete:
+                    await self.s.emit("note", text=sc.did)
+                    return f"{sc.did}. Carry on from here to do the rest of the request."
             finally:
                 self._shortcut_busy = False
             summary = sc.did or f"Opened {shown}"
@@ -1585,6 +1595,8 @@ class LiveAgent:
                     err = str(res.get("error", ""))
                     if res.get("ok") or "could not find" not in err or self.s.clock.now() > end:
                         break
+                    if line == shortcuts.SEARCH_FIELD and end - self.s.clock.now() < 7.5:
+                        await self._act(['click @"search"'])  # some show the field only after its button
                     await asyncio.sleep(0.25)
                 if not res.get("ok"):
                     return f"{sc.did}, but {line} didn't work ({err[:160]}). Carry on from the screen."
@@ -1595,17 +1607,6 @@ class LiveAgent:
                 if self._nav_hint and self._nav_hint.get("search_page"):
                     extra = " Do NOT press ctrl+l or type the site URL again; use controls on this page."
                 return f"{sc.did}. Carry on from here to do the rest of the request.{extra}"
-            if sc.then:
-                # On-page search (click field, type, enter): results are visible; no model turn.
-                if sc.complete and sc.then[-1] == "press enter" and (
-                        'click @"' in sc.then[0] or sc.then[0].startswith("press ")):
-                    self.outcome = {"status": "confirmed", "summary": sc.did}
-                    self.stop_driving("done directly")
-                    return f"{sc.did}. That was the whole request: don't act, just tell the user in a few words."
-                fin = await self.tool_finish(summary=sc.did)
-                if fin.get("status") != "confirmed":
-                    return f"{sc.did} and clicked {sc.then[-1].split('@', 1)[-1]}, but it isn't confirmed on screen yet: check it."
-                return f"{sc.did} and sent it; the page confirms it. Don't act: tell the user it's done in a few words."
             self.outcome = {"status": "confirmed", "summary": sc.did}
             self.stop_driving("done directly")
             return f"{sc.did}. That was the whole request: don't act, just tell the user in a few words."
@@ -1743,6 +1744,32 @@ class LiveAgent:
         except Exception:
             pass
 
+    async def _goto(self, line: str, opener) -> str:
+        """`goto "https://..."`: the page, in the browser's current tab, from whatever app is in front."""
+        frame = self.s.ring.newest()
+        cmd = parse_line(line, width=frame.width if frame else None, height=frame.height if frame else None)
+        url = cmd.args.get("text", "") if isinstance(cmd, Command) else ""
+        if not re.match(r"https?://", url):
+            return f'{line} -> error: goto needs a full address, like goto "https://example.com"'
+        t = self.s.clock.now()
+        try:
+            await opener(url)
+        except Exception as exc:
+            return f"{line} -> error: {str(exc)[:160]}"
+        await self.s.ring.wait_for(lambda f: f.t > t, timeout=4)
+        return f"{line} (ok)"
+
+    async def learn_place(self, request: str) -> None:
+        """After a confirmed "open X" that the model worked out: where X is, for next time."""
+        name = shortcuts.names_a_place(request)
+        if not name or (self.outcome or {}).get("status") != "confirmed" or places.resolve(name) is not None:
+            return
+        frame = self.s.ring.newest()
+        front = frame.meta.get("front") if frame is not None else None
+        address = await self._current_address()
+        if address and front:
+            places.learn(name, address, str(front[1]))
+
     async def _current_address(self) -> str:
         """The page address in front, when the screen lists one ("" otherwise)."""
         els = await self._prefetch_screen(fresh=True)
@@ -1828,8 +1855,6 @@ class LiveAgent:
             host = hint.get("host", "")
             if host and host.split(":")[0] in t and looks_like_address(resolved):
                 return f"already on {host}; don't type that URL again—use what's on screen."
-            if host and "amazon" in host and "amazon" in t.replace(" ", "") and "." in t:
-                return "already on Amazon; use the page search box or filters, not the address bar."
         return ""
 
     def begin(self, request: str) -> None:

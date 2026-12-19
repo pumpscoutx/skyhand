@@ -52,7 +52,8 @@ def test_a_request_a_reflex_already_did_ends_at_once_with_no_model_turn():
         e = LiveEngine(Config(), lambda ev: None)
         asked = []
         agent = types.SimpleNamespace(
-            reflexed=lambda t: "opened youtube" if t == "open youtube" else "",
+            reflexed=lambda t: "scrolled down" if t.lower().startswith("scroll down") else "",
+            _reflex_text="scroll down",
             ask=lambda t, **kw: asked.append(t),
             _reflexed=True,
             _reflex_checking=False,
@@ -64,8 +65,8 @@ def test_a_request_a_reflex_already_did_ends_at_once_with_no_model_turn():
         e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False))
         e.agent = agent
         hold = {}
-        res = await e.run("open youtube", hold)
-        assert res["status"] == "done" and res["summary"] == "Opened youtube" and not asked
+        res = await e.run("Scroll down.", hold)
+        assert res["status"] == "done" and res["summary"] == "Scrolled down" and not asked
         assert hold["killswitch"] is e.host.killswitch and agent._reflexed is False
     asyncio.run(run())
 

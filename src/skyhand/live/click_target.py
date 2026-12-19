@@ -48,15 +48,12 @@ TYPE_IN_PLACE = re.compile(
     r"\b(?:here|(?:this\s+)?same\s+chat|this\s+chat|chat\s+box|message\s+box)\b.{0,100}\b(?:type|write|enter|paste|say)\b",
     re.I,
 )
-NEW_CHAT_HINT = re.compile(r"\bnew\s+chat\b", re.I)
-MODEL_CHROME_HINT = re.compile(
-    r"\b(?:composer|new\s+chat|model(?:\s+picker)?|agent(?:\s+mode)?|gpt|claude|sonnet|opus|"
-    r"dropdown|pick\s+a\s+model|switch\s+model)\b",
-    re.I,
-)
+# A description that can only mean somewhere to type.
+FIELD_ASKED = re.compile(r"\b(?:(?:chat|message|text|reply|ask|prompt|search)\s+(?:box|field|input|area)|input|composer|textbox|"
+                         r"type here|writing here|where\s+i(?:'m| am)\s+typing)\b", re.I)
 EDITABLE_ROLES = frozenset({"AXTextField", "AXTextArea", "AXSearchField", "AXDocument"})
 
-# Toolbar verbs (X, Facebook, LinkedIn, Reddit, YouTube, …). One key per intent; names must not overlap.
+# Words toolbars use for the same action. One key per intent; names must not overlap.
 ACTION_SYNONYMS: dict[str, frozenset[str]] = {
     "reply": frozenset({"reply", "comment", "comments", "respond", "response", "answers", "replies"}),
     "share": frozenset({"share", "repost", "retweet", "forward", "shared"}),
@@ -114,28 +111,12 @@ def typing_intent(target: str, request: str = "") -> bool:
 
 
 def click_blocked_for_target(target: str, c: dict, *, request: str = "") -> bool:
-    """Chrome that must not be clicked when the user meant a message/composer field."""
-    name = candidate_text(c).casefold()
-    req = (target or "") + " " + (request or "")
-    if NEW_CHAT_HINT.search(name) and not NEW_CHAT_HINT.search(req):
-        return True
-    if MODEL_CHROME_HINT.search(name) and typing_intent(target, request) and not MODEL_CHROME_HINT.search(req):
-        return True
-    if typing_intent(target, request):
-        role = c.get("role", "")
-        if role in ("AXComboBox", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem", "AXMenuItem"):
-            return True
-        if role in BUTTON_ROLES and role not in EDITABLE_ROLES:
-            if MODEL_CHROME_HINT.search(name) or NEW_CHAT_HINT.search(name):
-                return True
-            # "Composer" toolbar button (not the text area).
-            if "composer" in name and role != "AXTextArea":
-                return True
-    if wants_message_field(target) and c.get("role") == "AXComboBox" and not re.search(r"\bmodel\b", target or "", re.I):
-        return True
-    if wants_message_field(target) and c.get("role") in BUTTON_ROLES and NEW_CHAT_HINT.search(name):
-        return True
-    return False
+    """Somewhere to type was asked for, and this is not it: a button or menu beside the field."""
+    if not FIELD_ASKED.search(target or ""):
+        return False
+    if c.get("role") == "AXComboBox":  # a search box may be one; the place a message is written never is
+        return wants_message_field(target) and not re.search(r"\bsearch\b", target or "", re.I)
+    return c.get("role") not in EDITABLE_ROLES
 
 
 def _field_area(c: dict) -> int:
@@ -143,7 +124,7 @@ def _field_area(c: dict) -> int:
 
 
 def match_message_field(target: str, candidates: list[dict]) -> tuple[dict, float] | None:
-    """IDE/chat composer: focused text area, not New Chat or the model dropdown."""
+    """The field a message is written in: the focused text area, else the largest one lowest down."""
     if not wants_message_field(target):
         return None
     pool = [
@@ -158,7 +139,7 @@ def match_message_field(target: str, candidates: list[dict]) -> tuple[dict, floa
     if focused:
         pick = max(focused, key=_field_area)
         return pick, 0.96
-    # Large multiline field low on the panel (Cursor/Slack/Teams-style chat input).
+    # Large multiline field low on the panel (where chat apps put it).
     pool.sort(key=lambda c: (_field_area(c), _centre(c)[1], _centre(c)[0]), reverse=True)
     pick = pool[0]
     if _field_area(pick) >= 80 * 28 or pick.get("role") in ("AXTextArea", "AXDocument"):

@@ -53,3 +53,38 @@ def test_confirmed_scope_blocks_extra_act():
     scope = RequestScope(request="download image", confirmed=True)
     why = check_act_batch(['click @"OK"'], scope=scope, request=scope.request)
     assert why and "confirmed" in why
+
+
+def test_a_place_the_request_names_may_be_opened_however_it_was_asked_for():
+    from skyhand.live.harness import named_in_request
+
+    assert named_in_request('goto "https://www.plumdeck.example/x"', "Search Plum Deck for blue lamps")
+    assert named_in_request('launch "Acme Quill"', "message Ada on Quill")
+    assert named_in_request('goto "https://search.example/?q=bread"', "google the best bread recipe")
+    assert not named_in_request('goto "https://other.example"', "Search Plumdeck for blue lamps")
+    assert not named_in_request('launch "Calculator"', "tell me the price on this page")
+
+
+def test_the_same_refused_step_ends_the_request_instead_of_looping():
+    import asyncio
+    import types
+
+    from skyhand.live.agent import LiveAgent
+    from skyhand.live.policy import FAILURES_TO_STOP
+
+    async def run():
+        a = LiveAgent.__new__(LiveAgent)
+        notes, stopped = [], []
+
+        async def emit(kind, **kw):
+            notes.append(kw.get("text"))
+        a.s = types.SimpleNamespace(emit=emit)
+        a.request = a.user_text = "tell me the price on this page"
+        a.scope = build_scope(a.request)
+        a.stop_driving = stopped.append
+        for _ in range(FAILURES_TO_STOP):
+            assert not stopped
+            res = await a.tool_act(['goto "https://other.example"'])
+            assert not res["ok"]
+        assert len(stopped) == 1 and len(notes) == 1
+    asyncio.run(run())

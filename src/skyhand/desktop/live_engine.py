@@ -8,6 +8,7 @@ anything. If it can't start (no Gemini key, no connection), the request runs in 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -178,7 +179,7 @@ class LiveEngine:
 
             sc = shortcuts.plan(text)
             # Complete open/search shortcuts need the real end of speech; stable partials
-            # (e.g. "lofi hip" before "hop") would open the wrong URL twice.
+            # (the first words of a longer search) would open the wrong URL twice.
             if sc is not None and not sc.then and sc.complete:
                 return
             self.agent.heard(text, final=True)
@@ -275,7 +276,9 @@ class LiveEngine:
                 agent.heard(pill_raw, final=True)
                 await self._reflex_slot(agent)
                 did = agent.reflexed(pill_raw)
-                if did and st.mode == "act_done":
+                # Done already, if those were all the words ("scroll down"): nothing is left to ask the model.
+                whole = _norm(getattr(agent, "_reflex_text", "")) == _norm(pill_raw)
+                if did and (whole or st.mode == "act_done"):
                     return self._done(started, did)
 
             try:
@@ -376,6 +379,9 @@ class LiveEngine:
                         if "t" in e and any(k in e for k in ("reflex", "tool", "shortcut", "finish", "agent", "dismissed")):
                             _debug(at=round(e["t"] + off, 3), event={k: str(v)[:160] for k, v in e.items() if k != "t"})
                     trace.clear()
+            learn = getattr(self.agent, "learn_place", None)
+            if inspect.iscoroutinefunction(learn):
+                asyncio.ensure_future(learn(self._run_pill_raw or text))
             _debug(request=text, ms=round((time.monotonic() - started) * 1000),
                    run_ms=round((time.monotonic() - _t_run) * 1000))
             self.busy = False

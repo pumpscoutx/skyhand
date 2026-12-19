@@ -1,83 +1,85 @@
-"""Common requests done directly, with no model turn (skyhand/live/shortcuts.py)."""
-from skyhand.live.shortcuts import plan
+"""Opening and searching with no model turn, for whatever this user has: no app or site is named in the code
+(skyhand/live/shortcuts.py, places.py). The names here are made up on purpose."""
+import re
+from pathlib import Path
+
+import pytest
+
+from skyhand.act import apps
+from skyhand.live import places
+from skyhand.live.shortcuts import names_a_place, normalize_spoken, plan
+
+APPS = [("Zephyr Notes", "z"), ("Quill", "q"), ("Quill Studio", "qs"), ("Acme Draw", "ad"), ("Acme Paint", "ap"),
+        ("Calculator", "c"), ("File Explorer", "f")]
+SEARCH = 'click @"search field"'
 
 
-def test_open_youtube_and_search_uses_homepage_then_on_page_search():
-    p = plan("Hey Sky, open YouTube and search for lofi hip hop")
-    assert p.url == "https://www.youtube.com"
-    assert p.then == ["press /", 'type "lofi hip hop"', "press enter"]
-    assert p.complete
+@pytest.fixture(autouse=True)
+def this_computer(monkeypatch, tmp_path):
+    monkeypatch.setattr(apps, "_apps", APPS)
+    monkeypatch.setenv("SKYHAND_PLACES", str(tmp_path / "places.json"))
 
 
-def test_opening_and_searching_well_known_sites():
-    assert plan("open youtube").url == "https://www.youtube.com"
-    assert plan("Hey Skyhand, can you go to wikipedia please").url == "https://en.wikipedia.org"
+def test_an_installed_app_is_opened_by_its_own_name():
+    assert plan("open quill").app == "Quill"  # its whole name, not the longer one
+    assert plan("Hey Sky, can you open Zephyr Notes please").app == "Zephyr Notes"
+    assert plan("open notes").app == "Zephyr Notes"  # the end of only one app's name
+    assert plan("open acme") is None  # two apps: not a guess
+    p = plan("open quill in full screen")
+    assert p.app == "Quill" and p.then == ["wait 550", "press f11"] and p.complete
+
+
+def test_an_address_is_opened_as_said():
     assert plan("open example.org").url == "https://example.org"
-    yt = plan("search youtube for lo-fi music")
-    assert yt.url == "https://www.youtube.com"
-    assert yt.then == ["press /", 'type "lo-fi music"', "press enter"] and yt.complete
-    g = plan("look up cheap flights on google")
-    assert g.url == "https://www.google.com" and 'type "cheap flights"' in g.then[1]
-    p = plan("play lofi beats on youtube")
-    assert p.url == "https://www.youtube.com" and 'type "lofi beats"' in p.then[1] and not p.complete
+    assert plan("go to example dot com").url == "https://example.com"
+    assert normalize_spoken("open example dot com") == "open example.com"
+    assert plan("open report.pdf") is None  # a file, not a site
 
 
-def test_emails_open_filled_in_and_send_is_still_a_checked_click():
-    assert plan("send an email to ada@orchard.example 'this is sky'") is None  # which mail page? the model sees
-    p = plan("send an email to ada@orchard.example 'this is sky'", "https://mail.google.com/mail/u/0/#inbox")
-    assert p.url.startswith("https://mail.google.com/mail/?view=cm&fs=1&to=ada%40gmail.com&body=this%20is%20sky")
-    assert p.then == ['click @"Send"']
-    assert "su=Lunch" in plan("email grace@example.com with subject Lunch and saying see you at noon on gmail").url
+def test_an_unknown_name_is_left_to_the_model_then_remembered():
+    assert plan("open plumdeck") is None
+    assert names_a_place("Hey Sky, open Plum Deck please") == "Plum Deck"
+    assert places.learn("Plum Deck", "https://www.plumdeck.example/home?user=7#top", "Home - Browser")
+    p = plan("open plumdeck")  # however speech splits it
+    assert p.url == "https://www.plumdeck.example/home" and p.complete  # no query, nothing personal
+    s = plan("search plum deck for blue lamps")
+    assert s.url == p.url and s.then == [SEARCH, 'type "blue lamps"', "press enter"] and s.complete
+    both = plan("open plumdeck and search for blue lamps under ten dollars")
+    assert both.then[1] == 'type "blue lamps under ten dollars"' and not both.complete  # the model reads the results
+    assert plan("open plumdeck and play the newest one").complete is False
 
 
-def test_anything_more_is_left_to_the_model():
-    p = plan("open youtube and play the newest video from my subscriptions")
-    assert p.url == "https://www.youtube.com" and not p.complete
-    assert plan("book a table for four on friday") is None
-    np = plan("open notepad")
-    assert np.app == "notepad" and np.complete and not np.url
-    chrome = plan("open chrome while here")
-    assert chrome.app == "chrome" and chrome.complete
-    fs = plan("open chrome in full screen")
-    assert fs.app == "chrome" and fs.then == ["wait 550", "press f11"] and fs.complete
-    assert plan("reply to the email from grace saying yes") is None
-    assert plan("search my files for the tax form") is None
+def test_only_a_page_that_is_that_place_is_remembered():
+    assert not places.learn("plumdeck", "https://search.example/find?q=plumdeck", "plumdeck - Search")
+    assert not places.learn("plumdeck", "https://other.example/", "Something else")
+    assert not places.learn("the second tab", "https://tab.example/", "tab")
+    assert not places.learn("plumdeck", "file:///c:/plumdeck.html", "plumdeck")
+    assert not places.learn("plumdeck", "https://me:secret@plumdeck.example/", "plumdeck")
+    assert plan("open plumdeck") is None
 
 
-def test_docs_installation_configuration_chain():
-    p = plan(
-        "Open the Docs, go to Installation, then to the next page, Configuration, and tell me the default port.",
-        "http://127.0.0.1:8080/index.html",
-    )
-    assert p.then == ['click @"Docs"', 'click @"Installation"', 'click @"Configuration"'] and not p.complete
+def test_searching_inside_an_app_or_the_page_in_front():
+    p = plan("search quill for meeting minutes")
+    assert p.app == "Quill" and p.then == [SEARCH, 'type "meeting minutes"', "press enter"]
+    here = plan("search this site for blue widget", "http://127.0.0.1:8080/index.html")
+    assert here.then[0] == SEARCH and here.complete
+    assert not plan("search this site for blue widget and tell me its price", "http://127.0.0.1:8080/").complete
+    web = plan("search the web for banana bread")
+    assert web.url.endswith("banana+bread") and web.complete
 
 
-def test_search_this_site_uses_the_page_search_box():
-    p = plan("search this site for blue widget", "http://127.0.0.1:8080/index.html")
-    assert p.then == ['click @"Search"', 'type "blue widget"', "press enter"] and p.complete
-    p2 = plan("search this site for blue widget and tell me its price", "http://127.0.0.1:8080/index.html")
-    assert p2.then[1] == 'type "blue widget"' and not p2.complete
+def test_anything_else_is_left_to_the_model():
+    for said in ("book a table for four on friday", "reply to the email from grace saying yes", "open the reports folder",
+                 "search my files for the tax form", "send an email to ada@example.com saying hi", "open the first email"):
+        assert plan(said) is None, said
 
 
-def test_naming_gmail_counts_but_a_gmail_address_does_not():
-    assert plan("send an email to ada@gmail.com saying hi on gmail") is not None
-    assert plan("send an email to ada@gmail.com saying hi") is None
-
-
-def test_normalize_fixes_common_stt_merges():
-    from skyhand.live.shortcuts import normalize_spoken
-
-    assert "youtube" in normalize_spoken("open you tube").lower()
-    assert "amazon.com" in normalize_spoken("go to amazonlcom").lower()
-
-
-def test_spoken_domains_and_multi_sentence_requests():
-    t = "Hey Sky, open chess dot com. Play against the computer. No sign up."
-    p = plan(t)
-    assert p is not None and "play/computer" in p.url and p.complete
-    shop = "Hey Sky, open Amazon and search for wireless headphones under one hundred dollars"
-    p2 = plan(shop)
-    assert p2.url == "https://www.amazon.com" and "wireless headphones" in p2.then[1] and not p2.complete
-    assert plan("open chess dot com. Play against the computer.").complete
-    p3 = plan("Openchest.com and play against the computer. No sign up.")
-    assert p3 is not None and "play/computer" in p3.url and p3.complete
+def test_no_app_or_site_is_named_in_the_live_code():
+    """What a person uses is looked up when they say it; it is never written into the code."""
+    src = Path(places.__file__).parents[1]
+    names = re.compile(r"youtube|gmail|\bchess|amazon|netflix|spotify|discord|reddit|linkedin|twitter|"
+                       r"facebook|instagram|whatsapp|wikipedia|github\.com|ebay|chatgpt|photoshop|vs ?code", re.I)
+    files = [*(src / "live").glob("*.py"), src / "act" / "apps.py", src / "desktop" / "live_engine.py"]
+    found = [f"{p.name}:{n} {line.strip()[:90]}" for p in files
+             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if names.search(line)]
+    assert not found, found

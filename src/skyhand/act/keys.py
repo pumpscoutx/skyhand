@@ -21,6 +21,7 @@ KEY_CODES: dict[str, int] = {
     "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
     "f9": 101, "f10": 109, "f11": 103, "f12": 111,
     "volumeup": 72, "volumedown": 73, "mute": 74,
+    "playpause": 0x10000, "nexttrack": 0x10001, "prevtrack": 0x10002,  # Windows only: no Mac key code
     # modifiers
     "cmd": 55, "shift": 56, "option": 58, "control": 59, "fn": 63,
     "rightcmd": 54, "rightshift": 60, "rightoption": 61, "rightcontrol": 62,
@@ -102,7 +103,7 @@ WINDOWS_VK: dict[str, int] = {
     "forwarddelete": 0x2E, "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
     "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "help": 0x2F, "capslock": 0x14,
     **{f"f{i}": 0x6F + i for i in range(1, 13)},
-    "volumeup": 0xAF, "volumedown": 0xAE, "mute": 0xAD,
+    "volumeup": 0xAF, "volumedown": 0xAE, "mute": 0xAD, "playpause": 0xB3, "nexttrack": 0xB0, "prevtrack": 0xB1,
     "cmd": 0x5B, "shift": 0xA0, "option": 0xA4, "control": 0xA2,
     "rightcmd": 0x5C, "rightshift": 0xA1, "rightoption": 0xA5, "rightcontrol": 0xA3,
 }

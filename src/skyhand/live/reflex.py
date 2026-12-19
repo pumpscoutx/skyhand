@@ -1,7 +1,7 @@
 """Reflexes: what Skyhand does the instant a spoken command is clear, before the model answers.
 
 The words of a request arrive as text while the user is still speaking. When they already make a
-complete, harmless command ("open YouTube", "scroll down", "click Sign in", "pause"), Skyhand acts
+complete, harmless command ("open Calculator", "scroll down", "click Sign in", "pause"), Skyhand acts
 at once: no waiting for the end-of-speech silence, no model turn. The model hears the same words
 and is told what was done, so it only confirms, or carries on with the rest.
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ..osinfo import IS_WINDOWS
 from . import shortcuts
 
 RISKY = re.compile(r"\b(send|buy|purchase|order|pay|checkout|check out|delete|remove|discard|submit|confirm|post|"
@@ -46,16 +47,14 @@ NAV = [
     (_cmd(r"zoom in|bigger"), ["press ctrl+="], "zoomed in"),
     (_cmd(r"zoom out|smaller"), ["press ctrl+-"], "zoomed out"),
 ]
-# Media: YouTube's own keys when YouTube is in front.
-MEDIA_YT = [
-    (_cmd(r"pause|stop the video|stop it|play|resume|unpause"), ["press k"], "play/pause"),
-    (_cmd(r"mute|unmute"), ["press m"], "mute"),
-    (_cmd(r"full ?screen|exit full ?screen"), ["press f"], "full screen"),
-    (_cmd(r"next(?: video)?|skip(?: this)?"), ["press shift+n"], "next video"),
-    (_cmd(r"(?:turn (?:it |the volume )?up|volume up|louder)"), ["press up"], "volume up"),
-    (_cmd(r"(?:turn (?:it |the volume )?down|volume down|quieter)"), ["press down"], "volume down"),
-    (_cmd(r"(?:skip |go )?(?:forward|ahead)(?: 10 seconds)?"), ["press l"], "forward 10 s"),
-    (_cmd(r"rewind|(?:go )?back 10 seconds"), ["press j"], "back 10 s"),
+# Sound and playback: the system's media keys, which reach whatever is playing, in any app or site.
+MEDIA = [
+    (_cmd(r"(?:pause|resume|unpause)(?: (?:it|this|the (?:video|music|song)))?"), ["press playpause"], "play/pause"),
+    (_cmd(r"(?:un)?mute(?: (?:it|this|the sound))?"), ["press mute"], "mute"),
+    (_cmd(r"(?:next|skip(?: this)?) (?:song|track|video)"), ["press nexttrack"], "next track"),
+    (_cmd(r"previous (?:song|track|video)"), ["press prevtrack"], "previous track"),
+    (_cmd(r"turn (?:it|the volume) up|volume up|louder"), ["press volumeup"] * 3, "volume up"),
+    (_cmd(r"turn (?:it|the volume) down|volume down|quieter"), ["press volumedown"] * 3, "volume down"),
 ]
 CLICK = re.compile(LEAD + r"(?:click|press|tap|open|select|go to|choose|hit)\s+(?:on\s+)?(?:the\s+)?['\"]?(?P<name>.+?)['\"]?"
                    r"(?:\s+(?:button|link|tab))?" + TAIL, re.I)
@@ -102,7 +101,7 @@ def match(text: str, elements: list[dict] | None = None, address: str = "") -> R
         # First step only while the user is still talking when more of the request is coming (sc.complete is False).
         # Single-step opens wait for the final transcript so a partial site name is not treated as the whole request.
         return Reflex("open", sc.did, shortcut=sc, early=not sc.complete)
-    for rx, lines, did in (MEDIA_YT if "youtube.com" in address else []) + NAV:
+    for rx, lines, did in (MEDIA if IS_WINDOWS else []) + NAV:
         if rx.match(t):
             return Reflex("keys", did, lines=list(lines), early=not _may_continue(t))
     m = CLICK.match(t)

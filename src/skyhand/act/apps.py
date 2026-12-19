@@ -22,44 +22,10 @@ _apps: list[tuple[str, str]] | None = None  # (name, AppID)
 _loading: threading.Thread | None = None
 _lock = threading.Lock()
 _NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
-# Spoken names that differ from the Start menu's.
+# Everyday words for parts of Windows itself. Other apps are known only from the Start menu's list.
 ALIASES = {
-    "settings": "Settings", "control panel": "Control Panel", "file explorer": "File Explorer",
-    "files": "File Explorer", "explorer": "File Explorer", "browser": "Microsoft Edge", "edge": "Microsoft Edge",
-    "chrome": "Google Chrome", "google chrome": "Google Chrome", "word": "Word", "calc": "Calculator",
-    "calculator": "Calculator", "terminal": "Terminal", "windows terminal": "Terminal",
-    "command prompt": "Command Prompt", "cmd": "Command Prompt", "task manager": "Task Manager",
-    "notepad": "Notepad", "paint": "Paint", "spotify": "Spotify", "discord": "Discord", "slack": "Slack",
-    "vscode": "Visual Studio Code", "vs code": "Visual Studio Code", "visual studio code": "Visual Studio Code",
-}
-# Fast focus when the app is already running (taskbar), before Start-menu launch.
-EXE_HINTS: dict[str, set[str]] = {
-    "chrome": {"chrome.exe"},
-    "google chrome": {"chrome.exe"},
-    "edge": {"msedge.exe"},
-    "microsoft edge": {"msedge.exe"},
-    "firefox": {"firefox.exe"},
-    "brave": {"brave.exe"},
-    "opera": {"opera.exe"},
-    "notepad": {"notepad.exe"},
-    "word": {"winword.exe"},
-    "excel": {"excel.exe"},
-    "powerpoint": {"powerpnt.exe"},
-    "outlook": {"outlook.exe"},
-    "spotify": {"spotify.exe"},
-    "discord": {"discord.exe", "update.exe"},
-    "slack": {"slack.exe"},
-    "visual studio code": {"code.exe"},
-    "terminal": {"windowsterminal.exe", "wt.exe"},
-    "command prompt": {"cmd.exe"},
-    "powershell": {"powershell.exe", "pwsh.exe"},
-    "calculator": {"applicationframehost.exe", "calculatorapp.exe"},
-    "paint": {"mspaint.exe"},
-}
-TITLE_HINTS: dict[str, str] = {
-    "file explorer": "file explorer",
-    "explorer": "file explorer",
-    "calculator": "calculator",
+    "files": "File Explorer", "explorer": "File Explorer", "calc": "Calculator", "cmd": "Command Prompt",
+    "windows terminal": "Terminal",
 }
 
 
@@ -137,6 +103,45 @@ def exact(name: str, apps: list[tuple[str, str]]) -> tuple[str, str] | None:
     return next(((n, a) for n, a in apps if _norm(n) == want), None)
 
 
+def named(name: str, apps: list[tuple[str, str]] | None = None) -> str | None:
+    """The one installed app `name` plainly means, or None: its whole name, or the end of only one
+    app's name ("Chrome" for "Google Chrome"; a word several apps share names none of them).
+    Never waits for the list."""
+    apps = _apps if apps is None else apps
+    if not apps:
+        return None
+    if _norm(name) in ("browser", "web browser", "internet browser"):
+        return default_browser(apps)
+    hit = exact(name, apps)
+    if hit:
+        return hit[0]
+    want = _norm(ALIASES.get(_norm(name), name))
+    if not want:
+        return None
+    joined = want.replace(" ", "")
+    hits = ({n for n, _ in apps if _norm(n).endswith(" " + want)}
+            or {n for n, _ in apps if _norm(n).replace(" ", "") == joined})
+    return hits.pop() if len(hits) == 1 else None
+
+
+def default_browser(apps: list[tuple[str, str]]) -> str | None:
+    """The app that opens web links on this PC."""
+    if not IS_WINDOWS:
+        return None
+    import winreg
+
+    choice = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, choice) as k:
+            prog = winreg.QueryValueEx(k, "ProgId")[0]
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\Application") as k:
+            app = winreg.QueryValueEx(k, "ApplicationName")[0]
+    except OSError:
+        return None
+    hit = exact(app, apps)
+    return hit[0] if hit else None
+
+
 _OPEN = re.compile(r"^\s*(?:(?:hey\s+)?skyhand[,\s]+)?(?:please\s+|can you\s+|could you\s+)*(?:open|launch|start)\s+"
                    r"(?:up\s+)?(?:the\s+|my\s+)?(?P<name>[\w .+'&-]+?)(?:\s+app)?\s*(?:[,.;!?]|\s+(?:and|then|to|so)\b|$)", re.I)
 
@@ -176,55 +181,101 @@ def _foreground() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0)
 
 
-def _focus_running(name: str) -> str | None:
-    """Bring an already-running app forward (~milliseconds). Returns its display name or None."""
-    if not IS_WINDOWS:
-        return None
-    from . import focus
-
-    want = _norm(ALIASES.get(_norm(name), name))
-    exes = set()
-    for key, val in EXE_HINTS.items():
-        if key == want or want in key or key in want:
-            exes |= val
-    title_want = TITLE_HINTS.get(want, "")
-    if not exes and not title_want:
-        return None
+def _program_name(pid: int) -> str:
+    """What a running program calls itself (its file description: "Google Chrome"), or ""."""
     import ctypes
     from ctypes import wintypes
 
+    k32, ver = ctypes.WinDLL("kernel32"), ctypes.WinDLL("version")
+    k32.OpenProcess.restype = wintypes.HANDLE
+    h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        path, size = ctypes.create_unicode_buffer(520), wintypes.DWORD(520)
+        if not k32.QueryFullProcessImageNameW(wintypes.HANDLE(h), 0, path, ctypes.byref(size)):
+            return ""
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(h))
+    n = ver.GetFileVersionInfoSizeW(path.value, None)
+    if not n:
+        return ""
+    data, p, ln = ctypes.create_string_buffer(n), ctypes.c_void_p(), wintypes.UINT()
+    if not ver.GetFileVersionInfoW(path.value, 0, n, data):
+        return ""
+    if not ver.VerQueryValueW(data, r"\VarFileInfo\Translation", ctypes.byref(p), ctypes.byref(ln)) or ln.value < 4:
+        return ""
+    lang, page = (ctypes.c_ushort * 2).from_address(p.value)
+    if not ver.VerQueryValueW(data, rf"\StringFileInfo\{lang:04x}{page:04x}\FileDescription", ctypes.byref(p),
+                              ctypes.byref(ln)) or not ln.value:
+        return ""
+    return ctypes.wstring_at(p.value).strip()
+
+
+def is_window_of(app: str, title: str, program: str) -> bool:
+    """Whether a window belongs to `app`: its program says so, or its title is the app's name or ends
+    with it ("Report - Word"). A title that only mentions the app doesn't count."""
+    want = _norm(app)
+    prog = re.sub(r" (?:host|application|launcher)$", "", _norm(program))  # ("Windows Terminal Host")
+    title = re.sub("[\u200b-\u200f\u202a-\u202e]", "", title or "").strip()
+    if not want:
+        return False
+    return (prog == want or prog.endswith(" " + want) or _norm(title) == want
+            or _norm(re.split("\\s[-\u2013\u2014|]\\s", title)[-1]) == want)
+
+
+def _running(name: str) -> tuple[int, str] | None:
+    """The front-most window of the app called `name`, as (handle, the app's name)."""
+    import ctypes
+    from ctypes import wintypes
+
+    want = named(name) or ALIASES.get(_norm(name), name.strip())
     user32 = ctypes.windll.user32
-    SW_RESTORE = 9
-    best: tuple[int, str] | None = None
+    best = 0
+    names: dict[int, str] = {}
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd, _):
         nonlocal best
-        if not user32.IsWindowVisible(hwnd):
+        h = wintypes.HWND(hwnd)
+        if not user32.IsWindowVisible(h):
+            return True
+        title = _title(int(hwnd))
+        if not title or user32.GetWindowLongW(h, -20) & 0x80:  # a tool window is not the app's own
+            return True
+        cloaked = wintypes.DWORD()  # "visible" but not shown: suspended, or on another desktop
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), 4)
+        if cloaked.value:
             return True
         pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        proc = focus.process_name(int(pid.value))
-        title = _title(int(hwnd))
-        if exes and proc in exes:
-            best = (int(hwnd), title)
-            return False
-        if title_want and title_want in title.casefold():
-            best = (int(hwnd), title)
+        user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value not in names:
+            names[pid.value] = _program_name(pid.value)
+        if is_window_of(want, title, names[pid.value]):
+            best = int(hwnd)
             return False
         return True
 
     user32.EnumWindows(visit, 0)
-    if best is None:
+    return (best, want) if best else None
+
+
+def _focus_running(name: str) -> str | None:
+    """Bring an already-running app forward (~milliseconds). Returns its name or None."""
+    if not IS_WINDOWS:
         return None
-    hwnd, _t = best
-    user32.ShowWindow(hwnd, SW_RESTORE)
-    user32.SetForegroundWindow(hwnd)
+    import ctypes
+    from ctypes import wintypes
+
+    hit = _running(name)
+    if hit is None:
+        return None
+    user32, h = ctypes.windll.user32, wintypes.HWND(hit[0])
+    if user32.IsIconic(h):  # (restoring a maximized window would shrink it)
+        user32.ShowWindow(h, 9)
+    user32.SetForegroundWindow(h)
     time.sleep(0.12)
-    shown = ALIASES.get(_norm(name), name.strip())
-    if _norm(shown) == want and want in ALIASES:
-        shown = ALIASES[want]
-    return shown
+    return hit[1]
 
 
 def _title(hwnd: int) -> str:

@@ -9,7 +9,7 @@ gets exactly one path:
   ACT_THEN_LIVE — Shortcut opens and does on-page steps; live model continues on *this* page only.
   LIVE      — No shortcut: live model from the current screen.
 
-Rules (same for chess, YouTube, Amazon, everything else):
+Rules (the same for every app and site):
   • All navigation uses visible keyboard/mouse via the host (one tab, no Ctrl+T opens).
   • At most one shortcut run per final transcript.
   • After ACT_DONE, the model must not act or re-open URLs.

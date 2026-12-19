@@ -92,7 +92,7 @@ NOUNS: dict[str, set[str]] = {
 
 def exact_matches(target: str, candidates: list[dict]) -> list[dict]:
     """The controls whose whole name is what was asked for ("Save" is never "Save as"), with the kind of
-    thing allowed after it ("Adobe folder", "Save button"). A control's own label inside it counts once."""
+    thing allowed after it ("Reports folder", "Save button"). A control's own label inside it counts once."""
     full = plain(target)
     short = LEAD_WORDS.sub("", full)
     wants: list[tuple[str, set[str] | None]] = [(full, None), (short, None)]
@@ -118,6 +118,7 @@ def exact_matches(target: str, candidates: list[dict]) -> list[dict]:
     return []
 
 
+ADDRESS_BAR = re.compile(r"address (?:and search )?bar|location bar|omnibox|page address", re.I)
 NEGATIONS = {"dont", "not", "never", "no", "without"}
 
 
@@ -143,6 +144,9 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     shown = plain(c.get("title") or c.get("label") or "").split()
     if target_words and shown and ("don t" in said or bool(NEGATIONS & set(target_words))) != bool(NEGATIONS & set(shown)):
         s *= 0.6  # "Save" and "Don't save" are opposites, however alike they read
+    if ADDRESS_BAR.search(str(c.get("title") or c.get("label") or "")) \
+            and not {"address", "addres", "location", "url"} & set(target_words):
+        s *= 0.5  # a browser's own bar also says "search"; the search field meant is the page's
     role = c.get("role", "")
     if roles:
         s = s + 0.3 if role in roles else s * 0.5
