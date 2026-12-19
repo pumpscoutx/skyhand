@@ -31,14 +31,15 @@ class LivePerf:
     drive_after_instruction_s: float = 0.78
     stable_words_s: float = 0.14
     reflex_slot_s: float = 0.07
-    change_wait_s: float = 0.025
+    change_wait_s: float = 0.08
+    click_change_wait_s: float = 0.18
     change_poll_s: float = 0.012
     verify_click_sleep_s: float = 0.0  # legacy; use ax/grounder split below
     verify_ax_click_s: float = 0.0
     verify_grounder_click_s: float = 0.018
     dismiss_settle_s: float = 0.035
     scroll_settle_s: float = 0.07
-    pointer_settle_s: float = 0.10
+    pointer_settle_s: float = 0.0
     still_give_up_s: float = 0.20
     ax_find_poll_s: float = 0.025
 
@@ -70,14 +71,15 @@ BALANCED_PERF = LivePerf(
     drive_after_instruction_s=2.4,
     stable_words_s=0.34,
     reflex_slot_s=0.22,
-    change_wait_s=0.09,
+    change_wait_s=0.16,
+    click_change_wait_s=0.32,
     change_poll_s=0.03,
     verify_click_sleep_s=0.03,
     verify_ax_click_s=0.022,
     verify_grounder_click_s=0.03,
     dismiss_settle_s=0.10,
     scroll_settle_s=0.16,
-    pointer_settle_s=0.22,
+    pointer_settle_s=0.05,
     still_give_up_s=0.32,
     ax_find_poll_s=0.05,
 )
@@ -115,6 +117,7 @@ def _env_overlay(p: LivePerf) -> LivePerf:
         stable_words_s=_f("SKYHAND_LIVE_STABLE_S", p.stable_words_s),
         reflex_slot_s=_f("SKYHAND_LIVE_REFLEX_SLOT_S", p.reflex_slot_s),
         change_wait_s=_f("SKYHAND_LIVE_CHANGE_WAIT_S", p.change_wait_s),
+        click_change_wait_s=_f("SKYHAND_LIVE_CLICK_CHANGE_WAIT_S", p.click_change_wait_s),
         change_poll_s=_f("SKYHAND_LIVE_CHANGE_POLL_S", p.change_poll_s),
         verify_click_sleep_s=_f("SKYHAND_LIVE_VERIFY_CLICK_S", p.verify_click_sleep_s),
         verify_ax_click_s=_f("SKYHAND_LIVE_VERIFY_AX_CLICK_S", p.verify_ax_click_s),
@@ -127,20 +130,23 @@ def _env_overlay(p: LivePerf) -> LivePerf:
     )
 
 
+def _as_float(value: Any, default: float) -> float:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return float(str(value))
+    except (TypeError, ValueError):
+        return float(default)
+
+
 def live_perf(cfg: Any | None = None) -> LivePerf:
     turbo = getattr(cfg, "live_turbo", True) if cfg is not None else True
-    if turbo:
-        base = HYPER_PERF
-        if cfg is not None:
-            base = replace(
-                base,
-                live_capture_fps=float(getattr(cfg, "live_fps", base.live_capture_fps)),
-            )
-    else:
-        base = BALANCED_PERF
-        if cfg is not None:
-            base = replace(
-                base,
-                live_capture_fps=float(getattr(cfg, "live_fps", base.live_capture_fps)),
-            )
+    base = HYPER_PERF if turbo else BALANCED_PERF
+    if cfg is not None:
+        base = replace(
+            base,
+            live_capture_fps=_as_float(getattr(cfg, "live_fps", base.live_capture_fps), base.live_capture_fps),
+        )
     return _env_overlay(base)

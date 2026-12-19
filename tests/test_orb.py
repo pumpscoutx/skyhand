@@ -9,7 +9,7 @@ def test_nothing_to_show_when_not_listening():
 
 def test_listening_shows_your_newest_words():
     v = orb_view({"voice": {"listening": True}}, 0, None)
-    assert v == {"mode": "listening", "text": "Listening — say what's next", "stop": "voice"}
+    assert v == {"mode": "listening", "text": "Tap pill to type · speak anytime", "stop": "voice"}
     long = "open notepad and write a thank you note to Ada for the lovely flowers she sent"
     text = orb_view({"voice": {"listening": True, "text": long}}, 0, None)["text"]
     assert text.startswith("…") and text.endswith("flowers she sent") and len(text) <= 46
@@ -36,6 +36,7 @@ def test_working_then_done_then_back_to_listening():
 def test_pill_stays_visible_between_messages_when_listen_until_stop():
     idle = {"voice": {"listening": False, "waiting": True}, "prefs": {"listen_until_stop": True}, "pill_open": True}
     assert orb_view(idle, 0, None)["mode"] == "listening"
+    assert "type" in orb_view(idle, 0, None)["text"].lower()
 
 
 def test_it_stops_listening_after_a_quiet_minute_but_never_mid_task():

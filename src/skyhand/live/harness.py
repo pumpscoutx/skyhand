@@ -24,7 +24,10 @@ _ASKS_NAV = re.compile(
 )
 _ASKS_NEW_TAB = re.compile(r"\bnew tabs?\b", re.I)
 _ASKS_DELEGATE = re.compile(r"\b(delegate|use the planner|long task|multi[- ]step)\b", re.I)
+_MULTI_STEP = re.compile(r"\b(then|after that|afterwards|finally)\b", re.I)
 _NEW_CHAT = re.compile(r"\bnew\s+chat\b", re.I)
+_SEARCH_INTENT = re.compile(r"\b(search|find|look up|look for|google)\b", re.I)
+_ADDRESS_KEYS = {"ctrl+l", "cmd+l", "alt+d", "f6"}
 
 MAX_READ_WITHOUT_ACT = 3
 
@@ -49,7 +52,8 @@ def build_scope(request: str, *, follow_up: bool = False) -> RequestScope:
     return RequestScope(
         request=r,
         follow_up=follow_up,
-        allows_nav=bool(_ASKS_NAV.search(low) or re.search(r"https?://|www\.", low)),
+        allows_nav=bool(_ASKS_NAV.search(low) or re.search(r"https?://|www\.", low)
+                        or (_MULTI_STEP.search(low) and len(low) >= 60)),
         allows_new_tab=bool(_ASKS_NEW_TAB.search(low)),
         allows_delegate=should_delegate(r) or bool(_ASKS_DELEGATE.search(low)),
     )
@@ -107,7 +111,13 @@ def check_act_line(
                 return "the user did not ask for a new tab"
             if key in FORBIDDEN_UNLESS_ASKED - NEW_TAB_KEYS:
                 return "the user did not ask for a new window or document"
-            if key in LEAVE_KEYS and not ASKS_TO_LEAVE.search(req):
+            # Focusing the address bar is harmless (a click on it is allowed too): what gets
+            # typed there is validated separately, so a site search URL can still be opened
+            # while a bare query becomes a web search and is refused. Other leave keys (reload,
+            # close tab, back) still need the user to have asked for navigation, and the address
+            # bar is only in scope for a search or an explicitly asked-for navigation.
+            if key in LEAVE_KEYS and not ASKS_TO_LEAVE.search(req) and not (
+                    key in _ADDRESS_KEYS and _SEARCH_INTENT.search(req)):
                 return "the user did not ask to leave, reload, or use the address bar"
         if verb == "launch":
             return "the user did not ask to launch an app"

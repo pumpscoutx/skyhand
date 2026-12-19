@@ -40,7 +40,10 @@ WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPA
 ENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 WM_DESTROY, WM_CLOSE, WM_COMMAND, WM_TIMER, WM_HOTKEY = 0x0002, 0x0010, 0x0111, 0x0113, 0x0312
-WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_RBUTTONUP, WM_LBUTTONDBLCLK = 0x0202, 0x0200, 0x0020, 0x0205, 0x0203
+WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_RBUTTONUP, WM_LBUTTONDBLCLK = (
+    0x0201, 0x0202, 0x0200, 0x0020, 0x0205, 0x0203,
+)
+WM_MOUSEACTIVATE = 0x0021
 WM_APP = 0x8000
 WM_CHAR, WM_ACTIVATE, GWL_EXSTYLE = 0x0102, 0x0006, -20
 WM_TRAY, WM_CALL, WM_STATE, WM_SHOWAPP = WM_APP + 1, WM_APP + 2, WM_APP + 3, WM_APP + 4
@@ -141,6 +144,7 @@ _sig(user32, "CreateWindowExW", wintypes.HWND, wintypes.DWORD, wintypes.LPCWSTR,
      I, I, I, I, wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, P)
 _sig(user32, "GetMessageW", wintypes.BOOL, ctypes.POINTER(MSG), wintypes.HWND, U, U)
 _sig(user32, "TranslateMessage", wintypes.BOOL, ctypes.POINTER(MSG))
+_sig(user32, "SetFocus", wintypes.HWND, wintypes.HWND)
 _sig(user32, "DispatchMessageW", LRESULT, ctypes.POINTER(MSG))
 _sig(user32, "PostMessageW", wintypes.BOOL, wintypes.HWND, U, wintypes.WPARAM, wintypes.LPARAM)
 _sig(user32, "SendMessageW", LRESULT, wintypes.HWND, U, wintypes.WPARAM, wintypes.LPARAM)
@@ -526,6 +530,7 @@ class Orb:
         self.typing = False
         self.draft = ""
         self._prev_fg = None
+        self._ignore_deactivate_until = 0.0
 
     def create(self, hinst, proc) -> None:
         cls = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0x0008, proc, 0, 0, hinst, None,
@@ -721,15 +726,19 @@ class Orb:
     def start_typing(self) -> None:
         """The pill becomes a text box. The microphone pauses so the two can't both start a task."""
         if self.typing:
+            self.shell._focus(self.hwnd)
+            user32.SetFocus(self.hwnd)
             return
         self._prev_fg = user32.GetForegroundWindow()
         self.typing = True
         self.open = True
+        self._ignore_deactivate_until = time.monotonic() + 0.4
         # Typing mutes the mic via app._voice_muted(); don't drop to "Hey Sky" wait (that hid the pill).
         ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
         user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & ~WS_EX_NOACTIVATE)
         self.update(self.snap)
         self.shell._focus(self.hwnd)
+        user32.SetFocus(self.hwnd)
 
     def stop_typing(self, give_back: bool = True) -> None:
         if not self.typing:
@@ -797,7 +806,7 @@ class Orb:
         elif name == "stop":
             self.close()
         elif name == "pill":
-            self.start_typing()  # right-click opens the window
+            self.start_typing()
 
 
 def _clipboard_text() -> str:
@@ -1400,15 +1409,24 @@ class Shell:
             if msg == WM_TIMER:
                 self.orb.tick()
                 return 0
+            if msg == WM_LBUTTONDOWN:
+                if self.orb.hit(x, y) == "pill":
+                    self.orb.start_typing()
+                return 0
             if msg == WM_LBUTTONUP:
                 self.orb.click(x, y)
                 return 0
             if msg == WM_CHAR:
                 if self.orb.typing:
-                    self.orb.key(wp)
+                    ch, rep = wp & 0xFFFF, lp & 0xFFFF  # TranslateMessage already made the character
+                    if rep <= 1 or ch in (8, 127):  # holding a key repeats Backspace only, never text
+                        self.orb.key(ch)
                 return 0
             if msg == WM_ACTIVATE:
-                if (wp & 0xFFFF) == 0 and self.orb.typing:  # you clicked into another app: the draft stays
+                if (wp & 0xFFFF) == 0 and self.orb.typing:
+                    if time.monotonic() < self.orb._ignore_deactivate_until:
+                        return 0
+                    # Clicked another app: keep the draft visible until they send or close the pill.
                     self.orb.stop_typing(give_back=False)
                 return 0
             if msg == WM_RBUTTONUP:
@@ -1423,8 +1441,8 @@ class Shell:
             if msg == WM_SETCURSOR:
                 user32.SetCursor(user32.LoadCursorW(None, ctypes.c_void_p(IDC_HAND if self.orb.hover else IDC_ARROW)))
                 return 1
-            if msg == 0x0021:  # WM_MOUSEACTIVATE: never take focus from the app you're working in
-                return 1 if self.orb.typing else 3  # (except while you type in the pill)
+            if msg == WM_MOUSEACTIVATE:
+                return 1 if self.orb.typing else 3
         except Exception:
             log_error("voice widget")
         return user32.DefWindowProcW(hwnd, msg, wp, lp)

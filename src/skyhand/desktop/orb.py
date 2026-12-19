@@ -80,7 +80,7 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
         if opened_at is not None and now - opened_at < STARTING_S:
             return {"mode": "listening", "text": v.get("hint") or "Getting ready…", "stop": "voice"}
         if pin:
-            return {"mode": "listening", "text": "Listening — say what's next", "stop": "voice"}
+            return {"mode": "listening", "text": "Tap pill to type · speak anytime", "stop": "voice"}
         return None
     if v.get("text"):
         text = _tail(v["text"])
@@ -89,7 +89,7 @@ def orb_view(snapshot: dict, now: float, ended_at: float | None, opened_at: floa
     elif v.get("hint"):
         text = _first_sentence(v["hint"])
     else:
-        text = "Listening — say what's next"
+        text = "Tap pill to type · speak anytime"
     return {"mode": "listening", "text": _clip(text, 60), "stop": "voice"}
 
 

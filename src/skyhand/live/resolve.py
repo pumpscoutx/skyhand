@@ -373,7 +373,9 @@ class Resolver:
         while self.ax_query is not None:
             if self._aborting():
                 return None
-            cands = await self._ax(fresh=strict and ax_pass == 0)
+            # Retry passes must bypass the host's short frame-mark cache, or an element that
+            # appears during the wait is invisible and we fall through to the slow grounder.
+            cands = await self._ax(fresh=strict or ax_pass > 0)
             ax_pass += 1
             if cands is not None:
                 cands = enrich_candidates(cands)

@@ -266,7 +266,9 @@ def test_frame_pacing_fast_when_speaking_slow_when_idle():
         return idle, talking
 
     idle, talking = asyncio.run(run())
-    assert idle == 3.0 and talking == 1.0
+    # Hyper profile: fast frames while the user speaks (frame_busy_s), paced by the backend's
+    # max fps (1 fps in the test backend) when idle; talking is much faster than idle.
+    assert idle == 1.0 and talking < idle and talking <= 0.1
 
 
 def test_live_protocol_events_route_audio_and_stop():

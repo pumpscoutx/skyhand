@@ -229,16 +229,25 @@ class LiveEngine:
                 begin(pill_raw)
             st = strategy.plan(pill_raw, can_delegate=getattr(host, "can_delegate", False))
 
+            strategy_ran = False
             if not follow and st.mode in ("act_done", "act_then_live"):
+                strategy_ran = True
                 if await agent.run_strategy(pill_raw, st.mode):
                     summ = (agent.outcome or {}).get("summary") or (st.shortcut.did if st.shortcut else "")
                     return self._done(started, summ or "")
 
             fast_line = pill_raw if (typed or follow) else text
-            if st.mode != "delegate":
+            on_screen = st.reason in ("on_screen_command", "nav_plus_action")
+            try_fast = (typed or follow or on_screen or st.mode in ("act_done", "act_then_live")) \
+                and not strategy_ran
+            fast_note = ""
+            if st.mode != "delegate" and try_fast:
                 fc = await agent.fast_command(fast_line, continue_session=follow)
                 if fc and fc.get("ok"):
                     return self._done(started, fc.get("summary") or "Done")
+                if fc and fc.get("error"):
+                    fast_note = f"\n\n[Skyhand note] A direct attempt failed: {str(fc['error'])[:300]}"
+            ask_text = text + fast_note
 
             if st.mode == "delegate":
                 try:
@@ -254,7 +263,15 @@ class LiveEngine:
                 except ValueError:
                     pass  # busy or demo model: carry on in live mode
 
-            if not typed and not follow:
+            strategy_did = bool(
+                strategy_ran and (
+                    getattr(agent, "outcome", None)
+                    or getattr(agent, "_strategy_note", "")
+                    or getattr(agent, "_shortcut_opened_did", "")
+                    or getattr(agent, "acted", None)
+                )
+            )
+            if not typed and not follow and not strategy_did:
                 agent.heard(pill_raw, final=True)
                 await self._reflex_slot(agent)
                 did = agent.reflexed(pill_raw)
@@ -266,17 +283,15 @@ class LiveEngine:
             except Exception as exc:
                 return {"status": "error", "fallback": True, "error": f"Live mode couldn't connect: {str(exc)[:200]}"}
             self.emit({"kind": "thinking", "turn": 1})
-            if st.mode == "live":
-                await agent.ask(text, follow_up=follow)
-            elif st.mode == "act_then_live":
-                await agent.ask(text, skip_shortcut=True, follow_up=follow)
-            elif st.mode == "act_done":
+            if st.mode == "act_done":
                 oc = getattr(agent, "outcome", None) or {}
                 if oc.get("status") == "confirmed":
                     summ = (oc.get("summary") or "").strip()
                     return {"status": "done", "summary": (summ[:1].upper() + summ[1:])[:400] if summ else summ,
                             "ms": round((time.monotonic() - started) * 1000)}
-                await agent.ask(text, skip_shortcut=True, follow_up=follow)
+            # The engine already began the request and ran the strategy/shortcut phase:
+            # ask must not re-begin (that would wipe acted/outcome/nav_hint) or run shortcuts again.
+            await agent.ask(ask_text, skip_shortcut=True, follow_up=follow, begin_request=False)
             oc = getattr(agent, "outcome", None) or {}
             if oc.get("status") == "confirmed":
                 summ = (oc.get("summary") or "").strip()

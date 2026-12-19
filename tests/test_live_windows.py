@@ -190,6 +190,25 @@ def test_finish_confirms_a_value_that_is_on_screen_and_a_done_screen():
     assert asyncio.run(a.tool_finish("found it", answer="$42.50"))["status"] == "confirmed"
 
 
+def test_finish_shows_the_judge_confirmations_seen_earlier_in_a_long_request():
+    from skyhand.decide.base import Answer
+
+    class Capture:
+        text = ""
+
+        async def decide(self, questions, *, text="", images=(), state=None):
+            self.text = text
+            return [Answer(questions[0].name, questions[0].kind, probability=0.9)]
+
+    dec = Capture()
+    a = _finish_agent([{"role": "AXStaticText", "title": "8123", "x": 0, "y": 0, "w": 10, "h": 10}],
+                      decider=dec, request="Book a table, then buy headphones, then tell me the port.")
+    a.seen_text = "Booked: 4 guests, Friday 19:30.\nOrder placed. Thank you, Ada Lovelace!\n8123\n"
+    r = asyncio.run(a.tool_finish("booked and ordered", answer="8123"))
+    assert r["status"] == "confirmed"
+    assert "Booked: 4 guests" in dec.text and "Order placed" in dec.text
+
+
 def test_finish_says_not_done_when_the_screen_disagrees():
     from skyhand.decide.fake import FakeDecider
 
@@ -362,6 +381,135 @@ def test_driving_stops_after_the_finish_check_disagrees_twice(monkeypatch):
 
     asyncio.run(go())
     assert not sent and a.drive_stopped == "the finish check disagreed twice"
+
+
+def test_repeating_a_noop_batch_is_refused_before_it_runs_again():
+    names = {"Search": "AXButton 'Search'"}
+    a, sent = _act_agent("search this site for blue widget", names)
+    first = asyncio.run(a.tool_act(['click @"Search"']))
+    second = asyncio.run(a.tool_act(['click @"Search"']))
+    assert first["ok"] and not second["ok"]
+    assert "Nothing changed" in second["error"] and len(sent) == 1  # the second click never ran
+
+
+def _miss_agent(request: str, label: str, *, reply: str | None = None):
+    from skyhand.live.agent import LiveAgent
+    from skyhand.live.perf import LivePerf
+    from skyhand.live.resolve import Found
+
+    els = [{"role": "AXStaticText", "title": "Something else", "x": 300, "y": 300, "w": 50, "h": 10}]
+    sent = []
+
+    class Host:
+        download_dirs = []
+
+        class ring:
+            @staticmethod
+            def newest():
+                return None
+
+        class clock:
+            @staticmethod
+            def now():
+                return 0.0
+
+        async def live_act(self, lines):
+            sent.append(list(lines))
+            if reply is not None:
+                return [reply]
+            return [f"{line} (ok)" for line in lines]
+
+        async def emit(self, kind, **kw):
+            pass
+
+    class Res:
+        async def ax_query(self, *, fresh: bool = False):
+            return els
+
+        async def find(self, desc, wait_s=1.5, strict=False):
+            return Found(10, 10, label, "ax", 1.0, role="AXButton")
+
+    perf = LivePerf(still_give_up_s=0.01, change_poll_s=0.002, change_wait_s=0.01,
+                    click_change_wait_s=0.01, pointer_settle_s=0.0, verify_ax_click_s=0.0)
+    a = LiveAgent(Host(), None, Res(), None, perf=perf)
+    a.begin(request)
+    return a, sent
+
+
+def test_a_missed_safe_single_click_retries_once():
+    a, sent = _miss_agent("play the video", "Play")
+    r = asyncio.run(a.tool_act(['click @"Play"']))
+    assert not r["ok"] and "missed" in r["error"]
+    assert sent == [["click 10 10"], ["click 10 10"]]  # only the harmless click retried
+
+
+def test_a_missed_click_in_a_batch_does_not_rerun_the_batch():
+    a, sent = _miss_agent("play the video", "Play")
+    r = asyncio.run(a.tool_act(['click @"Play"', 'type "unwanted text"', "press enter"]))
+    assert not r["ok"]
+    assert sum(1 for batch in sent if batch == ["click 10 10"]) == 1  # never a second click
+    assert all(batch != ["click 10 10"] for batch in sent[1:])
+
+
+def test_a_missed_submit_click_is_never_retried_automatically():
+    a, sent = _miss_agent("buy the headphones", "Submit")
+    r = asyncio.run(a.tool_act(['click @"Submit"']))
+    assert not r["ok"] and "missed" in r["error"]
+    assert sent == [["click 10 10"]]  # no second click that could submit twice
+
+
+def test_a_denied_click_is_not_retried_even_when_it_looks_like_a_miss():
+    a, sent = _miss_agent("play the video", "Play", reply="denied: stopped")
+    r = asyncio.run(a.tool_act(['click @"Play"']))
+    assert not r["ok"] and "denied" in r["error"]
+    assert sent == [["click 10 10"]]
+
+
+def test_tool_read_ignores_a_stale_cached_element_list():
+    from skyhand.live.agent import LiveAgent
+
+    class Res:
+        async def ax_query(self, *, fresh: bool = False):
+            return [{"role": "AXStaticText", "title": "NEW", "x": 0, "y": 0, "w": 20, "h": 10}]
+
+    a = LiveAgent.__new__(LiveAgent)
+    a.resolver = Res()
+    a._screen_cache = (0.0, [{"role": "AXStaticText", "title": "OLD", "x": 0, "y": 0, "w": 20, "h": 10}])
+    a._screen_text_cache = None
+    a.seen_text = ""
+    r = asyncio.run(a.tool_read())
+    assert r["ok"] and "NEW" in r["text"] and "OLD" not in r["text"]
+
+
+def test_resolver_retry_passes_bypass_the_frame_mark_cache():
+    from skyhand.live.resolve import Resolver
+
+    flags = []
+
+    async def ax_query(*, fresh: bool = False):
+        flags.append(fresh)
+        if len(flags) == 1:
+            return []
+        return [{"role": "AXButton", "title": "Save", "label": "Save", "x": 0, "y": 0, "w": 30, "h": 12}]
+
+    r = Resolver(ax_query, None, lambda: None, still_give_up_s=0.02, ax_find_poll_s=0.001)
+    found = asyncio.run(r.find("Save", wait_s=0.05))
+    assert found is not None
+    assert flags[0] is False and True in flags[1:]  # the retry asked for a fresh tree
+
+
+def test_a_confirmed_shortcut_finishes_act_then_live_without_a_model_turn():
+    from skyhand.live.agent import LiveAgent
+
+    async def shortcut(_request, **_kw):
+        a.outcome = {"status": "confirmed", "summary": "did it"}
+        return "did it"
+
+    a = LiveAgent.__new__(LiveAgent)
+    a.outcome = None
+    a._run_shortcut = shortcut
+    a._strategy_phase_done = None
+    assert asyncio.run(a.run_strategy("do it", "act_then_live")) is True
 
 
 def test_submit_must_match_guests_and_day_not_page_defaults():

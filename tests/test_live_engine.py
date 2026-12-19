@@ -232,6 +232,156 @@ def test_pill_closed_stops_mic_and_live_session(monkeypatch):
     asyncio.run(run())
 
 
+def _session_agent(fast_calls: list, asked: list, fast_result=None):
+    """Minimal LiveAgent for LiveEngine.run: records fast_command/ask calls."""
+    async def fast_command(text, continue_session=False):
+        fast_calls.append(text)
+        return fast_result
+
+    agent = types.SimpleNamespace(
+        reflexed=lambda t: "",
+        ask=None,
+        heard=lambda t, final=False: None,
+        _reflex_checking=False,
+        _reflexed=False,
+        _shortcut_busy=False,
+        _last_event_t=0.0,
+        _turn_ended=True,
+        driving=False,
+        last_tool_t=0.0,
+        outcome={},
+        agent_text="ok",
+        failures=types.SimpleNamespace(counts=0),
+        stop_driving=lambda *_a: None,
+        authorize=lambda _a: None,
+        may_act=True,
+        drive_stopped="",
+        trace=[],
+        run_strategy=_noop_fast,
+        fast_command=fast_command,
+    )
+
+    async def ask(text, **kwargs):
+        asked.append(text)
+        agent.outcome = {"status": "confirmed", "summary": "ok"}
+
+    agent.ask = ask
+    return agent
+
+
+def test_plain_live_request_goes_straight_to_the_model_without_fast_command():
+    async def run():
+        fast_calls, asked = [], []
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = _session_agent(fast_calls, asked)
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False)
+        res = await e.run("summarize what is on the screen", {})
+        assert fast_calls == []  # no wasted screen read or reflex guess before the model
+        assert asked == ["summarize what is on the screen"] and res["status"] == "done"
+
+    asyncio.run(run())
+
+
+def test_on_screen_command_still_tries_the_fast_path_first():
+    async def run():
+        fast_calls, asked = [], []
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = _session_agent(fast_calls, asked)
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False)
+        await e.run("click play", {})
+        assert fast_calls == ["click play"] and asked == ["click play"]  # fast_command missed, model finished
+
+    asyncio.run(run())
+
+
+def test_typed_request_uses_fast_path_even_without_a_shortcut():
+    async def run():
+        fast_calls, asked = [], []
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = _session_agent(fast_calls, asked, fast_result={"ok": True, "summary": "clicked Play"})
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False)
+        res = await e.run("do the thing", {"typed": True})
+        assert fast_calls == ["do the thing"] and asked == []
+        assert res["status"] == "done" and res["summary"] == "Clicked Play"
+
+    asyncio.run(run())
+
+
+def test_engine_begins_once_and_ask_does_not_reset_the_request(monkeypatch):
+    calls = {}
+
+    plan = types.SimpleNamespace(mode="live", reason="plain", shortcut=None)
+
+    async def run():
+        fast_calls, asked = [], []
+        agent = _session_agent(fast_calls, asked)
+
+        def begin(_text):
+            calls["begin"] = calls.get("begin", 0) + 1
+
+        async def ask(text, **kwargs):
+            calls["ask_kwargs"] = kwargs
+            asked.append(text)
+            agent.outcome = {"status": "confirmed", "summary": "ok"}
+
+        agent.begin = begin
+        agent.ask = ask
+        monkeypatch.setattr("skyhand.live.strategy.plan", lambda *a, **k: plan)
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = agent
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False)
+        res = await e.run("summarize the screen", {})
+        assert res["status"] == "done"
+
+    asyncio.run(run())
+    assert calls["begin"] == 1
+    assert calls["ask_kwargs"]["begin_request"] is False
+    assert calls["ask_kwargs"]["skip_shortcut"] is True
+
+
+def test_engine_does_not_try_the_fast_path_again_after_the_shortcut_phase(monkeypatch):
+    fast_calls, strategy_calls = [], []
+    plan = types.SimpleNamespace(mode="act_done", reason="shortcut", shortcut=types.SimpleNamespace(did="Opened site"))
+
+    async def run_strategy(_t, _m):
+        strategy_calls.append(_m)
+        return False
+
+    async def run():
+        agent = _session_agent(fast_calls, [])
+        agent.run_strategy = run_strategy
+        monkeypatch.setattr("skyhand.live.strategy.plan", lambda *a, **k: plan)
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = agent
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False)
+        await e.run("open example", {})
+
+    asyncio.run(run())
+    assert strategy_calls == ["act_done"] and fast_calls == []
+
+
+def test_engine_does_not_run_a_reflex_after_the_shortcut_already_acted(monkeypatch):
+    heard = []
+    plan = types.SimpleNamespace(mode="act_done", reason="shortcut", shortcut=types.SimpleNamespace(did="Opened site"))
+
+    async def run_strategy(_t, _m):
+        return False
+
+    async def run():
+        agent = _session_agent([], [])
+        agent.run_strategy = run_strategy
+        agent.acted = ["open example.com -> ok"]  # the shortcut phase already did something
+        agent.heard = lambda t, final=False: heard.append(t)
+        monkeypatch.setattr("skyhand.live.strategy.plan", lambda *a, **k: plan)
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = agent
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False)
+        await e.run("open example", {})
+
+    asyncio.run(run())
+    assert heard == []  # no second reflex pass over a shortcut that already ran
+
+
 def test_live_debug_writes_json_lines(tmp_path, monkeypatch):
     log = tmp_path / "live.jsonl"
     monkeypatch.setenv("SKYHAND_LIVE_DEBUG", str(log))

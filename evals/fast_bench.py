@@ -305,6 +305,7 @@ async def run_live(worker: Worker, cfg, name: str, model: str) -> dict:
     summary = {}
     try:
         await agent.start()
+        agent.authorize(True)  # this harness starts the request directly, as the app does for a user request
         orig = agent._on_event
 
         async def watch(ev):

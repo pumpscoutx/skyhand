@@ -20,6 +20,22 @@ def test_allows_nav_when_user_asked():
     assert why == ""
 
 
+def test_address_bar_is_only_for_search_or_asked_navigation():
+    # A site search may use the address bar for its result URL; an unrelated request may not.
+    search = build_scope("search this site for blue widget")
+    assert check_act_line("press ctrl+l", "press ctrl+l", scope=search, request=search.request) == ""
+    plain = build_scope("summarize what is on the screen")
+    assert "address bar" in check_act_line("press ctrl+l", "press ctrl+l", scope=plain, request=plain.request)
+    assert "reload" in check_act_line("press f5", "press f5", scope=search, request=search.request)
+
+
+def test_a_multi_step_request_may_move_between_pages():
+    scope = build_scope("Check the docs for the default port. Then book a table for 4 people on Friday.")
+    assert scope.allows_nav
+    assert check_act_line('goto "http://example.test/shop"', 'goto "http://example.test/shop"',
+                          scope=scope, request=scope.request) == ""
+
+
 def test_blocks_delegate_on_simple_request():
     scope = build_scope("click play")
     assert not scope.allows_delegate

@@ -151,7 +151,8 @@ class LiveMetrics:
 FINISH_THRESHOLD = 0.7
 CHANGE_WAIT_S = 0.12
 REPEAT_GUARD_S = 10.0  # the same action batch again this soon after it worked: refused
-MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d+ (?:of|copies|times|items))\b", re.I)  # after acting, how long to wait for the screen to show any change
+MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d+ (?:of|copies|times|items|pages?)|"
+                            r"page\s+\d+|until|keep (?:going|scrolling|clicking|pressing))\b", re.I)  # repeats are asked for
 # Driving a request to the end: when the model goes quiet with the request not confirmed done,
 # Skyhand restates it with the progress so far and asks for the next step (a realtime session
 # compresses its oldest turns away, request included, so a long task is otherwise forgotten).
@@ -171,6 +172,11 @@ SUBMIT = re.compile(r"\b(book|submit|send|place order|order|pay|buy|confirm|save
 SUCCESS = re.compile(r"\b(booked|confirmed|thank you|thanks|order placed|placed|success(?:ful(?:ly)?)?|submitted|"
                      r"received|saved|sent|reserved|registered|published|completed?)\b", re.I)
 FAILURE = re.compile(r"\b(error|failed|invalid|required|try again|not (?:available|valid)|declined|problem)\b", re.I)
+RISKY_CLICK = re.compile(
+    r"\b(book|submit|send|place order|order|pay|buy|purchase|confirm|save|sign up|register|checkout|check out|"
+    r"reserve|apply|post|publish|finish|complete|delete|remove|discard|decline|reject|unsubscribe|cancel|"
+    r"sign out|log ?out|add to cart|download|install|upload|share|replace|overwrite|next|previous|back|"
+    r"forward|continue|navigate|reload|refresh|open|go)\b", re.I)
 
 
 CHOOSING = re.compile(r"\b(cheapest|least expensive|lowest|highest|most|least|best|top|newest|latest|oldest|"
@@ -450,7 +456,16 @@ class LiveAgent:
         self._focus_field: Found | None = None  # last text field clicked (typing must target this)
         self._nav_hint: dict | None = None  # shortcut already opened this URL; block address-bar loops
         self._last_instruction_t = -1e9  # follow-up chat: pause auto-nudges briefly
+        self._screen_cache: tuple[float, list[dict]] | None = None  # (clock time, raw AX elements)
         self._screen_text_cache: tuple[float, str] | None = None  # (clock time, formatted screen text)
+        self._after: set[str] | None = None
+        self._strategy_phase_done: str | None = None
+        self._shortcut_opened_url: str | None = None
+        self._shortcut_opened_did = ""
+        self._strategy_note = ""
+        self._follow_addendum: str | None = None
+        self._last_batch: tuple[list[str], float, str] | None = None
+        self._last_batch_screen: int | None = None
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -729,10 +744,8 @@ class LiveAgent:
                     from .click_guard import validate_resolved_click
 
                     cache = getattr(self, "_screen_cache", None)
-                    fresh_ax = not (
-                        cache and self.s.clock.now() - cache[0] < min(0.25, self.perf.screen_cache_s)
-                    )
-                    els = await self.resolver._ax(fresh=fresh_ax) if self.resolver.ax_query else None
+                    cached_now = bool(cache and self.s.clock.now() - cache[0] < min(0.25, self.perf.screen_cache_s))
+                    els = cache[1] if cached_now else await self._read_elements(fresh=True)
                     if not els and cache:
                         els = cache[1]
                     why_v = validate_resolved_click(
@@ -768,8 +781,13 @@ class LiveAgent:
         repeat a failure a third time. Silent when things go right."""
         if isinstance(lines, str):
             lines = [l for l in lines.splitlines() if l.strip()]
+        else:
+            lines = list(lines or ())
         if not lines:
             return {"ok": False, "error": "no lines"}
+        if len(lines) > 12:
+            return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most 12. "
+                                          "Nothing was done: split it into smaller batches."}
         why_batch = harness.check_act_batch(
             lines, scope=getattr(self, "scope", None), request=self.request or self.user_text,
             unsaved=getattr(self, "unsaved", False),
@@ -788,16 +806,28 @@ class LiveAgent:
         failures = getattr(self, "failures", None) or policy.FailureLog()
         self.failures = failures
         key = policy.batch_key(lines)
-        screen = policy.screen_key(await self._snapshot())
+        before = await self._snapshot(fresh=True)
+        screen = policy.screen_key(before)
         why = failures.blocked(key, screen)
         if why:
             return {"ok": False, "error": f"this failed {policy.REPEAT_FAILURES} times on this same screen ({why[:160]}). "
                     "Don't repeat it: look at what the page says and try a different way."}
-        res = await self._act(lines)
+        res = await self._act(lines, before=before)
+        no_progress = bool(res.pop("no_progress", False))
         if res.get("fatal"):
             await self._abort_live(str(res.get("error") or "action failed"))
-        if res.get("ok"):
+        if res.get("ok") and not no_progress:
             failures.worked()
+        elif res.get("ok"):
+            # Keep the first "nothing changed" as a normal result (the page may still be drawing),
+            # but learn from it: a repeated or different no-op batch must not loop forever.
+            failures.failed(key, str(res.get("changed") or "the screen did not change")[:200], screen)
+            if failures.give_up:
+                self.stop_driving("too many failed actions in a row")
+                res["ok"] = False
+                res["error"] = ("Nothing changed after several actions in a row: stop and tell the user "
+                                "plainly what is in the way.")
+                await self.s.emit("note", text="Stopped: several actions in a row didn't work.")
         else:
             failures.failed(key, str(res.get("error", ""))[:200], screen)
             if failures.give_up:
@@ -807,7 +837,7 @@ class LiveAgent:
                 await self.s.emit("note", text="Stopped: several actions in a row didn't work.")
         return res
 
-    async def _act(self, lines: list[str]) -> dict:
+    async def _act(self, lines: list[str], *, before: set[str] | None = None) -> dict:
         done: list[str] = []
         typed: list[tuple] = []  # (field, text) typed in this batch since its last submit
         picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
@@ -815,19 +845,32 @@ class LiveAgent:
         editing = selected = False  # a text field was just clicked / its text selected
         field_at = None  # the field the last click landed on (where typing goes)
         in_address_bar = False  # the browser's address bar has the keyboard
+        if before is None:
+            before = await self._snapshot(fresh=True)
         now = self.s.clock.now()
         last = getattr(self, "_last_batch", None)
-        if (last and last[0] == lines and now - last[1] < REPEAT_GUARD_S and last[2]
+        same_batch = bool(last) and (
+            last[0] == lines or policy.batch_key(last[0]) == policy.batch_key(lines)
+        )
+        if (same_batch and now - last[1] < REPEAT_GUARD_S
                 and not MORE_THAN_ONCE.search(self.request or self.user_text)):
-            # The model acted on a frame from before its last action showed: the same batch again,
-            # seconds after it visibly worked, would buy a second item or submit twice.
-            return {"ok": False, "error": f"already done a moment ago and it worked ({last[2][:160]}). "
-                    "Not repeating it: look at the newest frame and do the next step."}
+            previous_worked = bool(last[2])
+            same_screen = (getattr(self, "_last_batch_screen", None) is None
+                           or policy.screen_key(before) == getattr(self, "_last_batch_screen", None))
+            if previous_worked or same_screen:
+                if previous_worked:
+                    return {"ok": False, "error": f"already done a moment ago and it worked ({last[2][:160]}). "
+                            "Not repeating it: look at the newest frame and do the next step."}
+                return {"ok": False, "error": "Nothing changed after that action, so repeating the same line won't "
+                        "help. Look at the newest frame/read() and fix the target or the field first."}
         cleared = await self._clear_blocker(lines)
-        before = await self._snapshot()
+        if cleared:
+            before = await self._snapshot(fresh=True)
         page_moved = False
+        effect_wait_s = 0.0
+        ambiguous_click = None
         async with self.act_lock:
-            for line in lines[:12]:
+            for idx, line in enumerate(lines):
                 self._last_found = None
                 if page_moved and line.strip().lower().startswith("click"):
                     await asyncio.sleep(self.perf.scroll_settle_s)
@@ -865,7 +908,7 @@ class LiveAgent:
                     from .click_target import match_message_field, wants_type_in_place
 
                     if wants_type_in_place(request):
-                        els = await self.resolver._ax(fresh=True) if self.resolver.ax_query else None
+                        els = await self._read_elements(fresh=True)
                         m = match_message_field(request, els or []) if els else None
                         if m:
                             c, _s = m
@@ -936,21 +979,56 @@ class LiveAgent:
                     picking = False
                 chose = option or (batch[-1] == "press enter" and verb == "type" and re.search(r'"(.*)"', resolved))
                 dropdown = self._last_found if option else (dropdown if verb == "type" else self._last_found)
+                click_found = self._last_found if verb == "click" else None
+                single_step = len(lines) == 1
+                final_step = idx == len(lines) - 1
+                deep_verify = single_step or final_step
+                # A full per-click verify (with polling) costs up to still_give_up_s: keep it
+                # for one-click batches and the final click, and only glance at clicks in the
+                # middle of a batch (their following steps will reveal a miss).
+                click_before = await self._snapshot(fresh=True) \
+                    if click_found is not None and deep_verify else None
+                perf = getattr(self, "perf", None)
+                if verb in ("click", "double", "scroll", "goto", "drag"):
+                    effect_wait_s = max(effect_wait_s, float(getattr(perf, "click_change_wait_s", 0.18)))
+                elif verb in ("type", "press"):
+                    effect_wait_s = max(effect_wait_s, float(getattr(perf, "change_wait_s", 0.08)))
                 out = await self.s.live_act(batch)
                 status = out[-1] if out else "no result"
-                if verb == "click" and self._last_found is not None:
-                    miss = await self._verify_click(self._last_found, before)
+                status_ok = not any(w in status.lower() for w in ("denied", "error", "skipped", "busy"))
+                if verb == "click" and click_found is not None and status_ok and deep_verify:
+                    miss = await self._verify_click(click_found, click_before if click_before is not None else before)
                     if miss:
-                        await asyncio.sleep(0.05)
-                        self._last_found = None
-                        resolved2, err2 = await self._resolve_line(line.strip())
-                        out_retry = await self.s.live_act([resolved2] if not err2 and resolved2 else batch)
-                        status_r = out_retry[-1] if out_retry else status
-                        miss = await self._verify_click(self._last_found, before) if self._last_found else miss
-                        if miss:
-                            done.append(status_r)
+                        # Retry only a harmless, non-submitting click, and only that click (never
+                        # the whole batch: it may already have typed or submitted something).
+                        safe_retry = single_step \
+                            and (click_found.role or "").lower() not in ("axlink", "axdocument", "axwebarea") \
+                            and not RISKY_CLICK.search(f"{click_found.label} {self.request or self.user_text}")
+                        if safe_retry:
+                            await asyncio.sleep(self.perf.change_poll_s)
+                            self._last_found = None
+                            resolved2, err2 = await self._resolve_line(line.strip())
+                            f2 = self._last_found
+                            if not err2 and resolved2 and f2 is not None \
+                                    and resolved2.split(" ", 1)[0].lower() == "click":
+                                retry_before = await self._snapshot(fresh=True)
+                                out_retry = await self.s.live_act([resolved2])
+                                status_r = out_retry[-1] if out_retry else status
+                                miss = await self._verify_click(f2, retry_before if retry_before is not None else before)
+                                if not miss:
+                                    status = status_r
+                                    click_found = f2
+                                    self._last_found = f2
+                            if miss:
+                                done.append(status)
+                                return {"ok": False, "done": done, "error": miss}
+                        else:
+                            done.append(status)
                             return {"ok": False, "done": done, "error": miss}
-                        status = status_r
+                elif verb == "click" and click_found is not None and status_ok:
+                    # No per-click read in the middle of a batch: the following steps and the
+                    # final screen check reveal a miss, without stalling every click.
+                    ambiguous_click = click_found
                 if chose and dropdown is not None:
                     want = option or re.search(r'"(.*)"', resolved).group(1)
                     shown = await self._value_at(dropdown)
@@ -976,32 +1054,59 @@ class LiveAgent:
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
         res = {"ok": True, "done": done}
-        if res.get("ok"):
-            harness.note_act(getattr(self, "scope", None))
-            self._screen_text_cache = None
-            self._spawn(self._prefetch_screen())
+        harness.note_act(getattr(self, "scope", None))
+        self._screen_text_cache = None
         if cleared:
             res["dismissed"] = cleared
-        changed = await self._what_changed(before)
-        if changed:
-            res["changed"] = changed
-            self._changes.append(changed)
+        changed = await self._what_changed(before, wait_s=effect_wait_s or None)
         after = getattr(self, "_after", None)
         if after is not None and before is not None and _address(after) != _address(before):
             self.unsaved = False  # another page: nothing typed is waiting here any more
             self._focus_field = None
-        if before is None or after is None or any("simulated" in d for d in done):
+        simulated = any("simulated" in d for d in done)
+        if before is None or after is None or simulated:
             typed = []  # nothing to check against (a preview, or a screen that can't be read)
         problems = policy.page_problems(before, after)
+        typed_ok = bool(typed)
         if problems:  # the page answered with a problem: say it first, so it gets fixed, not repeated
             res.update(ok=False, error="The page says: " + " | ".join(problems))
+            typed_ok = False
         else:
+            cache = getattr(self, "_screen_cache", None)
+            cached_els = None
+            if cache and self._now() - cache[0] < min(0.25, self.perf.screen_cache_s):
+                cached_els = cache[1]
             for f, text in typed:
-                if not policy.text_took(text, await self._field_value(f), before, after):
-                    res.update(ok=False, error=f"typed {text!r} into {f.label}, but it doesn't show there or anywhere "
-                                               "on screen: the field may not have had the keyboard. Click it and type again.")
+                value = self._value_at_point(cached_els, f.x, f.y) if cached_els else None
+                if policy.text_took(text, value, before, after):
+                    continue  # already visible in the final screen snapshot: no extra read
+                ok_took, latest = await self._typed_took(f, text, before, after)
+                if latest is not None:
+                    after = latest
+                    self._after = after
+                if not ok_took:
+                    err = (f"typed {text!r} into {f.label}, but it doesn't show there or anywhere "
+                           "on screen: the field may not have had the keyboard. Click it and type again.")
+                    if ambiguous_click is not None:
+                        err = (f"click missed {ambiguous_click.label!r} first (the screen did not change under it), "
+                               f"so {err}")
+                    res.update(ok=False, error=err)
+                    typed_ok = False
                     break
+        readable = before is not None and after is not None and not simulated
+        if typed_ok and res.get("ok") and changed.startswith("Nothing"):
+            changed = "The typed text now shows on screen."
+        if changed:
+            res["changed"] = changed
+            self._changes.append(changed)
         worked = changed if changed and not changed.startswith("Nothing") else ""
+        if typed_ok and res.get("ok") and not worked:
+            shown = ", ".join(repr(text[:60]) for _, text in typed)
+            worked = f"Typed {shown} and it shows on screen."
+        if res.get("ok") and readable and not worked and ambiguous_click is not None:
+            return {"ok": False, "done": done,
+                    "error": f"click missed {ambiguous_click.label!r}: read() and try click @\"…\" with the exact "
+                             "on-screen name."}
         if worked and res.get("ok"):
             # The screen's text comes with the result: no extra turn spent calling read().
             screen_body = await self._screen_context(SCREEN_IN_RESULT)
@@ -1015,7 +1120,11 @@ class LiveAgent:
                     if fin.get("status") == "confirmed":
                         res["finished"] = ("Done and checked: the page confirms it. Tell the user in one short "
                                            "sentence; don't call finish.")
-        self._last_batch = (list(lines), self.s.clock.now(), worked)
+        no_progress = bool(res.get("ok") and readable and not worked)
+        res["no_progress"] = no_progress
+        if res.get("ok"):
+            self._last_batch = (list(lines), self.s.clock.now(), worked)
+            self._last_batch_screen = policy.screen_key(after if after is not None else before)
         return res
 
     async def _clear_blocker(self, lines: list[str]) -> str:
@@ -1044,35 +1153,65 @@ class LiveAgent:
         await asyncio.sleep(self.perf.dismiss_settle_s)
         return f"Skyhand closed a {b['why']} first."
 
-    async def _snapshot(self) -> set[str] | None:
-        query = getattr(self.resolver, "ax_query", None)
+    def _now(self) -> float:
+        s = getattr(self, "s", None)
+        clock = getattr(s, "clock", None)
         try:
-            els = await query() if query is not None else None
+            return float(clock.now()) if clock is not None else time.monotonic()
+        except Exception:
+            return time.monotonic()
+
+    async def _read_elements(self, *, fresh: bool = False) -> list[dict] | None:
+        """Read the current AX elements; fresh bypasses the host's short frame-mark cache."""
+        query = getattr(self.resolver, "ax_query", None)
+        if query is None:
+            return None
+        try:
+            if fresh:
+                try:
+                    els = await query(fresh=True)
+                except TypeError:
+                    els = await query()
+            else:
+                els = await query()
         except Exception:
             return None
+        if els is not None and fresh:
+            self._screen_cache = (self._now(), els)
+            self._screen_text_cache = None
+        return els
+
+    @staticmethod
+    def _snap_of(els: list[dict] | None) -> set[str] | None:
         if els is None:
             return None
         return {f"{e.get('role', '')} '{e.get('title') or e.get('label') or ''}'"
                 + (f" = '{e['value']}'" if e.get("value") else "") for e in els}
 
-    async def _what_changed(self, before: set[str] | None) -> str:
-        """What the actions changed on screen, from an element list read after they took effect:
+    async def _snapshot(self, *, fresh: bool = False) -> set[str] | None:
+        return self._snap_of(await self._read_elements(fresh=fresh))
+
+    async def _what_changed(self, before: set[str] | None, *, wait_s: float | None = None) -> str:
+        """What the actions changed on screen, from fresh element lists read after they took effect:
         "nothing changed" tells the model a move didn't work before it builds on it."""
         self._after = None
         if before is None or self.last_act_t is None:
             return ""
-        # Element reads are cheap (milliseconds): poll them, answer as soon as something differs
-        # (plus a beat for it to finish drawing), and give up after CHANGE_WAIT_S if nothing does.
-        # Waiting for a new screenshot instead cost 0.3-0.8 s on every action.
-        end = time.monotonic() + self.perf.change_wait_s
-        after = await self._snapshot()
-        poll = self.perf.change_poll_s
+        perf = getattr(self, "perf", None)
+        wait_s = float(wait_s if wait_s is not None else getattr(perf, "change_wait_s", CHANGE_WAIT_S))
+        poll = float(getattr(perf, "change_poll_s", 0.025))
+        # Fresh reads are essential: the host's frame-mark cache can otherwise show the pre-action
+        # tree for up to ~0.65 s, hiding a real change and inviting a duplicate click.
+        after = self._snap_of(await self._read_elements(fresh=True))
+        end = time.monotonic() + wait_s
         while after is not None and after == before and time.monotonic() < end:
             await asyncio.sleep(poll)
-            after = await self._snapshot()
+            after = self._snap_of(await self._read_elements(fresh=True))
         if after is not None and after != before:
-            await asyncio.sleep(self.perf.change_wait_s)
-            after = await self._snapshot() or after
+            await asyncio.sleep(min(max(poll * 2, 0.02), 0.035))
+            settled = self._snap_of(await self._read_elements(fresh=True))
+            if settled is not None:
+                after = settled
         self._after = after
         if after is None:
             return ""
@@ -1141,13 +1280,8 @@ class LiveAgent:
 
     async def tool_read(self, max_chars: int = READ_MAX_CHARS) -> dict:
         """What the window says, exactly: element names and values in reading order."""
-        query = self.resolver.ax_query
-        cached = getattr(self, "_screen_cache", None)
-        now = self.s.clock.now()
-        if cached and now - cached[0] < self.perf.screen_cache_s:
-            els = cached[1]
-        else:
-            els = await query() if query is not None else None
+        els = await self._read_elements(fresh=True)
+        now = self._now()
         page_text = getattr(getattr(self, "s", None), "page_text", None)
         extra = page_text() if callable(page_text) else ""
         if not els and not extra:
@@ -1188,14 +1322,20 @@ class LiveAgent:
         emit({"kind": "action.done", "id": n})
 
     async def fast_command(self, text: str, *, continue_session: bool = False) -> dict | None:
-        """AX/reflex click or keys without waiting on the live model (milliseconds when target is clear)."""
+        """AX/reflex click or keys without waiting on the live model (milliseconds when target is clear).
+        The caller (LiveEngine.run) has already begun the request; this method never resets state."""
         if not self.may_act:
             return None
-        if continue_session and self.request:
-            self.begin_follow_up(text)
-        else:
-            self.begin(text)
-        sc = shortcuts.plan(text, await self._current_address())
+        if getattr(self, "_strategy_phase_done", None) == text:
+            return None  # the shortcut phase already handled this exact request (or reported its failure)
+        try:
+            els = await self._prefetch_screen(fresh=True)
+        except Exception:
+            els = []
+        address = next((str(e.get("value") or e.get("title") or "") for e in els or []
+                        if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
+                        or str(e.get("title") or "").startswith("Page address")), "")
+        sc = shortcuts.plan(text, address)
         if sc is not None and sc.app and not sc.then:
             from ..act import apps
 
@@ -1204,7 +1344,10 @@ class LiveAgent:
             except Exception as exc:
                 return {"ok": False, "error": str(exc)[:160]}
             summ = f"Opened {shown}"
+            self.acted.append(f"launch {sc.app} -> ok")
             self.outcome = {"status": "confirmed", "summary": summ}
+            self.stop_driving("done directly")
+            await self.s.emit("note", text=summ)
             return {"ok": True, "summary": summ}
         if sc is not None and sc.app and sc.then:
             from ..act import apps
@@ -1216,14 +1359,16 @@ class LiveAgent:
             res = await self.tool_act(sc.then)
             summ = sc.did or f"Opened {shown}"
             if res.get("ok"):
+                self.acted.append(f"launch {sc.app} -> ok")
                 self.outcome = {"status": "confirmed", "summary": summ}
+                self.stop_driving("done directly")
+                await self.s.emit("note", text=summ)
                 return {"ok": True, "summary": summ}
-            return {"ok": False, "error": str(res.get("error") or "could not finish opening")}
+            return {"ok": False, "error": f"Opened {shown}, but {res.get('error') or 'could not finish opening'}"}
         from .click_target import match_message_field, spoken_type_payload, wants_type_in_place
 
         if wants_type_in_place(text):
             payload = spoken_type_payload(text)
-            els = await self._prefetch_screen()
             if payload and els:
                 mf = match_message_field(text, els)
                 if mf:
@@ -1234,24 +1379,38 @@ class LiveAgent:
                         await self._preview_pointer(f)
                         lines.append(f"click {f.x} {f.y}")
                     lines.append(f'type "{payload.replace(chr(10), "\\n")}"')
+                    before_snap = self._snap_of(els)
                     async with self.act_lock:
                         out = await self.s.live_act(lines)
-                    ok = out and not any(w in out[-1].lower() for w in ("denied", "error", "skipped", "busy"))
-                    if ok:
-                        summ = f'Typed "{payload[:40]}"'
-                        self.outcome = {"status": "confirmed", "summary": summ}
-                        return {"ok": True, "summary": summ}
-                    return {"ok": False, "error": out[-1] if out else "type failed"}
-
-        els = await self._prefetch_screen()
-        address = next((str(e.get("value") or e.get("title") or "") for e in els or []
-                        if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
-                        or str(e.get("title") or "").startswith("Page address")), "")
+                    ok = bool(out) and not any(w in out[-1].lower() for w in ("denied", "error", "skipped", "busy"))
+                    if not ok:
+                        return {"ok": False, "error": out[-1] if out else "type failed"}
+                    after_els = await self._read_elements(fresh=True)
+                    field_value = self._value_at_point(after_els, f.x, f.y)
+                    took = policy.text_took(payload, field_value, before_snap, self._snap_of(after_els))
+                    if not took:
+                        perf = getattr(self, "perf", None)
+                        poll = min(float(getattr(perf, "change_poll_s", 0.02)), 0.03)
+                        end = time.monotonic() + float(getattr(perf, "change_wait_s", 0.12))
+                        while not took and time.monotonic() < end:
+                            await asyncio.sleep(poll)
+                            after_els = await self._read_elements(fresh=True)
+                            field_value = self._value_at_point(after_els, f.x, f.y)
+                            took = policy.text_took(payload, field_value, before_snap, self._snap_of(after_els))
+                    if not took:
+                        return {"ok": False, "error": f"typed {payload[:60]!r} but it did not show in the message "
+                                                      "field: click the field first, then type again."}
+                    summ = f'Typed "{payload[:40]}"'
+                    self.acted.append(f'type "{payload[:80]}" -> {out[-1]}'[:200])
+                    self.outcome = {"status": "confirmed", "summary": summ}
+                    self.stop_driving("done directly")
+                    return {"ok": True, "summary": summ}
         r = reflex.match(text, els, address)
         if r is not None and r.lines:
             res = await self.tool_act(r.lines)
             if res.get("ok"):
                 self.outcome = {"status": "confirmed", "summary": r.did}
+                self.stop_driving("done directly")
                 return {"ok": True, "summary": r.did}
             return {"ok": False, "error": str(res.get("error") or "could not act")}
         try:
@@ -1265,32 +1424,34 @@ class LiveAgent:
                 if res.get("ok"):
                     summ = f"Clicked {name}"
                     self.outcome = {"status": "confirmed", "summary": summ}
+                    self.stop_driving("done directly")
                     return {"ok": True, "summary": summ}
                 return {"ok": False, "error": str(res.get("error") or "click failed")}
         return None
 
     async def run_strategy(self, request: str, mode: str) -> bool:
-        """Run the shortcut phase once (ACT_DONE or ACT_THEN_LIVE). True if the request is finished."""
+        """Run the shortcut phase once (ACT_DONE or ACT_THEN_LIVE). True only when confirmed finished."""
         if mode not in ("act_done", "act_then_live"):
             return False
         did = await self._run_shortcut(request, allow_repeat=False)
         oc = self.outcome or {}
-        if mode == "act_done" and oc.get("status") == "confirmed":
+        if did:
+            self._strategy_note = did
+        if oc.get("status") == "confirmed":
             return True
-        if mode == "act_done" and did and "didn't work" not in did.lower():
-            self.outcome = {"status": "confirmed", "summary": (did.split(".")[0] if did else "")}
-            self.stop_driving("done directly")
-            return True
+        # A truthy did string is only a report ("Opened X, but ... didn't work"): never a confirmation.
         self._strategy_phase_done = request
         return False
 
-    async def ask(self, request: str, *, skip_shortcut: bool = False, follow_up: bool = False) -> None:
-        """Begin a typed request and send it with the screen's text, so the first turn can act
-        at once instead of spending a round trip on read()."""
-        if follow_up and self.request:
-            self.begin_follow_up(request)
-        else:
-            self.begin(request)
+    async def ask(self, request: str, *, skip_shortcut: bool = False, follow_up: bool = False,
+                  begin_request: bool = True) -> None:
+        """Send a request with the screen's text, so the first turn can act at once instead of
+        spending a round trip on read(). The caller may have already begun the request (engine)."""
+        if begin_request:
+            if follow_up and self.request:
+                self.begin_follow_up(request)
+            else:
+                self.begin(request)
         text = request
         if follow_up:
             text = ("[Follow-up on the same screen — read() what is visible, then act on this] "
@@ -1305,7 +1466,7 @@ class LiveAgent:
         if not skip_shortcut and not follow_up and getattr(self, "_strategy_phase_done", None) != request:
             did = await self._run_shortcut(request, allow_repeat=False)
         elif skip_shortcut:
-            did = getattr(self, "_shortcut_opened_did", "") or ""
+            did = getattr(self, "_strategy_note", "") or getattr(self, "_shortcut_opened_did", "") or ""
         if did:
             text += f"\n\n[Skyhand note] {did}"
             if getattr(self, "_nav_hint", None) and self._nav_hint.get("search_page"):
@@ -1315,7 +1476,9 @@ class LiveAgent:
         if oc.get("status") == "confirmed" and did:
             self.stop_driving("done directly")
             return
-        self._spawn(self._prefetch_screen())
+        cached = getattr(self, "_screen_cache", None)
+        if not cached or self._now() - cached[0] > 0.5:
+            await self._prefetch_screen(fresh=True)
         try:
             body = await self._screen_context(SCREEN_IN_RESULT)
         except Exception:
@@ -1420,6 +1583,7 @@ class LiveAgent:
                 if fin.get("status") != "confirmed":
                     return f"{sc.did} and clicked {sc.then[-1].split('@', 1)[-1]}, but it isn't confirmed on screen yet: check it."
                 return f"{sc.did} and sent it; the page confirms it. Don't act: tell the user it's done in a few words."
+            self.outcome = {"status": "confirmed", "summary": sc.did}
             self.stop_driving("done directly")
             return f"{sc.did}. That was the whole request: don't act, just tell the user in a few words."
         finally:
@@ -1468,9 +1632,20 @@ class LiveAgent:
         return ""
 
     def _spawn(self, coro) -> None:
-        t = asyncio.create_task(coro)
-        self.tasks.add(t)
-        t.add_done_callback(self.tasks.discard)
+        """Start a background task on the running loop; close it safely when called synchronously."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            close = getattr(coro, "close", None)
+            if close is not None:
+                close()
+            return
+        t = loop.create_task(coro)
+        tasks = getattr(self, "tasks", None)
+        if tasks is None:
+            tasks = self.tasks = set()
+        tasks.add(t)
+        t.add_done_callback(tasks.discard)
 
     async def _try_reflex(self, text: str, final: bool) -> None:
         """Act the instant the words make a clear, harmless command (reflex.py): before the
@@ -1540,55 +1715,62 @@ class LiveAgent:
 
     async def _current_address(self) -> str:
         """The page address in front, when the screen lists one ("" otherwise)."""
-        els = await self._prefetch_screen()
+        els = await self._prefetch_screen(fresh=True)
         return next((str(e.get("value") or e.get("title") or "") for e in els
                      if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
                      or str(e.get("title") or "").startswith("Page address")), "")
 
     async def _verify_click(self, found: Found, before: set[str] | None) -> str:
-        """Return an error if the click likely missed (screen unchanged and no target under point)."""
-        import asyncio
-
+        """Return an error only if the click likely missed (target gone and screen unchanged)."""
         from .click_guard import hit_at_point
 
         query = getattr(self.resolver, "ax_query", None)
         if query is None:
             return ""
+        perf = getattr(self, "perf", None)
         via = (found.via or "").lower()
         if via == "ax" or via.startswith("ax"):
-            wait_s = self.perf.verify_ax_click_s
+            wait_s = float(getattr(perf, "verify_ax_click_s", 0.0))
         elif "grounder" in via:
-            wait_s = self.perf.verify_grounder_click_s
+            wait_s = float(getattr(perf, "verify_grounder_click_s", 0.0))
         else:
-            wait_s = self.perf.verify_grounder_click_s or self.perf.verify_click_sleep_s
+            wait_s = float(getattr(perf, "verify_grounder_click_s", 0.0)
+                           or getattr(perf, "verify_click_sleep_s", 0.0))
         if wait_s > 0:
             await asyncio.sleep(wait_s)
-        try:
-            try:
-                els = await query(fresh=True) or []
-            except TypeError:
-                els = await query() or []
-        except Exception:
+        els = await self._read_elements(fresh=True)
+        if els is None:
             return ""
         if els and hit_at_point(els, found.x, found.y, found.label):
             return ""
-        after = await self._snapshot()
+        after = self._snap_of(els)
         if before is not None and after is not None and after != before:
             return ""
         if not els:
             return ""
+        # Ambiguous (target no longer under the point, nothing changed yet): give the page a
+        # short beat and poll fresh AX before deciding it missed — avoids a duplicate click.
+        poll = float(getattr(perf, "change_poll_s", 0.025))
+        deadline = time.monotonic() + max(
+            float(getattr(perf, "still_give_up_s", 0.20)), wait_s, poll * 2,
+        )
+        while time.monotonic() < deadline:
+            await asyncio.sleep(poll)
+            els = await self._read_elements(fresh=True)
+            if els is None:
+                return ""
+            if els and hit_at_point(els, found.x, found.y, found.label):
+                return ""
+            after = self._snap_of(els)
+            if before is not None and after is not None and after != before:
+                return ""
         return (f"click missed {found.label!r}: read() and try click @\"…\" with the exact on-screen name.")
 
-    async def _prefetch_screen(self) -> list:
-        query = getattr(self.resolver, "ax_query", None)
-        if query is None:
+    async def _prefetch_screen(self, *, fresh: bool = False) -> list:
+        els = await self._read_elements(fresh=fresh)
+        if els is None:
             return []
-        t = self.s.clock.now()
-        try:
-            els = await query() or []
-        except Exception:
-            return []
-        self._screen_cache = (t, els)
+        self._screen_cache = (self._now(), els)
         self._screen_text_cache = None
         return els
 
@@ -1642,11 +1824,22 @@ class LiveAgent:
         self._reflex_did = ""
         self._reflex_text = ""
         self._last_batch = None
+        self._last_batch_screen = None
+        self._last_instruction_t = -1e9
         self._strategy_phase_done = None
+        self._shortcut_opened_url = None
+        self._shortcut_opened_did = ""
+        self._strategy_note = ""
+        self._nav_hint = None
+        self._after = None
+        self._screen_cache = None
+        self._screen_text_cache = None
+        self.refs = {}
+        self._last_found = None
+        self.last_act_t = None
+        self._reflex_next = None
         self._follow_addendum = None
         self.scope = harness.build_scope(request, follow_up=False)
-        self._screen_text_cache = None
-        self._spawn(self._prefetch_screen())
 
     def begin_follow_up(self, addendum: str, *, raw: str = "") -> None:
         """More instructions for the same on-screen task: keep actions and the original goal."""
@@ -1675,6 +1868,7 @@ class LiveAgent:
         self.seen_text = self.seen_text[-80_000:]
         self._reflexed = False
         self._reflex_until = 0.0
+        self._strategy_note = ""
         self.scope = harness.build_scope(self.request, follow_up=True)
 
     def stop_driving(self, why: str) -> None:
@@ -1738,7 +1932,8 @@ class LiveAgent:
         problems: list[str] = []
         downloaded: list[str] = []  # a download shows nothing on screen: the file is the evidence
         fresh = await self.tool_read(max_chars=200_000)
-        screen = self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
+        screen = (self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
+                  + "\n" + "\n".join(self.acted))
         missing = [v for v in values(answer + " " + summary) if not on_screen(v, request) and not on_screen(v, screen)]
         if missing:
             problems.append(f"not seen in the screen's text: {', '.join(missing[:5])} (read() it, don't guess)")
@@ -1779,9 +1974,15 @@ class LiveAgent:
                          instructions="Was the request completed? Use the latest screenshot, the screen text and the "
                                       "list of actions carried out as evidence.")
             acted = "\n".join(self.acted[-30:]) or "(none)"
-            # The model's own claim stays out: the check sees only the request, the actions and the screen.
+            earlier = [ln.strip() for ln in self.seen_text.splitlines()
+                       if ln.strip() and SUCCESS.search(ln)][-8:]
+            # The model's own claim stays out: the check sees only the request, the actions and
+            # the screen. Earlier confirmations (a booking, an order) are not on the final page
+            # after moving on to the next step, so show the judge what read() saw in this request.
             text = (f"Request: {request}"
                     + f"\nActions Skyhand actually carried out, in order (with the values they produced):\n{acted}"
+                    + ("\nConfirmations the page showed earlier in this same request:\n" + "\n".join(earlier)
+                       if earlier else "")
                     + "\nJudge from the final screen together with these actions: fields filled earlier may no longer be "
                       "visible after a submit."
                     + (f"\nWhat the screen showed earlier (to check the choice the request asks for):\n"
@@ -1803,7 +2004,7 @@ class LiveAgent:
             status = "confirmed" if p is not None or self.decider is None or downloaded else "unverified"
         if status == "confirmed":
             harness.note_confirmed(getattr(self, "scope", None))
-        if status == "not_done":
+        if status != "confirmed":
             self.finish_rejections = getattr(self, "finish_rejections", 0) + 1
         self.outcome = {"status": status, "summary": summary, "answer": answer, "problems": problems, "p": p,
                         "evidence": evidence[:2500]}
@@ -1812,7 +2013,7 @@ class LiveAgent:
         if status == "confirmed" and answer.strip():
             await self.s.emit("say", text=answer.strip()[:300])  # the user sees the checked answer itself
             res["next"] = "Confirmed. Tell the user the answer in a few words."
-        if status == "not_done" and self.finish_rejections > MAX_FINISH_REJECTIONS:
+        if status != "confirmed" and self.finish_rejections >= MAX_FINISH_REJECTIONS:
             # Checked enough times: more calls only repeat the same verdict and cost seconds each.
             res["next"] = ("Stop calling finish: it has been checked enough. Tell the user, in one or two sentences, "
                            "what you did and that Skyhand could not confirm all of it on screen.")
@@ -1822,26 +2023,40 @@ class LiveAgent:
                            "Skyhand could not confirm it: tell the user it may be done but is unconfirmed.")
         return res
 
-    async def _field_value(self, found) -> str | None:
-        """The value of whatever element is under this point now (a text field's text)."""
-        query = getattr(self.resolver, "ax_query", None)
-        try:
-            els = await query() if query is not None else None
-        except Exception:
-            return None
-        hits = [e for e in els or [] if e.get("x", 0) <= found.x <= e.get("x", 0) + e.get("w", 0)
-                and e.get("y", 0) <= found.y <= e.get("y", 0) + e.get("h", 0) and e.get("role") != "AXStaticText"]
+    @staticmethod
+    def _value_at_point(els: list[dict] | None, x: float, y: float) -> str | None:
+        hits = [e for e in els or [] if e.get("x", 0) <= x <= e.get("x", 0) + e.get("w", 0)
+                and e.get("y", 0) <= y <= e.get("y", 0) + e.get("h", 0) and e.get("role") != "AXStaticText"]
         if not hits:
             return None
         return str(min(hits, key=lambda e: e.get("w", 0) * e.get("h", 0)).get("value") or "")
 
+    async def _field_value(self, found) -> str | None:
+        """The value of whatever element is under this point now (a text field's text)."""
+        return self._value_at_point(await self._read_elements(fresh=True), found.x, found.y)
+
+    async def _typed_took(self, found, text: str, before: set[str] | None,
+                          after: set[str] | None) -> tuple[bool, set[str] | None]:
+        """Did the typed text land in the field (or appear on screen)? Poll fresh AX briefly:
+        OS key events and rich editors often update a few milliseconds after the batch returns."""
+        els = await self._read_elements(fresh=True)
+        latest = self._snap_of(els)
+        if policy.text_took(text, self._value_at_point(els, found.x, found.y), before, latest):
+            return True, latest if latest is not None else after
+        perf = getattr(self, "perf", None)
+        poll = float(getattr(perf, "change_poll_s", 0.025))
+        end = time.monotonic() + max(float(getattr(perf, "change_wait_s", 0.08)), min(poll * 2, 0.03))
+        while time.monotonic() < end:
+            await asyncio.sleep(poll)
+            els = await self._read_elements(fresh=True)
+            latest = self._snap_of(els)
+            if policy.text_took(text, self._value_at_point(els, found.x, found.y), before, latest):
+                return True, latest if latest is not None else after
+        return False, latest if latest is not None else after
+
     async def _value_at(self, found) -> str | None:
         """What the element under this point shows now (a dropdown's chosen option)."""
-        query = getattr(self.resolver, "ax_query", None)
-        try:
-            els = await query() if query is not None else None
-        except Exception:
-            return None
+        els = await self._read_elements(fresh=True)
         for e in els or []:
             if e.get("x", 0) <= found.x <= e.get("x", 0) + e.get("w", 0) and \
                     e.get("y", 0) <= found.y <= e.get("y", 0) + e.get("h", 0) and (
