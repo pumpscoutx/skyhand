@@ -35,6 +35,10 @@ KEYS = [
 
 
 def ratio(bal: float, hyp: float) -> str:
+    if bal == hyp:
+        return "same"
+    if hyp <= 0 < bal:
+        return f"{bal:.3f}s saved (hyper=0)"
     if bal <= 0:
         return "—"
     return f"{bal / hyp:.2f}×" if hyp < bal else f"{hyp / bal:.2f}× slower"
