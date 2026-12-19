@@ -99,6 +99,10 @@ class DesktopApp:
         self.port = 0
         self.links: set[AppLink] = set()
         self.prefs = {**DEFAULT_PREFS, **_load("app.json", {})}
+        # Hyper on by default; merge older app.json that omitted the key.
+        if "live_turbo" not in self.prefs:
+            self.prefs["live_turbo"] = True
+            _save("app.json", self.prefs)
         if hasattr(cfg, "live_turbo"):
             self.cfg.live_turbo = bool(self.prefs.get("live_turbo", True))
         self.history: list[dict] = _load("app-history.json", [])
@@ -211,7 +215,11 @@ class DesktopApp:
         from .. import __version__
 
         pill_open = bool(self.shell and getattr(self.shell, "orb", None) and self.shell.orb.open)
+        from ..live.perf import live_perf
+
+        perf_mode = "hyper" if bool(self.prefs.get("live_turbo", True)) else "balanced"
         return {"type": "state", "task": self.task.d if self.task else None, "prefs": self.prefs,
+                "perf": perf_mode, "perf_quiet_done_s": live_perf(self.cfg).quiet_done_s,
                 "model": self._model_state(), "version": __version__, "platform": sys.platform,
                 "recent": list(dict.fromkeys(h["text"] for h in self.history))[:6],
                 "busy": bool(self.runner and not self.runner.done()), "voice": self.voice_state,
