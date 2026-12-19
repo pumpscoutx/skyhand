@@ -357,6 +357,8 @@ async def open_live(cfg, emit=None, live: bool = True, provider: str | None = No
                 stopped=lambda: host.killswitch.stopped,
                 ax_strict_wait_s=perf.ax_strict_wait_s,
                 grounder_crop_timeout_s=perf.grounder_crop_timeout_s,
+                still_give_up_s=perf.still_give_up_s,
+                ax_find_poll_s=perf.ax_find_poll_s,
             ),
             decider,
             perf=perf,

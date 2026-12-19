@@ -106,7 +106,7 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     return s  # uncapped: a better match must still win when both are good
 
 
-STILL_GIVE_UP_S = 0.32  # a target not on a screen that hasn't changed for this long: stop waiting for it
+STILL_GIVE_UP_S = 0.32  # default; Resolver overrides from LivePerf.still_give_up_s
 STRICT_AX_WAIT_S = 0.30  # overridden per Resolver(ax_strict_wait_s=…)
 GROUNDER_TIMEOUT_S = 5.0
 GROUNDER_CROP_TIMEOUT_S = 2.0  # overridden per Resolver(grounder_crop_timeout_s=…)
@@ -283,6 +283,8 @@ class Resolver:
         stopped: Callable[[], bool] | None = None,
         ax_strict_wait_s: float | None = None,
         grounder_crop_timeout_s: float | None = None,
+        still_give_up_s: float | None = None,
+        ax_find_poll_s: float | None = None,
     ):
         self.ax_query = ax_query
         self.grounder = grounder
@@ -294,6 +296,8 @@ class Resolver:
         self.grounder_crop_timeout_s = (
             GROUNDER_CROP_TIMEOUT_S if grounder_crop_timeout_s is None else grounder_crop_timeout_s
         )
+        self.still_give_up_s = STILL_GIVE_UP_S if still_give_up_s is None else still_give_up_s
+        self.ax_find_poll_s = 0.04 if ax_find_poll_s is None else ax_find_poll_s
         self.stats = {"ax": 0, "ax_choice": 0, "grounder": 0, "miss": 0}
 
     def _aborting(self) -> bool:
@@ -393,13 +397,13 @@ class Resolver:
                 still_since, last_sig = now, sig
             if now >= deadline:
                 break
-            if not strict and now - still_since >= STILL_GIVE_UP_S:
+            if not strict and now - still_since >= self.still_give_up_s:
                 break
-            if strict and ax_pass >= 2 and now - still_since >= STILL_GIVE_UP_S:
+            if strict and ax_pass >= 2 and now - still_since >= self.still_give_up_s:
                 break
             if self._aborting():
                 return None
-            await asyncio.sleep(0.04 if strict else 0.05)
+            await asyncio.sleep(self.ax_find_poll_s)
         # Not by name: the model choosing from the list and the vision grounder run at once, and
         # the first good answer wins (one after the other they cost two model calls in a row).
         frame = frame or self.frame()

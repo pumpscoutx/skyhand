@@ -235,8 +235,7 @@ class LiveEngine:
                     return self._done(started, summ or "")
 
             fast_line = pill_raw if (typed or follow) else text
-            on_screen = st.reason in ("on_screen_command", "nav_plus_action")
-            if on_screen or typed or follow:
+            if st.mode != "delegate":
                 fc = await agent.fast_command(fast_line, continue_session=follow)
                 if fc and fc.get("ok"):
                     return self._done(started, fc.get("summary") or "Done")
@@ -283,8 +282,9 @@ class LiveEngine:
                 summ = (oc.get("summary") or "").strip()
                 return {"status": "done", "summary": (summ[:1].upper() + summ[1:])[:400] if summ else summ,
                         "ms": round((time.monotonic() - started) * 1000)}
+            wait_s = self._perf.drive_poll_s if getattr(self, "_perf", None) else 0.05
             while time.monotonic() - started < REQUEST_LIMIT_S:
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(wait_s)
                 if host.killswitch.stopped:
                     return {"status": "stopped", "summary": "", "ms": round((time.monotonic() - started) * 1000)}
                 last = max(agent._last_event_t, agent.last_tool_t or 0.0)

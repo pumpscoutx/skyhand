@@ -1066,8 +1066,9 @@ class LiveAgent:
         # Waiting for a new screenshot instead cost 0.3-0.8 s on every action.
         end = time.monotonic() + self.perf.change_wait_s
         after = await self._snapshot()
+        poll = self.perf.change_poll_s
         while after is not None and after == before and time.monotonic() < end:
-            await asyncio.sleep(self.perf.verify_click_sleep_s)
+            await asyncio.sleep(poll)
             after = await self._snapshot()
         if after is not None and after != before:
             await asyncio.sleep(self.perf.change_wait_s)
@@ -1553,7 +1554,15 @@ class LiveAgent:
         query = getattr(self.resolver, "ax_query", None)
         if query is None:
             return ""
-        await asyncio.sleep(self.perf.verify_click_sleep_s)
+        via = (found.via or "").lower()
+        if via == "ax" or via.startswith("ax"):
+            wait_s = self.perf.verify_ax_click_s
+        elif "grounder" in via:
+            wait_s = self.perf.verify_grounder_click_s
+        else:
+            wait_s = self.perf.verify_grounder_click_s or self.perf.verify_click_sleep_s
+        if wait_s > 0:
+            await asyncio.sleep(wait_s)
         try:
             try:
                 els = await query(fresh=True) or []

@@ -117,16 +117,16 @@ class Config:
 
     # voice
     stt: str = "openai:gpt-4o-mini-transcribe"
-    partial_every_s: float = 0.22  # how often online STT re-transcribes while you talk (local STT streams)
+    partial_every_s: float = 0.18  # how often online STT re-transcribes while you talk (local STT streams)
 
-    # live mode — Turbo default (live_perf.TURBO_PERF when live_turbo is true)
+    # live mode — Hyper default (live_perf.HYPER_PERF when live_turbo is true)
     live_turbo: bool = True
     live_provider: str = "gemini-live:gemini-3.8-live"  # fastest and cheapest in evals/fast_bench.py (Dec 2026)
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
-    live_silence_ms: int = 130  # end-of-speech silence before the live model answers (lower = snappier)
-    live_stable_words_s: float = 0.22  # partial transcript unchanged this long → treat as final for reflexes
-    live_quiet_done_s: float = 1.22  # model quiet after tools before the app ends the request (live_engine)
-    live_fps: float = 8.0  # screen capture rate while the live session is open (Windows host)
+    live_silence_ms: int = 95  # end-of-speech silence before the live model answers (lower = snappier)
+    live_stable_words_s: float = 0.14  # partial transcript unchanged this long → treat as final for reflexes
+    live_quiet_done_s: float = 0.68  # ignored when live_turbo; live_engine uses live_perf
+    live_fps: float = 10.0  # screen capture rate while the live session is open (Windows host)
     live_busy_hold_s: float = 1.6  # keep sending frames this long after a tool call
     live_idle_gap_s: float = 0.95  # min seconds between frames when idle
     live_frame_busy_s: float = 0.10  # max gap between frames while busy (caps backend fps)
