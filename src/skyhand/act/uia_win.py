@@ -272,9 +272,17 @@ class _Reader:
                     continue
                 hit = self._at(uia, pt)
                 if hit is None or lands(rect, hit):
+                    if hit is not None and only_holds(rect, hit) and not self._still_there(rect):
+                        return None, ""  # only the page behind it: the control has moved away
                     return i, ""
                 covering = covering or hit.name
             return None, covering[:80]
+
+    def _still_there(self, rect, slack: float = 5) -> bool:
+        """Is a control still at `rect`, read afresh? (Some apps report only the container at a point.)"""
+        here = self._read(None)
+        return not here or any(max(abs(e.x - rect[0]), abs(e.y - rect[1]), abs(e.x + e.w - rect[0] - rect[2]),
+                                   abs(e.y + e.h - rect[1] - rect[3])) <= slack for e in here)
 
     def _at(self, uia, pt) -> Element | None:
         req, el = ctypes.c_void_p(), ctypes.c_void_p()
@@ -470,6 +478,11 @@ def lands(rect, hit: Element, slack: float = 4) -> bool:
     ix = max(0.0, min(x + w, hx + hw) - max(x, hx))
     iy = max(0.0, min(y + h, hy + hh) - max(y, hy))
     return ix * iy > 0.5 * min(w * h, hw * hh) and not hit.actionable
+
+
+def only_holds(rect, hit: Element) -> bool:
+    """Is `hit` something much larger than the control: the page or pane around it, not the control itself?"""
+    return hit.w * hit.h > 2 * rect[2] * rect[3]
 
 
 def table_payload(elements: list[Element], frame_seq: int, width: int, height: int,

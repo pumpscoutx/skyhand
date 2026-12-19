@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import builtins
 import symtable
+import sys
 from pathlib import Path
 
 import pytest
@@ -131,3 +132,25 @@ def test_a_guessed_point_goes_to_the_middle_of_the_control_it_is_on():
     assert snap(610, 170, t) == (635, 140)
     assert snap(320, 110, t) is None  # where in a text field matters
     assert snap(900, 500, t) is None and snap(900, 500, None) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UI Automation")
+def test_a_control_that_moved_away_is_not_clicked_through_the_page_behind_it(monkeypatch):
+    import types
+
+    from skyhand.act import uia_win as u
+
+    def el(role, x, y, w, h, act=False):
+        return u.Element(role, "", "", x, y, w, h, True, act)
+
+    reader = next(c for c in vars(u).values() if isinstance(c, type) and hasattr(c, "_still_there"))
+    r = reader.__new__(reader)
+    r._lock = __import__("threading").RLock()
+    r.user32 = types.SimpleNamespace(WindowFromPoint=lambda pt: 0)
+    page, box = el("document", 0, 0, 1900, 1000), (1000, 250, 70, 26)
+    monkeypatch.setattr(r, "_uia", lambda: None, raising=False)
+    monkeypatch.setattr(r, "_at", lambda uia, pt: page, raising=False)
+    monkeypatch.setattr(r, "_read", lambda h: [page, el("button", 1001, 251, 70, 26, True)], raising=False)
+    assert r.landing(box, [(1035, 263)])[0] == 0  # the app only names the page, but the button is there
+    monkeypatch.setattr(r, "_read", lambda h: [page, el("button", 1250, 330, 70, 26, True)], raising=False)
+    assert r.landing(box, [(1035, 263)])[0] is None  # it moved
