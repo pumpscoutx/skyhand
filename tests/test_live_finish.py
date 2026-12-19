@@ -233,3 +233,62 @@ def test_closing_something_is_not_opening_it():
                                        ("Reject the proposal", False)])
 def test_the_private_choice_of_a_cookie_banner_is_known_by_meaning(name, yes):
     assert bool(ag.COOKIE_DECLINE.match(name)) is yes
+
+
+BAR = {"role": "AXTextField", "title": "Address and search bar", "x": 100, "y": 40, "w": 600, "h": 30, "enabled": True}
+TAB_SEARCH = {"role": "AXButton", "title": "Tab search", "x": 5, "y": 5, "w": 24, "h": 24, "enabled": True}
+PAGE = {"role": "document", "title": "Videos", "x": 0, "y": 80, "w": 1200, "h": 700, "enabled": True}
+
+
+def test_the_browsers_own_button_is_meant_only_by_its_whole_name():
+    assert match_ax_strict("Search", [BAR, TAB_SEARCH]) is None
+    assert match_ax_strict("Tab search", [BAR, TAB_SEARCH])[0] is TAB_SEARCH
+    toolbar = [{**TAB_SEARCH, "title": "Search mail"}]  # not a browser: as before
+    assert match_ax_strict("Search", toolbar) is not None
+
+
+def test_a_page_is_in_once_it_shows_something():
+    from skyhand.live.click_guard import page_is_in
+
+    assert not page_is_in([BAR, TAB_SEARCH]) and not page_is_in([BAR, TAB_SEARCH, PAGE])
+    assert page_is_in([BAR, PAGE, item("AXButton", "Play", y=200), item("AXLink", "Home", y=300)])
+    assert page_is_in([TAB_SEARCH])  # not a browser
+
+
+def test_a_name_with_quotes_in_it_is_one_name():
+    assert ag.inner_quotes('click @"Say \\"hi\\" now"') == ag.inner_quotes('click @"Say "hi" now"') == "click @\"Say 'hi' now\""
+    assert ag.inner_quotes('type "a \\"b\\""') == 'type "a \\"b\\""'
+    assert ag.inner_quotes('drag @"a" @"b"') == 'drag @"a" @"b"'
+
+
+def test_fields_without_a_name_get_one():
+    from skyhand.act.uia_win import Element, name_fields
+
+    def e(role, name, x, y, w=100, h=20):
+        return Element(role, name, "", x, y, w, h, True, True, False)
+
+    els = [e("text", "From:", 10, 10, 40), e("textfield", "", 60, 10), e("text", "City", 10, 60, 40),
+           e("combobox", "", 10, 84), e("textfield", "", 500, 400), e("textfield", "Named", 500, 500)]
+    name_fields(els)
+    assert [x.name for x in els if x.role != "text"] == ["From", "City", "unnamed field 1", "Named"]
+
+
+def test_words_in_any_alphabet():
+    from skyhand.live.resolve import words
+
+    assert words("Schließen") == ["schließen"] and words("Найти") == ["найти"]
+
+
+def test_a_long_name_without_its_end_is_the_one_that_begins_so():
+    video = item("AXLink", "Calm Piano Music for Sleep 122 3 hours, 36 minutes", y=200)
+    mix = item("AXLink", "Mix - Calm Piano Music for Sleep 122", y=300)
+    tab = item("AXTab", "Calm Piano Music for Sleep 122 - Videos", y=5)
+    assert match_ax_strict("Calm Piano Music for Sleep 122", [tab, video, mix])[0] is video
+    twin = item("AXLink", "Calm Piano Music for Sleep 122 1 hour", y=400)
+    from skyhand.live.click_guard import begins_with
+    assert begins_with("Calm Piano Music for Sleep 122", [video, twin]) is None
+
+
+def test_a_search_field_is_the_pages_not_the_address_bar():
+    assert match_ax_strict("search field", [BAR, TAB_SEARCH]) is None
+    assert match_ax_strict("address bar", [BAR, TAB_SEARCH])[0] is BAR

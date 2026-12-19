@@ -47,7 +47,7 @@ INTERACTIVE = TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "
 
 def words(text: str) -> list[str]:
     out = []
-    for w in re.findall(r"[a-z0-9]+", text.lower()):
+    for w in re.findall(r"[^\W_]+", text.lower()):  # in any alphabet
         out.append(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
     return out
 
@@ -460,9 +460,12 @@ class Resolver:
 
                 m = match_ax_strict(target, cands, self.wants_field)
             else:
+                from .click_guard import browsers_own
                 from .click_target import pick_for_click
 
                 m = pick_for_click(target, cands, strict=False)
+                if m and browsers_own(target, m[0], cands):
+                    m = None
             if m:
                 c, s = m
                 self.stats["ax"] += 1

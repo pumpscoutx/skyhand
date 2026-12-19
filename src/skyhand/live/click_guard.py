@@ -38,7 +38,61 @@ def only_mentions(target: str, c: dict) -> bool:
 def match_ax_strict(target: str, candidates: list[dict], wants_field: bool | None = None) -> tuple[dict, float] | None:
     """Like match_ax, but refuse weak or ambiguous matches (two good targets)."""
     m = _match_ax_strict(target, candidates, wants_field)
-    return None if m and (only_mentions(target, m[0]) or closes_it(target, m[0])) else m
+    return None if m and (only_mentions(target, m[0]) or closes_it(target, m[0])
+                          or browsers_own(target, m[0], candidates)) else m
+
+
+def begins_with(target: str, candidates: list[dict]) -> dict | None:
+    """A long name given without its end (a title without its "3 hours, 36 minutes"): the one control whose
+    name begins with those very words. None when several do."""
+    from .click_target import BUTTON_ROLES
+    from .resolve import INTERACTIVE
+
+    said = words(target)
+    if len(said) < 4:
+        return None
+    hits = [c for c in candidates if c.get("role") in BUTTON_ROLES | set(INTERACTIVE) and c.get("role") != "AXTab"
+            and words(str(c.get("title") or c.get("label") or ""))[:len(said)] == said]
+    return hits[0] if len(hits) == 1 else None
+
+
+def page_of(els: list[dict]) -> tuple[dict | None, dict | None]:
+    """(address bar, page) of a browser window; no address bar: not a browser."""
+    from .resolve import ADDRESS_BAR
+
+    bar = next((e for e in els if e.get("role") in ("AXTextField", "AXComboBox")
+                and ADDRESS_BAR.search(str(e.get("title") or ""))), None)
+    pages = [e for e in els if e.get("role") == "document" and (bar is None or e.get("y", 0) >= bar.get("y", 0))]
+    return bar, max(pages, key=lambda e: e.get("w", 0) * e.get("h", 0), default=None)
+
+
+def page_is_in(els: list[dict]) -> bool:
+    """False while a browser shows its own buttons but nothing yet of the page."""
+    bar, page = page_of(els)
+    if bar is None:
+        return True
+    if page is None:
+        return False
+    inside = 0
+    for e in els:
+        cx, cy = _centre(e)
+        if e is not page and (e.get("title") or e.get("label")) and page["x"] <= cx <= page["x"] + page["w"] \
+                and page["y"] <= cy <= page["y"] + page["h"]:
+            inside += 1
+    return inside >= 2
+
+
+def browsers_own(target: str, c: dict, candidates: list[dict]) -> bool:
+    """A browser's own button ("Tab search") is meant only by its whole name: "Search" is the page's,
+    even when the page hasn't drawn it yet."""
+    from .click_target import BUTTON_ROLES
+
+    bar, _ = page_of(candidates)
+    if bar is not None and c is bar:  # "search field" is the page's; the address bar is asked for as such
+        return not set(words(target)) & {"address", "addres", "url", "location", "omnibox", "bar"}
+    if bar is None or c.get("role") not in BUTTON_ROLES or _centre(c)[1] > bar.get("y", 0) + bar.get("h", 0):
+        return False
+    return bool(set(words(str(c.get("title") or c.get("label") or ""))) - set(words(target)))
 
 
 CLOSES = {"close", "chiudi", "fermer", "cerrar", "fechar", "sluiten"} | {"schliessen", "schließen", "zamknij"}
@@ -60,6 +114,10 @@ def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | No
         if pair is not None:
             return pair, 1.2
         return None  # several controls with that very name: the model says which, Skyhand never guesses
+    if not same:
+        begun = begins_with(target, pool)
+        if begun is not None:
+            return begun, 1.2
     m = pick_for_click(target, candidates, strict=True)
     if m and m[1] >= 1.2:
         return m

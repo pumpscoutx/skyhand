@@ -175,7 +175,7 @@ DRIVE_MAX_S = 20 * 60
 AFTER_LINE_WAIT_S = 0.9
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
-PAGE_MIN_ITEMS = 32  # fewer names than this with an address bar: the page itself isn't there yet
+OPENING_WAIT_S = 4.0  # a page that shows nothing at all yet
 JUDGE_WAIT_S = 3.0
 # The user wants to be told something: done only once there is an answer.
 ASKS_ANSWER = re.compile(r"\b(tell me|let me know|what|which|when|who|whose|where|why|how (?:much|many|long|far|old|big|high|tall|often))\b|\?\s*$", re.I)
@@ -221,6 +221,16 @@ def submit_matches_request(request: str, success: str) -> bool:
             if d not in want_days and re.search(rf"\bbooked\b.*\b{d}\b|\b{d}\b.*\bbooked\b", success, re.I):
                 return False
     return True
+
+
+def inner_quotes(line: str) -> str:
+    """click @"Say \\"hi\\" now": a name with quotes in it stays one name (names match by their words)."""
+    if re.match(r"\s*(?:click|double|move|scroll|drag)\b", line, re.I):
+        line = line.replace('\\"', "'")
+        m = re.match(r'(\s*(?:click|double|move)\s+@?")(.*)("\s*)$', line, re.I)
+        if m:
+            line = m.group(1) + m.group(2).replace('"', "'") + m.group(3)
+    return line
 
 
 def confirmation(acted: list[str], screen: str, request: str) -> bool:
@@ -785,6 +795,9 @@ class LiveAgent:
                         return None, msg + f". On screen now: {near}. Use one of these exact names if it is what you mean."
                     if strict:
                         msg += " (or several things matched—be more specific, e.g. near a product name)"
+                    fields = self._fields()
+                    if fields:
+                        msg += f". Fields on screen: {fields}"
                     return None, msg
                 if strict:
                     from .click_guard import validate_resolved_click
@@ -894,6 +907,12 @@ class LiveAgent:
             or difflib.SequenceMatcher(None, desc.lower(), n.lower()).ratio() > 0.6)]
         return ", ".join(f'"{n}"' for n in near[:6])
 
+    def _fields(self) -> str:
+        """The fields on screen by name, for a try that guessed at one."""
+        els = (getattr(self, "_screen_cache", None) or (0, []))[1] or []
+        names = dict.fromkeys(str(e.get("title") or "").strip() for e in els if e.get("role") in ("AXTextField", "AXComboBox", "AXTextArea"))
+        return ", ".join(f'"{n}"' for n in list(names)[:8] if n)
+
     async def _picture_changed(self, before, found=None) -> bool:
         """Did the picture change although no text did? Canvases, games and highlighted buttons list
         nothing new. After a click only the place clicked counts: a video elsewhere proves nothing."""
@@ -964,6 +983,7 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         else:
             lines = list(lines or ())
+        lines = [inner_quotes(l) for l in lines]
         if not lines:
             return {"ok": False, "error": "no lines"}
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else 12):
@@ -994,7 +1014,7 @@ class LiveAgent:
         failures = getattr(self, "failures", None) or policy.FailureLog()
         self.failures = failures
         key = policy.batch_key(lines)
-        before = await self._snapshot(fresh=True)
+        before = await (self._page_in() if any("@" in l for l in lines) else self._snapshot(fresh=True))
         self._seen_before = before
         screen = policy.screen_key(before)
         why = failures.blocked(key, screen)
@@ -1042,6 +1062,7 @@ class LiveAgent:
             last[0] == lines or policy.batch_key(last[0]) == policy.batch_key(lines)
         )
         if (same_batch and now - last[1] < REPEAT_GUARD_S
+                and not all(re.match(r"\s*wait\b", l, re.I) for l in lines)  # waiting again is no mistake
                 and not MORE_THAN_ONCE.search(self.request or self.user_text)):
             previous_worked = bool(last[2])
             same_screen = (getattr(self, "_last_batch_screen", None) is None
@@ -1261,7 +1282,7 @@ class LiveAgent:
                        f"{self._last_found.label} looks different now (the text on screen is the same).")
         after = getattr(self, "_after", None)
         if after is not None and before is not None and _address(after) and len(after - before) > 2:
-            after = self._after = await self._page_in(after)
+            after = self._after = await self._page_in() or after
         if after is not None and before is not None and _address(after) != _address(before):
             self.unsaved = False  # another page: nothing typed is waiting here any more
             self._focus_field = None
@@ -1393,14 +1414,24 @@ class LiveAgent:
     async def _snapshot(self, *, fresh: bool = False) -> set[str] | None:
         return self._snap_of(await self._read_elements(fresh=fresh))
 
-    async def _page_in(self, after: set[str]) -> set[str]:
-        """A page that is still opening lists little more than the browser's own buttons: wait for its
-        content, at most PAGE_WAIT_S, rather than send the model an empty page."""
-        end = time.monotonic() + PAGE_WAIT_S
-        while len(after) < PAGE_MIN_ITEMS and time.monotonic() < end:
+    async def _page_in(self, els: list[dict] | None = None) -> set[str] | None:
+        """A page that is still opening lists only the browser's own buttons: wait for its content rather
+        than act on, or send the model, an empty page. A page that stays empty is waited for once."""
+        from .click_guard import page_is_in
+
+        if els is None:
+            els = await self._read_elements(fresh=True)
+        end = time.monotonic() + OPENING_WAIT_S
+        while els and not page_is_in(els):
+            now = self._snap_of(els)
+            if _address(now) and _address(now) == getattr(self, "_empty_page", None):
+                break
+            if time.monotonic() >= end:
+                self._empty_page = _address(now)
+                break
             await asyncio.sleep(0.07)
-            after = self._snap_of(await self._read_elements(fresh=True)) or after
-        return after
+            els = await self._read_elements(fresh=True) or els
+        return self._snap_of(els)
 
     async def _what_changed(self, before: set[str] | None, *, wait_s: float | None = None) -> str:
         """What the actions changed on screen, from fresh element lists read after they took effect:
@@ -1501,6 +1532,9 @@ class LiveAgent:
     async def tool_read(self, max_chars: int = READ_MAX_CHARS, below: bool = True) -> dict:
         """What the window says, exactly: element names and values in reading order."""
         els = await self._read_elements(fresh=True)
+        if els:
+            await self._page_in(els)
+            els = (getattr(self, "_screen_cache", None) or (0, els))[1] or els
         now = self._now()
         page_text = getattr(getattr(self, "s", None), "page_text", None)
         extra = page_text() if callable(page_text) else ""

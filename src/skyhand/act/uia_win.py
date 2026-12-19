@@ -49,6 +49,8 @@ P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE
 # A pick-list combo box (typing alone doesn't choose): native ones say their value is read-only;
 # Chromium's <select> (Chrome, Edge, Electron) says only that it has no editable text.
 P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK = 30046, 30040, 30024
+P_HELP, P_DESCRIPTION = 30013, 30159  # what a field without a name says about itself
+FIELDS = {50003, 50004}  # combo box, edit
 TREESCOPE_DESCENDANTS = 4
 WM_GETOBJECT, OBJID_CLIENT, UIA_ROOT_OBJECT_ID, SMTO_ABORTIFHUNG = 0x003D, -4, -25, 0x0002
 
@@ -459,7 +461,7 @@ class _Reader:
             cond = self._visible_condition(uia)
             _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE,
-                        P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS):
+                        P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS, P_HELP, P_DESCRIPTION):
                 _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
             # one cross-process call for the whole tree, properties included
             if _call(root, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
@@ -485,6 +487,7 @@ class _Reader:
         finally:
             for o in (arr, req, cond, root):
                 _release(o)
+        name_fields(out)
         if desktop:
             kinds = desktop_kinds()
             for e in out:
@@ -522,6 +525,8 @@ class _Reader:
         if w <= 1 or h <= 1:
             return None
         name = " ".join(self._bstr(el, EL_CACHED_NAME).split())
+        if not name and ctype in FIELDS:
+            name = " ".join((self._value(el, P_HELP) or self._value(el, P_DESCRIPTION)).split())
         password = bool(self._int(el, EL_CACHED_IS_PASSWORD))
         value = "" if password else " ".join(self._value(el).split())
         if ctype == 50020 and not name:
@@ -539,6 +544,26 @@ class _Reader:
         return Element(role, name[:200], value[:200], r.left, r.top, w, h,
                        bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE,
                        self._flag(el, P_HAS_KEYBOARD_FOCUS))
+
+
+def name_fields(els: list[Element]) -> None:
+    """A field that says nothing about itself goes by the text beside or above it, else by a number: one
+    without any name could be neither seen in the list nor asked for."""
+    texts = [e for e in els if e.role == "text" and e.name and len(e.name) <= 60]
+    n = 0
+    for f in sorted((e for e in els if not e.name and e.role in ("textfield", "combobox", "dropdown")),
+                    key=lambda e: (e.y, e.x)):
+        near = []
+        for t in texts:
+            beside = abs((t.y + t.h / 2) - (f.y + f.h / 2)) <= max(f.h, t.h) / 2 and 0 <= f.x - (t.x + t.w) <= 60
+            above = 0 <= f.y - (t.y + t.h) <= 24 and abs(t.x - f.x) <= 24
+            if beside or above:
+                near.append((f.x - (t.x + t.w) if beside else 60 + f.y - (t.y + t.h), t.name))
+        if near:
+            f.name = min(near)[1].rstrip(" :*")
+        if not f.name:
+            n += 1
+            f.name = f"unnamed field {n}"
 
 
 def _desktop_dirs() -> list[str]:
