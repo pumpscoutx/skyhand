@@ -596,6 +596,7 @@ class Orb:
         self._ignore_deactivate_until = 0.0
         # Motion: the pill widens and narrows, fades in and out, and follows your voice without jumps.
         self.pill_w = self.level = self.alpha = self.ring = 0.0
+        self.layers: dict = {}
         self.leaving = False
         self.settled = True
         self.home = None  # where it belongs; `pos` is where it is, sliding there when they differ
@@ -662,7 +663,7 @@ class Orb:
 
     def due(self, now: float) -> bool:
         """Every frame while something moves; every other one while it only breathes."""
-        busy = self.leaving or not self.settled or self.level > 0.02 or (self.view or {}).get("mode") == "working"
+        busy = self.leaving or not self.settled or self.level > 0.12 or (self.view or {}).get("mode") == "working"
         return self.visible and now - self._drawn_at >= (0.012 if busy else 0.028)
 
     def show(self) -> None:
@@ -700,6 +701,18 @@ class Orb:
         self.alpha = self.pill_w = 0.0
 
     # ----------------------------------------------------------- drawing
+    def _layer(self, c: Canvas, key, w: int, h: int, x: float, y: float, paint) -> None:
+        """Draw something soft (many faint shapes) once, then reuse its picture in the next frames."""
+        pic = self.layers.pop(key, None)
+        if pic is None:
+            pic = Canvas(w, h)
+            paint(pic)
+            while len(self.layers) >= 40:
+                self.layers.pop(next(iter(self.layers))).close()  # the one unused for longest
+        self.layers[key] = pic
+        gdiplus.GdipSetInterpolationMode(c.g, 5)  # NearestNeighbor: pixel for pixel
+        gdiplus.GdipDrawImageRect(c.g, pic.img, round(x), round(y), w, h)
+
     def _slide(self, dt: float) -> None:
         if not self.pos or not self.home or self.pos == self.home:
             return
@@ -753,9 +766,16 @@ class Orb:
             breathe = 0.5 + 0.5 * math.sin(now * 2.2)
             glow = R + (10 + 5 * breathe + 14 * level) * s
             steps = 28
-            for i in range(steps, 0, -1):  # many faint layers: a smooth falloff, no bands
-                k = i / steps
-                c.circle(cx, cy, R + (glow - R) * k, argb(hot, round((3 + 15 * (1 - k) ** 2) * (0.75 + 0.6 * level))))
+            glow, loudness = round(glow * 2) / 2, round(level * 12) / 12
+            half = math.ceil(R + 30 * s)
+
+            def paint_glow(p: Canvas) -> None:
+                for i in range(steps, 0, -1):  # many faint layers: a smooth falloff, no bands
+                    k = i / steps
+                    p.circle(half, half, R + (glow - R) * k,
+                             argb(hot, round((3 + 15 * (1 - k) ** 2) * (0.75 + 0.6 * loudness))))
+
+            self._layer(c, ("glow", hot, glow, loudness), 2 * half, 2 * half, cx - half, cy - half, paint_glow)
             if mode == "listening":
                 # three rings travel outward from the logo, like the rings in it
                 for i in range(3):
@@ -785,10 +805,17 @@ class Orb:
             btn = 26 * s
             pw = self._ease_width(max(150 * s, 16 * s + tw + 12 * s + btn + 6 * s), dt)
             px = cx - pw / 2
-            for i in range(8, 0, -1):  # a soft drop shadow, mostly below
-                g = i * 1.1 * s
-                c.rounded(px - g, pill_y - g + 3 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
-                          fill=argb("000000", round(1 + (8 - i) * 0.8)))
+
+            def paint_shadow(p: Canvas) -> None:
+                for i in range(8, 0, -1):  # a soft drop shadow, mostly below
+                    g = i * 1.1 * s
+                    p.rounded(px - g, pill_y - g + 3 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
+                              fill=argb("000000", round(1 + (8 - i) * 0.8)))
+
+            if self.settled:
+                self._layer(c, ("shadow", pw), W, H, 0, 0, paint_shadow)
+            else:
+                paint_shadow(c)  # a new width every frame: nothing to reuse
             c.rounded(px, pill_y, pw, pill_h, pill_h / 2, fill=argb("ffffff", 248), stroke=argb("000000", 18), width=1 * s)
             ink = {"failed": "c0392b", "error": "c0392b"}.get(mode, "1d2129")
             c.text(text, px + 16 * s, pill_y, pw - 16 * s - btn - 14 * s, pill_h, size, argb(ink),
