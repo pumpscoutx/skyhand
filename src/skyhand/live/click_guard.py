@@ -38,7 +38,16 @@ def only_mentions(target: str, c: dict) -> bool:
 def match_ax_strict(target: str, candidates: list[dict], wants_field: bool | None = None) -> tuple[dict, float] | None:
     """Like match_ax, but refuse weak or ambiguous matches (two good targets)."""
     m = _match_ax_strict(target, candidates, wants_field)
-    return None if m and only_mentions(target, m[0]) else m
+    return None if m and (only_mentions(target, m[0]) or closes_it(target, m[0])) else m
+
+
+CLOSES = {"close", "chiudi", "fermer", "cerrar", "fechar", "sluiten"} | {"schliessen", "schließen", "zamknij"}
+
+
+def closes_it(target: str, c: dict) -> bool:
+    """"Directions" is not the button "Close directions": that does the opposite."""
+    said, shown = set(words(target)), words(str(c.get("title") or c.get("label") or ""))
+    return len(shown) > 1 and bool({shown[0], shown[-1]} & CLOSES) and not said & (CLOSES | {"x", "dismiss", "exit", "hide"})
 
 
 def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | None) -> tuple[dict, float] | None:

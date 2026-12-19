@@ -172,6 +172,7 @@ DRIVE_AFTER_INSTRUCTION_S = 2.8  # user just sent more words: don't nudge over t
 ACTED_KEEP = 48  # evidence kept across long tasks / follow-ups
 DRIVE_MAX_STEPS = 120
 DRIVE_MAX_S = 20 * 60
+AFTER_LINE_WAIT_S = 0.9
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
 PAGE_MIN_ITEMS = 32  # fewer names than this with an address bar: the page itself isn't there yet
@@ -244,7 +245,10 @@ def confirmation(acted: list[str], screen: str, request: str) -> bool:
 
 
 COOKIE_CONTEXT = re.compile(r"\b(cookies?|consent|privacy|tracking|gdpr)\b", re.I)
-COOKIE_DECLINE = re.compile(r"^\s*(reject(?: all)?(?: cookies)?|decline(?: all)?(?: cookies)?|refuse(?: all)?|deny(?: all)?|"
+COOKIE_DECLINE = re.compile(r"^\s*((?:reject|decline|refuse|deny)\b.{0,60}\bcookies\b.{0,60}|"
+                            r"rifiuta(?: tutt[oi])?|tout refuser|refuser(?: tout)?|(?:alle )?ablehnen|alle(?:s)? (?:ablehnen|afwijzen)|"
+                            r"rechazar(?: todo)?|rejeitar(?: tudo)?|odrzuć wszystko|"
+                            r"reject(?: all)?(?: cookies)?|decline(?: all)?(?: cookies)?|refuse(?: all)?|deny(?: all)?|"
                             r"(?:use |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|"
                             r"continue without accepting|do not consent|manage options? ?- ?reject)\s*$", re.I)
 PROMPT_CONTEXT = re.compile(r"\b(newsletter|subscribe|sign ?up|notifications?|install|download (?:the|our) app|"
@@ -411,6 +415,8 @@ def diff_box(prev: Image.Image | None, cur: Image.Image, threshold: int = 24) ->
 
 
 class LiveAgent:
+    _patience = 0.0  # extra time a target may take to appear, after an earlier line of the same batch
+
     def __init__(
         self,
         session,
@@ -767,7 +773,7 @@ class LiveAgent:
                 strict = verb0 in ("click", "double", "move")
                 f = await self.resolver.find(
                     desc,
-                    wait_s=self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s,
+                    wait_s=max(self._patience, self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s),
                     strict=strict,
                 )
                 if f is None and await self._reveal(desc):
@@ -859,7 +865,7 @@ class LiveAgent:
         for m in REF.finditer(line):
             desc = m.group(1) or m.group(2)
             f = self.refs.get(m.group(3)) if not desc else await self.resolver.find(
-                desc, wait_s=self.perf.click_wait_strict_s, strict=True)
+                desc, wait_s=max(self._patience, self.perf.click_wait_strict_s), strict=True)
             if f is None:
                 return None, f"could not find {desc or m.group(3)!r} on screen"
             ends += [f.x, f.y]
@@ -883,7 +889,7 @@ class LiveAgent:
         cache = getattr(self, "_screen_cache", None)
         names = list(dict.fromkeys(str(e.get("title") or e.get("label") or "").strip() for e in (cache[1] if cache else []) or []))
         want = set(re.findall(r"\w{3,}", desc.lower()))
-        near = [n for n in names if n and len(n) <= 60 and (
+        near = [n for n in names if n and len(n) <= 140 and (
             want & set(re.findall(r"\w{3,}", n.lower()))
             or difflib.SequenceMatcher(None, desc.lower(), n.lower()).ratio() > 0.6)]
         return ", ".join(f'"{n}"' for n in near[:6])
@@ -925,7 +931,7 @@ class LiveAgent:
             res["next"] = "The user asked a question: read the answer in the screen text and call finish with it."
             return res
         if expect and not await self._shows(expect):
-            res["next"] = (f"Not finished yet: {expect!r} isn't on screen. Look at what is there now, and go on "
+            res["next"] = (f"Not finished yet: {expect!r} isn't newly on screen. Look at what is there now, and go on "
                            "(or call finish if the request is done all the same).")
             return res
         fin = await self.tool_finish(summary=done)
@@ -940,8 +946,9 @@ class LiveAgent:
         """Are these words on screen (waiting while the page is still opening)?"""
         want = expect.casefold().split()
         end = time.monotonic() + EXPECT_WAIT_S
+        old = getattr(self, "_seen_before", None) or set()  # words that were there already prove nothing
         while True:
-            seen = re.sub(r"\W+", " ", " ".join(await self._snapshot(fresh=True) or ()).casefold())
+            seen = re.sub(r"\W+", " ", " ".join((await self._snapshot(fresh=True) or set()) - old).casefold())
             hits = [re.sub(r"\W+", " ", w).strip() for w in want]
             hits = [w for w in hits if w]
             if not hits or " ".join(hits) in seen or sum(w in seen for w in hits) >= max(1, round(0.8 * len(hits))):
@@ -988,6 +995,7 @@ class LiveAgent:
         self.failures = failures
         key = policy.batch_key(lines)
         before = await self._snapshot(fresh=True)
+        self._seen_before = before
         screen = policy.screen_key(before)
         why = failures.blocked(key, screen)
         if why:
@@ -1057,6 +1065,8 @@ class LiveAgent:
                 self._last_found = None
                 if page_moved and line.strip().lower().startswith("click"):
                     await asyncio.sleep(self.perf.scroll_settle_s)
+                # A line before this one may still be bringing up what this one needs (a list, a new folder).
+                self._patience = AFTER_LINE_WAIT_S if idx else 0.0
                 text_next = idx + 1 < len(lines) and lines[idx + 1].lstrip().lower().startswith("type")
                 self.resolver.wants_field = True if text_next else None
                 resolved, err = await self._resolve_line(line.strip())

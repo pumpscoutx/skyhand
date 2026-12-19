@@ -83,7 +83,7 @@ def test_it_does_not_end_while_the_expected_words_are_missing(monkeypatch):
     monkeypatch.setattr(ag, "EXPECT_WAIT_S", 0.05)
     a, _ = session("open Ferns", LIST, OPENED, Judge())
     r = asyncio.run(a.tool_act(['click @"Ferns"'], done="Opened Ferns", expect="Mosses of the south"))
-    assert "finished" not in r and a.outcome is None and "isn't on screen" in r["next"]
+    assert "finished" not in r and a.outcome is None and "isn't newly on screen" in r["next"]
 
 
 def test_a_question_is_not_done_before_it_is_answered():
@@ -206,3 +206,30 @@ def test_a_lost_connection_is_said_plainly_and_at_once(monkeypatch):
         assert res["status"] == "error" and "internet" in res["error"] and not res.get("fallback")
 
     asyncio.run(go())
+
+
+def test_words_that_were_there_before_prove_nothing(monkeypatch):
+    monkeypatch.setattr(ag, "EXPECT_WAIT_S", 0.05)
+    a, _ = session("open Ferns", LIST, [*LIST, item("AXStaticText", "1 item selected", y=300)], Judge())
+    r = asyncio.run(a.tool_act(['double @"Ferns"'], done="Opened Ferns", expect="Ferns"))
+    assert "finished" not in r and a.outcome is None  # only selected, not opened
+
+
+def test_button_and_link_names_are_not_error_messages():
+    from skyhand.live.policy import page_problems
+
+    assert page_problems(set(), {"AXButton 'Action required'", "AXLink 'Missing descriptions'"}) == []
+    assert page_problems(set(), {"AXStaticText 'This field is required'"})
+
+
+def test_closing_something_is_not_opening_it():
+    shut = item("AXButton", "Chiudi indicazioni stradali")
+    assert match_ax_strict("Indicazioni", [shut]) is None
+    assert match_ax_strict("Chiudi indicazioni stradali", [shut])[0] is shut
+
+
+@pytest.mark.parametrize("name, yes", [("Reject the use of cookies and other data for the purposes described", True),
+                                       ("Rifiuta tutto", True), ("Accept the use of cookies and other data", False),
+                                       ("Reject the proposal", False)])
+def test_the_private_choice_of_a_cookie_banner_is_known_by_meaning(name, yes):
+    assert bool(ag.COOKIE_DECLINE.match(name)) is yes

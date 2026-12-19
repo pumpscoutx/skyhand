@@ -25,6 +25,9 @@ PAGE_PROBLEM = re.compile(
     r"can'?t be (?:empty|blank)|must (?:be|have|contain)|not (?:valid|allowed|found|available)|"
     r"try again|declined|denied|missing|incorrect|too (?:short|long)|already (?:exists|taken))\b", re.I)
 
+# A problem is told in text: the name of a button, a link, a picture or a tab is not one.
+NOT_A_MESSAGE = re.compile(r"(?:AXButton|AXMenuButton|AXLink|AXImage|AXTab|AXMenuItem|document|image) ")
+
 # Leaving the page or throwing away what was typed.
 LEAVE_KEYS = {"ctrl+l", "cmd+l", "alt+d", "f6", "f5", "ctrl+r", "cmd+r", "ctrl+w", "cmd+w", "alt+left", "cmd+["}
 LEAVE_BUTTONS = re.compile(r"^\s*(leave(?: page| site)?|discard(?: draft| changes)?|don'?t save|close without saving|"
@@ -63,6 +66,8 @@ def page_problems(before: set[str] | None, after: set[str] | None) -> list[str]:
         return []
     out = []
     for line in sorted(after - before):
+        if NOT_A_MESSAGE.match(line):
+            continue
         text = re.sub(r"^\S+ '|'( = .*)?$", "", line)
         # A problem message is short; a long line is content that scrolled into view (an email
         # preview that happens to say "please check"), not the page answering the action.

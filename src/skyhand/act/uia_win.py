@@ -55,6 +55,7 @@ WM_GETOBJECT, OBJID_CLIENT, UIA_ROOT_OBJECT_ID, SMTO_ABORTIFHUNG = 0x003D, -4, -
 # vtable slots
 UNK_RELEASE = 2
 UIA_ELEMENT_FROM_HANDLE, UIA_CONTROL_VIEW_CONDITION, UIA_CREATE_CACHE_REQUEST = 6, 18, 20
+UIA_CREATE_PROPERTY_CONDITION, UIA_CREATE_AND_CONDITION = 23, 25
 CR_ADD_PROPERTY = 3
 UIA_ELEMENT_FROM_POINT_BUILD_CACHE = 11
 EL_FIND_ALL_BUILD_CACHE, EL_GET_CACHED_PROPERTY_VALUE = 8, 12
@@ -455,7 +456,7 @@ class _Reader:
             if _call(uia, UIA_ELEMENT_FROM_HANDLE, wintypes.HWND(hwnd), ctypes.byref(root),
                      argtypes=(wintypes.HWND, ctypes.POINTER(ctypes.c_void_p))) != 0 or not root:
                 return []
-            _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+            cond = self._visible_condition(uia)
             _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE,
                         P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS):
@@ -490,6 +491,26 @@ class _Reader:
                 if e.role == "listitem" and not e.value:
                     e.value = kinds.get(e.name.casefold(), "")
         return out
+
+    def _visible_condition(self, uia):
+        """What to fetch: controls that are in view. A long page has thousands further down, and fetching
+        them all takes seconds where the ones in view take a fraction of one."""
+        control, seen, both = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        ptr = ctypes.POINTER(ctypes.c_void_p)
+        _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(control), argtypes=(ptr,))
+        no = VARIANT()
+        no.vt, no.p = VT_BOOL, 0
+        if _call(uia, UIA_CREATE_PROPERTY_CONDITION, P_OFFSCREEN, no, ctypes.byref(seen),
+                 argtypes=(ctypes.c_int, VARIANT, ptr)) != 0 or not seen:
+            return control
+        try:
+            if _call(uia, UIA_CREATE_AND_CONDITION, control, seen, ctypes.byref(both),
+                     argtypes=(ctypes.c_void_p, ctypes.c_void_p, ptr)) != 0 or not both:
+                return control
+        finally:
+            _release(seen)
+        _release(control)
+        return both
 
     def _element(self, el) -> Element | None:
         ctype = self._int(el, EL_CACHED_CONTROL_TYPE)
