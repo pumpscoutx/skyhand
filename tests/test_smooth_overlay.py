@@ -202,3 +202,36 @@ def test_the_pill_moves_beside_a_window_that_keeps_its_place():
         orb._slide(1 / 60)
     assert orb.pos == orb.home
     assert w.beside(area, (440, 138), (0, 0, 1920, 1080), 6) is None  # full screen: nowhere to go, stay on top
+
+
+def test_another_apps_window_is_never_made_always_on_top(monkeypatch):
+    import sys
+
+    if sys.platform != "win32":
+        return
+    from skyhand.desktop import win_shell as w
+
+    calls = []
+
+    class User32:
+        owner = 4242
+
+        def __getattr__(self, name):
+            return lambda *a: 0
+
+        def GetWindowThreadProcessId(self, h, p):
+            if p is not None:
+                p._obj.value = self.owner
+            return 1
+
+        def SetWindowPos(self, *a):
+            calls.append(a[1])
+            return 1
+
+    fake = User32()
+    monkeypatch.setattr(w, "user32", fake)
+    w.Shell._focus(None, 77)
+    assert calls == []  # the app you were in
+    fake.owner = w.os.getpid()
+    w.Shell._focus(None, 77)
+    assert calls == [-1, -2]  # Skyhand's own window: on top, then back to normal

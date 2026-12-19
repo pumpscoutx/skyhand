@@ -40,6 +40,48 @@ def front_window() -> Front | None:
     return h, buf.value, int(pid.value)
 
 
+def bring_forward(hwnd: int) -> bool:
+    """Make a window the one in front; True only when Windows really did it. Windows refuses a program
+    that hasn't had the last input, so on a refusal a key that means nothing is sent first (which counts
+    as input), then the front window's input queue is borrowed for a moment. Never "always on top"."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32, me = ctypes.windll.user32, ctypes.windll.kernel32.GetCurrentThreadId()
+    h = wintypes.HWND(hwnd)
+    user32.GetForegroundWindow.restype = wintypes.HWND
+
+    def there() -> bool:
+        for _ in range(6):
+            if int(user32.GetForegroundWindow() or 0) == int(hwnd):
+                return True
+            time.sleep(0.01)
+        return False
+
+    if user32.IsIconic(h):  # (restoring a maximized window would shrink it)
+        user32.ShowWindow(h, 9)
+    user32.SetForegroundWindow(h)
+    if there():
+        return True
+    user32.keybd_event(0xFF, 0, 2, 0)  # the release of a key no keyboard has
+    user32.SetForegroundWindow(h)
+    if there():
+        return True
+    fg = user32.GetForegroundWindow()
+    other = user32.GetWindowThreadProcessId(wintypes.HWND(fg), None) if fg else 0
+    joined = bool(other and other != me and user32.AttachThreadInput(me, other, True))
+    try:
+        user32.SetForegroundWindow(h)
+        user32.BringWindowToTop(h)
+    finally:
+        if joined:
+            user32.AttachThreadInput(me, other, False)
+    return there()
+
+
 def _same(a: Front, b: Front) -> bool:
     return a[0] == b[0] or (len(a) > 2 and len(b) > 2 and a[2] == b[2] and a[2] != 0)
 

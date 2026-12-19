@@ -264,17 +264,14 @@ def _focus_running(name: str) -> str | None:
     """Bring an already-running app forward (~milliseconds). Returns its name or None."""
     if not IS_WINDOWS:
         return None
-    import ctypes
-    from ctypes import wintypes
+    from .focus import bring_forward
 
     hit = _running(name)
     if hit is None:
         return None
-    user32, h = ctypes.windll.user32, wintypes.HWND(hit[0])
-    if user32.IsIconic(h):  # (restoring a maximized window would shrink it)
-        user32.ShowWindow(h, 9)
-    user32.SetForegroundWindow(h)
-    time.sleep(0.12)
+    if not bring_forward(hit[0]):
+        return None  # Windows refused: started the usual way, the app comes to the front itself
+    time.sleep(0.08)
     return hit[1]
 
 

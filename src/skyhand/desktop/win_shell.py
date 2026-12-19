@@ -1798,10 +1798,16 @@ class Shell:
         finally:
             if attached:
                 user32.AttachThreadInput(me, fg_thread, False)
-        if user32.GetForegroundWindow() != hwnd:
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        ours = owner.value == os.getpid() or hwnd == getattr(self, "edge_hwnd", None)
+        if user32.GetForegroundWindow() != hwnd and ours:
             # Still refused: put it on top anyway (topmost, then back to normal so it can sit behind later).
+            # Only for Skyhand's own windows: another app's could be left on top of everything.
+            always = bool(user32.GetWindowLongW(hwnd, -20) & 0x8)
             user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
-            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+            if not always:
+                user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
 
     def _show_edge(self, view: str) -> None:
         if not self.app:

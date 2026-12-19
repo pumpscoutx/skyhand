@@ -329,6 +329,8 @@ class _Reader:
                         name = " ".join(self._bstr(el, EL_CACHED_NAME).split())
                         if name and visit(el, ctype, name):
                             return
+                    except OSError:  # gone since the list was made
+                        continue
                     finally:
                         _release(el)
             finally:
@@ -473,6 +475,8 @@ class _Reader:
                     continue
                 try:
                     item = self._element(el)
+                except OSError:  # gone since the list was made (a live page): the rest still stands
+                    continue
                 finally:
                     _release(el)
                 if item:
