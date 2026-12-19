@@ -172,7 +172,14 @@ DRIVE_AFTER_INSTRUCTION_S = 2.8  # user just sent more words: don't nudge over t
 ACTED_KEEP = 48  # evidence kept across long tasks / follow-ups
 DRIVE_MAX_STEPS = 120
 DRIVE_MAX_S = 20 * 60
+# Chosen by its place in a list, which whoever clicked it saw; "the cheapest" takes comparing, so it is checked.
+BY_PLACE = re.compile(r"\b(?:top|first|second|third|last|next)\b", re.I)
+# The address a browser shows while the pointer rests on a link: it says the link is there, not that it opened.
+LINK_PREVIEW = re.compile(r"AXStaticText '(?:https?://\S+|(?:[\w-]+\.)+[a-z]{2,}/\S*)'$", re.I)
+FIELD_LINE = re.compile(r"AX(?:TextField|ComboBox|TextArea) ")
 AFTER_LINE_WAIT_S = 0.9
+MAX_LINES = 20
+ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
 OPENING_WAIT_S = 4.0  # a page that shows nothing at all yet
@@ -425,6 +432,7 @@ def diff_box(prev: Image.Image | None, cur: Image.Image, threshold: int = 24) ->
 
 
 class LiveAgent:
+    _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
     _patience = 0.0  # extra time a target may take to appear, after an earlier line of the same batch
 
     def __init__(
@@ -789,6 +797,9 @@ class LiveAgent:
                 if f is None and await self._reveal(desc):
                     f = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
                 if f is None:
+                    several = self._same_name(desc) if strict else ""
+                    if several:
+                        return None, several
                     msg = f"could not find {desc!r} on screen"
                     near = self._names_like(desc)
                     if near:
@@ -842,6 +853,8 @@ class LiveAgent:
                 if f is None:
                     return None, f"unknown ref {m.group(3)}"
             self._last_found = f
+            if desc and f.role == "AXLink" and len(desc.split()) > 4:
+                self._titles = self._titles | {desc}
             return line[: m.start()] + f"{f.x} {f.y}" + line[m.end():], None
         frame = self.s.ring.newest()
         p = parse_line(line, width=frame.width if frame else None, height=frame.height if frame else None)
@@ -907,6 +920,24 @@ class LiveAgent:
             or difflib.SequenceMatcher(None, desc.lower(), n.lower()).ratio() > 0.6)]
         return ", ".join(f'"{n}"' for n in near[:6])
 
+    def _same_name(self, desc: str) -> str:
+        """Several controls with that very name: each with a ref and what tells it apart, to choose from."""
+        from .resolve import exact_matches
+
+        els = (getattr(self, "_screen_cache", None) or (0, []))[1] or []
+        same = exact_matches(desc, els)
+        if not 2 <= len(same) <= 8:
+            return ""
+        rows = []
+        for c in sorted(same, key=lambda c: (c.get("y", 0), c.get("x", 0))):
+            ref = self._ref(self.resolver._found(c, "ax", self.s.clock.now(), 1.0, desc))
+            kind = str(c.get("role", "")).removeprefix("AX")
+            beside = [str(e.get("title") or "") for e in els if e not in same and e.get("title") and len(str(e["title"])) <= 60
+                      and abs(e.get("y", 0) + e.get("h", 0) / 2 - c["y"] - c["h"] / 2) <= c["h"]]
+            rows.append(f"@{ref} ({kind} at {c['x']},{c['y']}" + (f", holds {c['value']!r}" if c.get("value") else "")
+                        + (f", beside {beside[0]!r}" if beside else "") + ")")
+        return f"{len(same)} things are called {desc!r}: " + "; ".join(rows) + ". Nothing was clicked: use the ref of the one you mean, e.g. click " + rows[0].split(" ")[0]
+
     def _fields(self) -> str:
         """The fields on screen by name, for a try that guessed at one."""
         els = (getattr(self, "_screen_cache", None) or (0, []))[1] or []
@@ -953,7 +984,11 @@ class LiveAgent:
             res["next"] = (f"Not finished yet: {expect!r} isn't newly on screen. Look at what is there now, and go on "
                            "(or call finish if the request is done all the same).")
             return res
-        fin = await self.tool_finish(summary=done)
+        self._as_expected = bool(expect)  # what the model said would appear has appeared
+        try:
+            fin = await self.tool_finish(summary=done)
+        finally:
+            self._as_expected = False
         if fin.get("status") == "confirmed":
             res.pop("screen", None)
             res["finished"] = "Done and shown to the user. Say nothing more."
@@ -986,8 +1021,8 @@ class LiveAgent:
         lines = [inner_quotes(l) for l in lines]
         if not lines:
             return {"ok": False, "error": "no lines"}
-        if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else 12):
-            return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most 12. "
+        if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
+            return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most {MAX_LINES}. "
                                           "Nothing was done: split it into smaller batches."}
         why_batch = harness.check_act_batch(
             lines, scope=getattr(self, "scope", None), request=self.request or self.user_text,
@@ -1281,6 +1316,14 @@ class LiveAgent:
             changed = ("The strokes show on the canvas now." if drew else
                        f"{self._last_found.label} looks different now (the text on screen is the same).")
         after = getattr(self, "_after", None)
+        if after is not None and before is not None:  # what an action brought up has been seen, read() or not
+            self.seen_text = (getattr(self, "seen_text", "") + "\n" + "\n".join(sorted(after - before)))[-200_000:]
+        if after is not None and before is not None and re.match(r"\s*press\s+(?:enter|return)\b", lines[-1], re.I):
+            end = time.monotonic() + ENTER_WAIT_S
+            while after != before and all(FIELD_LINE.match(l) for l in after - before) and time.monotonic() < end:
+                await asyncio.sleep(0.07)  # only the typed words show so far: what Enter does is still to come
+                after = self._after = await self._snapshot(fresh=True) or after
+            changed = self._describe_change(before, after) if after != before else changed
         if after is not None and before is not None and _address(after) and len(after - before) > 2:
             after = self._after = await self._page_in() or after
         if after is not None and before is not None and _address(after) != _address(before):
@@ -1445,8 +1488,17 @@ class LiveAgent:
         # Fresh reads are essential: the host's frame-mark cache can otherwise show the pre-action
         # tree for up to ~0.65 s, hiding a real change and inviting a duplicate click.
         after = self._snap_of(await self._read_elements(fresh=True))
-        end = time.monotonic() + wait_s
-        while after is not None and after == before and time.monotonic() < end:
+        start, on_link = time.monotonic(), any(LINK_PREVIEW.match(l) for l in before)
+
+        def waiting() -> bool:
+            nonlocal on_link
+            moved = after ^ before
+            if any(not LINK_PREVIEW.match(l) for l in moved):
+                return False
+            on_link = on_link or bool(moved)
+            return time.monotonic() < start + (OPENING_WAIT_S if on_link else wait_s)  # a link: its page is coming
+
+        while after is not None and waiting():
             await asyncio.sleep(poll)
             after = self._snap_of(await self._read_elements(fresh=True))
         if after is not None and after != before:
@@ -1457,6 +1509,10 @@ class LiveAgent:
         self._after = after
         if after is None:
             return ""
+        return self._describe_change(before, after)
+
+    @staticmethod
+    def _describe_change(before: set[str], after: set[str]) -> str:
         new, gone = sorted(after - before), sorted(before - after)
         if not new and not gone:
             return ("Nothing on screen changed after these actions: if the screen already showed what you "
@@ -2335,10 +2391,11 @@ class LiveAgent:
         """Skyhand's own evidence is enough: the last step ran and changed the screen, or the answer
         (its numbers already checked) was there to read. Not for steps with consequences."""
         failures = getattr(self, "failures", None) or policy.FailureLog()
-        if failures.in_a_row or CONSEQUENCE.search(request) or CHOOSING.search(request) and not answer.strip():
+        chose = CHOOSING.search(BY_PLACE.sub(" ", request) if getattr(self, "_as_expected", False) else request)
+        if failures.in_a_row or CONSEQUENCE.search(request) or chose and not answer.strip():
             return False
         if any(CONSEQUENCE.search(m.group(1)) for a in self.acted
-               if (m := re.match(r'(?:click|double)\s+@"([^"]+)"', a))):
+               if (m := re.match(r'(?:click|double)\s+@"([^"]+)"', a)) and m.group(1) not in self._titles):
             return False
         if answer.strip() and ASKS_ANSWER.search(request):
             return True

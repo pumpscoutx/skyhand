@@ -392,7 +392,10 @@ class Resolver:
     async def _choose(self, target: str, cands: list[dict]) -> dict | None:
         from ..decide.base import Question
 
-        usable = [c for c in cands if c.get("w", 0) > 0 and c.get("h", 0) > 0][: self.max_choices]
+        from .click_guard import browsers_own
+
+        usable = [c for c in cands if c.get("w", 0) > 0 and c.get("h", 0) > 0
+                  and not browsers_own(target, c, cands)][: self.max_choices]
         if not usable:
             return None
         # Reading order, numbered, so "second" and "below X" are answerable.
@@ -483,6 +486,8 @@ class Resolver:
             if self._aborting():
                 return None
             await asyncio.sleep(self.ax_find_poll_s)
+        if strict and cands and len(exact_matches(target, cands)) > 1:
+            return None  # several have that very name: the caller says which there are, no model guesses
         # Not by name: the model choosing from the list and the vision grounder run at once, and
         # the first good answer wins (one after the other they cost two model calls in a row).
         frame = frame or self.frame()

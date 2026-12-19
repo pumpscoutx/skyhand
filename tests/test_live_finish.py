@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import types
 
@@ -323,3 +324,66 @@ def test_a_page_that_never_answered_is_asked_again_until_it_is_read(monkeypatch)
     clock[0] = 200.0
     r._wake_web(1)
     assert 200.0 not in asked
+
+
+def test_several_things_of_one_name_are_offered_to_choose_from():
+    twins = [item("AXButton", "Search", y=100), item("AXButton", "Search", y=300)]
+    a, host = session("click search", twins, twins, Judge())
+    from skyhand.live.resolve import Resolver
+
+    async def none(*_, **__):
+        return None
+
+    a.resolver.find = none
+    a.resolver._found = types.MethodType(Resolver._found, a.resolver)
+    r = asyncio.run(a.tool_act(['click @"Search"']))
+    assert not r["ok"] and "2 things are called 'Search'" in r["error"] and "could not find" not in r["error"]
+    ref = re.findall(r"@(t\d+)", r["error"])[1]
+    assert abs(a.refs[ref].y - 300) < 60
+
+
+def test_a_plan_of_thirteen_steps_is_allowed():
+    a, _ = session("do it", LIST, LIST, Judge())
+    assert "too many lines" not in str(asyncio.run(a.tool_act(["wait 1"] * 13)).get("error", ""))
+
+
+def test_a_links_address_preview_is_not_its_page():
+    assert ag.LINK_PREVIEW.match("AXStaticText 'https://example.com/a-story.html'")
+    assert ag.LINK_PREVIEW.match("AXStaticText 'example.com/blog/…/story'")
+    assert not ag.LINK_PREVIEW.match("AXStaticText 'Read https://example.com first'")
+    a, _ = session("open the story", LIST, LIST, Judge())
+    reads, preview = [], item("AXStaticText", "https://example.com/story", y=700)
+    page = [item("AXStaticText", "The whole story", y=90)]
+
+    async def read(fresh=False):
+        reads.append(1)
+        return [*LIST, preview] if len(reads) < 5 else page
+
+    a._read_elements, a.last_act_t = read, time.monotonic()
+    said = asyncio.run(a._what_changed(a._snap_of(LIST)))
+    assert "The whole story" in said
+
+
+@pytest.mark.parametrize("request_, asks", [("open the top story", 0), ("open the cheapest story", 1)])
+def test_choosing_by_place_needs_no_second_opinion_but_comparing_does(request_, asks):
+    judge = Judge()
+    a, _ = session(request_, LIST, [item("AXStaticText", "The whole story", y=90)], judge)
+    asyncio.run(a.tool_act(['click @"Ferns"'], done="Opened it", expect="The whole story"))
+    assert judge.asked == asks
+
+
+def test_a_headline_with_pay_in_it_is_not_a_pay_button():
+    a, _ = session("open the story", LIST, LIST, Judge())
+    a.request, a._changes = "open the story", ["The screen changed a lot (a new page or view)."]
+    a.acted = ['click @"Why you should pay less for music" -> ok']
+    assert not a._seen_to_work(a.request, "")
+    a._titles = frozenset({"Why you should pay less for music"})
+    assert a._seen_to_work(a.request, "")
+    a.acted.append('click @"Pay" -> ok')
+    assert not a._seen_to_work(a.request, "")
+
+
+def test_what_an_action_brought_up_counts_as_seen():
+    a, _ = session("find the price", LIST, [*LIST, item("AXTab", "Cheapest from 44 euros", y=90)], Judge())
+    asyncio.run(a.tool_act(['click @"Ferns"']))
+    assert "44 euros" in a.seen_text
