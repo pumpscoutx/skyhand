@@ -67,6 +67,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     a = desktop.DesktopApp(Config())
+    a.prefs["engine"] = "loop"  # the early start and its corrections are the loop's; live has its own test below
     started = []
     brain = FakeBrain()
 
@@ -149,6 +150,30 @@ def test_final_after_task_ended_does_not_run_it_again(app):
 
     asyncio.run(run())
     assert started == ["open notepad and write"]
+
+
+def test_the_live_engine_starts_once_on_the_finished_words(app, monkeypatch):
+    a, started, brain = app
+    a.prefs["engine"] = "live"
+
+    class Engine:
+        busy, agent = False, None
+
+        async def warm(self):
+            pass
+
+    monkeypatch.setattr(a, "_engine", lambda: Engine())  # never open a real session
+
+    async def run():
+        a.loop = asyncio.get_running_loop()
+        a._voice_intent("open notepad and write")
+        assert started == []  # half a request never starts a live task
+        a._voice_final("open notepad and write a note")
+        await asyncio.sleep(0.01)
+        a.runner.cancel()
+
+    asyncio.run(run())
+    assert started == ["open notepad and write a note"]
 
 
 def test_more_words_after_a_pause_add_to_the_request(app):

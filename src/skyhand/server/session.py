@@ -472,8 +472,10 @@ class Session:
     async def live_stop(self, notify=True):
         agent, self.live = self.live, None
         if agent is not None:
-            await agent.abort_turn()
-            await agent.close()
+            try:
+                await agent.abort_turn()
+            finally:
+                await agent.close()  # the model session never outlives a failed abort
             if notify:
                 await self.emit("live.state", on=False, provider=agent.backend.name)
 
