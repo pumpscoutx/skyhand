@@ -468,6 +468,39 @@ def together(lines: list[str]) -> list[str]:
 REPEAT = re.compile(r"^\s*(press\s+.+?)\s+(\d{1,3})\s*(?:times|x)\s*$", re.I)
 
 
+HOLD_KEY = re.compile(r"^\s*(?:press|hold)\s+(?:ctrl|control|cmd|shift)\s*$", re.I)
+LET_GO = re.compile(r"^\s*(?:release|let go(?: of)?|up)\s+(?:ctrl|control|cmd|shift)\s*$", re.I)
+PICK = re.compile(r'^\s*click\s+(@"[^"]+")\s*$', re.I)
+
+
+def picked_together(lines: list[str]) -> list[str]:
+    """click A, press ctrl, click B, click C, release ctrl, drag A to P: things picked with a key held, then dragged,
+    are moved together (one drag of them all, with Skyhand's own selecting). Other lines stay as they are."""
+    out, i = [], 0
+    while i < len(lines):
+        j, picked = i, []
+        if PICK.match(lines[j]) and j + 1 < len(lines) and HOLD_KEY.match(lines[j + 1]):
+            picked, j = [PICK.match(lines[j]).group(1)], j + 2
+        elif HOLD_KEY.match(lines[j]):
+            j += 1
+        while picked is not None and j < len(lines) and PICK.match(lines[j]):
+            picked.append(PICK.match(lines[j]).group(1))
+            j += 1
+        if len(picked) >= 2 and j < len(lines) and LET_GO.match(lines[j]):
+            j += 1
+            while j < len(lines) and re.match(r"\s*wait\b", lines[j], re.I):
+                j += 1
+            drag = REF.findall(lines[j]) if j < len(lines) and re.match(r"\s*drag\b", lines[j], re.I) else []
+            refs = [m.group(0) for m in REF.finditer(lines[j])] if drag else []
+            if len(refs) >= 2 and refs[0] in picked:
+                out.append("drag " + " ".join([*picked, refs[-1]]))
+                i = j + 1
+                continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
 def times(lines: list[str]) -> list[str]:
     """"press right 12 times": the key, that many times (at most 60)."""
     out = []
@@ -1561,7 +1594,7 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         else:
             lines = list(lines or ())
-        lines = together([inner_quotes(l) for l in times(lines)])
+        lines = together(picked_together([inner_quotes(l) for l in times(lines)]))
         if not lines:
             return {"ok": False, "error": "no lines"}
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
@@ -2218,6 +2251,9 @@ class LiveAgent:
                     # Typing into a field Skyhand just clicked replaces what it held: a repeated
                     # batch must not turn "Ada" into "AdaAda".
                     batch.insert(0, "press cmd+a" if not IS_WINDOWS else "press ctrl+a")
+                if verb == "press" and resolved.lower().split()[-1] in ("enter", "return") and self.unsaved \
+                        and field_at is not None and field_at.role not in ("AXTextArea",):
+                    self.unsaved = False  # (Enter has sent it, or named the folder: nothing is left half typed)
                 if verb == "type" and not in_address_bar:
                     self.unsaved = True
                     m_t = re.search(r'"(.*)"', resolved)

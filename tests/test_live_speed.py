@@ -1110,3 +1110,11 @@ def test_a_key_can_be_pressed_many_times_and_a_slider_set():
     a.resolver.find = lambda *_, **__: asyncio.sleep(0, types.SimpleNamespace(x=110, y=110, role="AXSlider"))
     status, err = asyncio.run(a._set('set @"Earliest" "2:00 PM"'))
     assert not err and "now 840" in status and presses.count("press right") == 14
+
+
+def test_things_picked_with_a_key_held_are_moved_together():
+    lines = ['click @"a"', "press ctrl", 'click @"b"', 'click @"c"', "release ctrl", "wait 300", 'drag @"a" @"Box"', 'click @"x"']
+    assert ag.picked_together(lines) == ['drag @"a" @"b" @"c" @"Box"', 'click @"x"']
+    assert ag.picked_together(['click @"a"', 'click @"b"']) == ['click @"a"', 'click @"b"']
+    keep = ['click @"a"', "press ctrl", 'click @"b"', "release ctrl", 'click @"Cut"']
+    assert ag.picked_together(keep) == keep
