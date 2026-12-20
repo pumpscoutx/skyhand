@@ -50,7 +50,7 @@ Tools:
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
     read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
-  Facts and figures come from the page you read, never from memory. To use facts from a page somewhere else (a table, a form, a message, a comparison): open the page and note them, then the next page and note, then go back and write from your notes. Notes read the whole page at once, so never scroll for them; say exactly what you need (which items, which values).
+  Facts and figures come from the page you read, never from memory. To use facts from a page somewhere else (a table, a form, a message, a comparison): open the page and note them, then the next page and note, then go back and write from your notes. When the request sets conditions (open on a day, done by a time, under a price), check each of them on a page and give it in the answer. Notes read the whole page at once, so never scroll for them; say exactly what you need (which items, which values).
   Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
   Send the whole plan, not one click: every call costs the user a second or two, a line costs almost nothing. Put every step you can foresee in one act(), up to 20 lines, also those on things that only appear after an earlier line (an option of the menu you open, a day in the calendar, its Done button, then Search): Skyhand waits for each to appear and checks it before it clicks. If a line can't be done, the rest is not run and you hear exactly where it stopped, so planning ahead is safe. Example, a new calendar entry: ['click @"New event"', 'type "Dentist"', 'click @"Start date"', 'click @"Next" until @"May 2027"', 'click @"4 May"', 'click @"Reminder"', 'click @"1 hour before"', 'click @"Save"'].
   until repeats a click or scroll until something shows: click @"Next" until @"May 2027", scroll @"the page" 0 5 until @"Reviews". Use it instead of pressing again and again yourself.
@@ -332,15 +332,24 @@ UNDER_WAY = re.compile(r"\b(?:i'?m|i am|i'?ll|i will|let me|going to|about to)\b
 IN_A_TAB = re.compile(r"\b(?:in|on|into|from|to) (?:the |this |that |my )?(?:other |next |first |second |last |open |same )?(?:browser )?(?:tabs?|page|website|site)\b", re.I)
 
 
+# "check this note", "fix this sheet": what is meant is on screen now, and is still needed after looking something up.
+THIS_ONE = re.compile(r"\b(?:this|these|the (?:current|open)) (?!is\b|was\b|week|month|year|morning|afternoon|evening|weekend|time)\w+", re.I)
+
+
+def needs_what_is_open(request: str) -> bool:
+    return bool(IN_A_TAB.search(request or "") or THIS_ONE.search(request or ""))
+
+
 def opens_elsewhere(line: str, request: str) -> str:
-    """Why an app isn't opened: the user said the work is in a tab or page that is open, and named no such app."""
+    """Why an app isn't opened: the user said the work is in what is open, and named no such app."""
     m = re.match(r'\s*launch\s+"?([^"]+)', line, re.I)
-    if not m or not IN_A_TAB.search(request or ""):
+    if not m or not needs_what_is_open(request):
         return ""
-    if any(len(w) > 2 and w in (request or "").casefold() for w in re.findall(r"\w+", m.group(1).casefold())):
+    asked = set(re.findall(r"\w+", (request or "").casefold()))  # whole words: "note" is not Notepad
+    if any(len(w) > 2 and w in asked for w in re.findall(r"\w+", m.group(1).casefold()) if not THIS_ONE.search(f"{w}") and not re.search(rf"\b(?:this|the|my) {re.escape(w)}\b", request, re.I)):
         return ""
     return (f"{m.group(1).strip()} was not opened: the user said the work is in a tab or page that is open already. "
-            "Look at the browser's tabs and click the one they mean")
+            "Look at what is on screen and at the browser's tabs, and click the one they mean")
 
 
 def own_rows(rows: list[list[str]], top: int) -> list[list[str]]:
@@ -1918,7 +1927,7 @@ class LiveAgent:
                 if elsewhere:
                     return {"ok": False, "done": done, "error": elsewhere}
                 leaving = verb == "goto" or verb == "type" and in_address_bar
-                if verb == "type" and in_address_bar and IN_A_TAB.search(request) and self._theirs(
+                if verb == "type" and in_address_bar and needs_what_is_open(request) and self._theirs(
                         await self._snapshot(recent=True) or set()):
                     return {"ok": False, "done": done, "error": "the user needs the page in this tab. Use goto \"https://...\" "
                             "instead: it opens the address in a tab of its own."}
@@ -2077,7 +2086,7 @@ class LiveAgent:
                                 f"{seen - 1} times already and it went the same way. Don't start over: try something "
                                 "different from where you are, or tell the user plainly what the page says."}
                 opener = getattr(self.s, "open_url", None) if verb == "goto" else None
-                if opener is not None and IN_A_TAB.search(request) and self._theirs(await self._snapshot(recent=True) or set()):
+                if opener is not None and needs_what_is_open(request) and self._theirs(await self._snapshot(recent=True) or set()):
                     await self.s.live_act(["press ctrl+t", "wait 250"])  # the user needs the tab that is open
                 out = [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
                 if opener is not None:

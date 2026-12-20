@@ -878,3 +878,9 @@ def test_a_cell_that_lost_a_keystroke_is_typed_again():
     a.s.live_act = act
     status, err = asyncio.run(a._fill('fill @"A1" 2 | =A1*2'))
     assert not err and len(typed) == 2 and 'type "=A1*2"' in typed[1] and "B1 = 4" in status
+
+
+def test_this_note_is_the_one_on_screen():
+    assert ag.opens_elsewhere('launch "Note"', "check this note and correct it") and ag.opens_elsewhere('launch "Notepad"', "check this note")
+    assert not ag.opens_elsewhere('launch "Notepad"', "write this down in Notepad") and not ag.opens_elsewhere('launch "Mail"', "open mail")
+    assert ag.needs_what_is_open("fix this sheet") and not ag.needs_what_is_open("what happens this week in town?")
