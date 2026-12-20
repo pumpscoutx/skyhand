@@ -1832,6 +1832,17 @@ class LiveAgent:
                 return "", f"column {by} is still not in order: {now[:5]}... Sort it again"
         return status.replace("fill:", f"sorted by {by}:", 1), err
 
+    @staticmethod
+    def _only_field(els: list[dict]) -> dict | None:
+        """The page's text field, when there is exactly one: words to be typed can only be meant for it."""
+        from .click_guard import page_of
+
+        bar, page = page_of(els)
+        fields = [e for e in els if e.get("role") in TEXT_ROLES and e is not bar and e.get("w", 0) > 0 and e.get("h", 0) > 0
+                  and e.get("enabled", True) is not False and not ADDRESS_BAR.search(str(e.get("title") or ""))
+                  and (bar is None or page is None or e.get("y", 0) >= page["y"])]
+        return fields[0] if len(fields) == 1 else None
+
     async def _note(self, what: str, was: set[str] | None) -> str:
         """Take down these facts from the whole page in front, however long it is; why not, or ""."""
         from . import notes
@@ -1997,6 +2008,15 @@ class LiveAgent:
                     if has_it is not None and not _is_pick_list(has := self.resolver._found(
                             has_it, "ax", self.s.clock.now(), 0.95, str(has_it.get("title") or ""))):
                         field_at = self._focus_field = has
+                if verb == "type" and not in_address_bar and not picking and self._focus_field is None and (
+                        field_at is None or field_at.role in ("AXStaticText", "AXTab", "document")):
+                    only = self._only_field(await self._read_elements(recent=True) or [])
+                    if only is not None and (selected or not only.get("value")):  # (what it holds is replaced only when selected)
+                        f0 = self.resolver._found(only, "ax", self.s.clock.now(), 0.95, str(only.get("title") or "the only field"))
+                        pre = await self.s.live_act([f"click {f0.x} {f0.y}"])
+                        if not any(failed(x) for x in pre):
+                            field_at = self._focus_field = f0
+                            editing, selected = True, False
                 if verb == "type" and not in_address_bar and not picking and field_at is None \
                         and self._focus_field is None:
                     from .click_target import match_message_field, wants_type_in_place

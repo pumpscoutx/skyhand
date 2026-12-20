@@ -930,3 +930,10 @@ def test_the_answer_comes_in_the_language_of_the_request():
 
     go = lambda said: asyncio.run(notes.in_the_language_of(Model(said), ask, "Inizia alle 10"))  # noqa: E731
     assert go("Start at 10") == "Start at 10" and go("Start at 11") == "Inizia alle 10"  # a changed figure is not taken
+
+
+def test_the_only_text_field_is_the_one_meant():
+    field, head = item("AXTextField", "Text", y=200, value="old words"), item("AXStaticText", "My list", y=90)
+    assert ag.LiveAgent._only_field([head, field]) is field
+    assert ag.LiveAgent._only_field([head, field, item("AXTextField", "Other", y=300)]) is None
+    assert ag.LiveAgent._only_field([head, {"role": "AXTextField", "title": "Address and search bar", "x": 0, "y": 5, "w": 90, "h": 9}]) is None
