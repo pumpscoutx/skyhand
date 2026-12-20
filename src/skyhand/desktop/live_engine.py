@@ -21,6 +21,7 @@ IDLE_CLOSE_S = 120.0
 FINAL_STOPS = ("the user took over", "you stopped it", "too many", "the finish check", "step or time budget",
                "waiting for the user", "aborted")
 REQUEST_LIMIT_S = 300.0
+SILENT_RESUME_S = 7.0  # it usually answers in under a second: after this long a new line is opened
 SILENT_LOST_S = 15.0  # the model said nothing at all for this long in the middle of its turn: the line is dead
 QUIET_DONE_S = 2.0  # default; overridden from cfg.live_quiet_done_s in LiveEngine
 STABLE_WORDS_S = 0.48  # default; overridden from cfg.live_stable_words_s in LiveEngine
@@ -242,6 +243,7 @@ class LiveEngine:
         hold["killswitch"] = host.killswitch
         self._hold = hold
         self.busy = True
+        agent.resumes = 0
         self._rest(False)
         agent.agent_text = ""  # what the model was still saying about the last request
         auth = getattr(agent, "authorize", None)
@@ -355,8 +357,15 @@ class LiveEngine:
                     agent.stop_driving("finish: confirmed")
                     return self._done(started, oc.get("answer") or oc.get("summary") or "")
                 last = max(agent._last_event_t, agent.last_tool_t or 0.0)
-                silent = not agent.tasks and not agent._turn_ended and \
-                    host.clock.now() - max(last, getattr(agent, "_sent_t", last)) > SILENT_LOST_S
+                resume = getattr(agent, "resume", None)
+                more = resume is not None and getattr(agent, "resumes", 99) < 3 and agent.may_act
+                silent = not agent.tasks and (more and getattr(agent, "_owed_t", 0.0) > 0 or not agent._turn_ended) and \
+                    host.clock.now() - max(last, getattr(agent, "_sent_t", last)) > (SILENT_RESUME_S if more else SILENT_LOST_S)
+                if (getattr(agent, "lost", False) or silent) and more:
+                    if agent.tasks:
+                        continue  # what is being done now is finished first
+                    if await resume():
+                        continue
                 if getattr(agent, "lost", False) or silent:
                     agent.stop_driving("aborted: connection lost")
                     why = (await _why_lost())[1]

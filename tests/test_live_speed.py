@@ -325,3 +325,154 @@ def test_between_requests_the_screen_is_watched_slowly_and_at_once_again_when_ne
     c._wake.clear()
     c.rest(False)  # a request
     assert c.pace() == 10.0 and c._wake.is_set()
+
+
+def test_drags_to_one_place_are_made_together():
+    lines = ['drag @"a" @"Box"', 'drag @"b" @"Box"', 'drag @"c" @"Bag"', 'press enter', 'drag @"d" @"Bag"']
+    assert ag.together(lines) == ['drag @"a" @"b" @"Box"', 'drag @"c" @"Bag"', 'press enter', 'drag @"d" @"Bag"']
+
+
+def test_lines_written_a_little_differently():
+    assert ag.inner_quotes("press alt+left arrow") == "press alt+left" and ag.inner_quotes("press arrow down") == "press down"
+    assert ag.inner_quotes('click @"Reload" near the "Oops" message') == 'click @"Reload near Oops message"'
+    assert ag.inner_quotes('click @"Reload"') == 'click @"Reload"'
+
+
+def test_the_option_not_the_same_word_on_every_row():
+    from skyhand.live.click_guard import match_ax_strict as match
+
+    rows = [item("AXStaticText", "Vegan", y=100 * n, x=300) for n in (1, 2, 3)]
+    option = item("AXRadioButton", "Vegan only", x=20, y=20)
+    assert match("Vegan", [*rows, option])[0] is option
+    assert match("Vegan", rows) is None
+
+
+def test_several_things_are_selected_then_moved_in_one_go(monkeypatch):
+    names = {"a": 100, "b": 140, "Box": 300}
+    a, _ = session("move a and b into Box", [], [], Judge())
+    sent = []
+
+    async def live_act(lines):
+        sent.extend(lines)
+        return [f"{l} (ok)" for l in lines]
+
+    async def find(desc, wait_s=0, strict=False):
+        return types.SimpleNamespace(box=(10, names[desc], 80, 20), x=50, y=names[desc] + 10, role="AXCell", label=desc)
+
+    async def nothing(*a, **k):
+        return None
+
+    a.s.live_act, a.resolver.find, a._land = live_act, find, nothing
+    line, why = asyncio.run(a._resolve_drag('drag @"a" @"b" @"Box"'))
+    key = "ctrl" if ag.IS_WINDOWS else "cmd"
+    assert not why and line == "drag 50 110 50 310"
+    assert sent == ["click 50 110", f"hold {key}", "click 50 150", f"release {key}"]
+
+
+def test_a_menu_is_not_a_place_to_type():
+    menu = [item("AXMenuItem", "System", y=1), item("AXButton", "New", y=5), item("AXMenuItem", "Folder", y=40), item("AXMenuItem", "Shortcut", y=60)]
+    a, _ = session("make a folder called Box", menu, menu, Judge())
+    assert asyncio.run(a._menu_instead_of_a_field({"AXMenuItem 'System'"})) == '"Folder", "Shortcut"'
+    field, _ = session("make a folder called Box", [*menu, item("AXTextField", "Name", y=90, focused=True)], menu, Judge())
+    assert asyncio.run(field._menu_instead_of_a_field({"AXMenuItem 'System'"})) == ""
+
+
+def test_only_the_key_for_selecting_may_be_held_and_once():
+    from skyhand.desktop.live import WindowsLiveHost
+
+    host = types.SimpleNamespace(agent=types.SimpleNamespace(pressable={"hold ctrl", "hold shift"}))
+    ask = lambda raw: asyncio.run(WindowsLiveHost._confirm(host, types.SimpleNamespace(verb="hold", raw=raw), None))  # noqa: E731
+    assert ask("hold ctrl") and not ask("hold ctrl") and not ask("hold shift")
+
+
+def test_a_dead_line_is_renewed_and_the_request_goes_on():
+    from skyhand.live.agent import MAX_RESUMES
+
+    a, _ = session("open Ferns", LIST, LIST, Judge())
+    kept, texts = [], []
+
+    class Backend:
+        name = "test"
+
+        async def renew(self, keep):
+            kept.append(keep)
+
+        async def send_text(self, text):
+            texts.append(text)
+
+    async def idle():
+        await asyncio.sleep(60)
+
+    async def go():
+        a.backend, a.may_act, a.closed, a.acted = Backend(), True, False, ['click @"Ferns" -> click 5 5 (ok)']
+        a._events = a._frames = idle
+        a.loops = [asyncio.create_task(idle()) for _ in range(4)]
+        for _ in range(MAX_RESUMES):
+            a.lost = True
+            assert await a.resume() and not a.lost and a.driving
+        assert not await a.resume()  # enough
+        for t in a.loops:
+            t.cancel()
+    asyncio.run(go())
+    assert kept == [True, False, False] and "open Ferns" in texts[0] and "Everything done so far" in texts[1]
+
+
+def test_the_result_names_the_page_that_opened():
+    many = {f"AXLink 'Link {n}'" for n in range(20)}
+    said = ag.LiveAgent._describe_change(set(), many | {"document 'Ferns - Garden Wiki' = 'https://garden.example/ferns'"})
+    assert "Ferns - Garden Wiki" in said and "garden.example" not in said
+    assert "changed a lot" in ag.LiveAgent._describe_change(set(), many)
+
+
+def test_a_connection_that_hangs_is_tried_again(monkeypatch):
+    from skyhand.live import gemini
+
+    tries = []
+
+    class Session:
+        def __init__(self, **kw):
+            pass
+
+        async def connect(self):
+            tries.append(1)
+            if len(tries) < 3:
+                await asyncio.sleep(5)
+
+    monkeypatch.setattr(gemini, "GeminiLiveSession", Session)
+    monkeypatch.setattr(gemini, "CONNECT_TRIES_S", (0.02, 0.02, 0.5))
+    asyncio.run(gemini.GeminiLiveBackend("m", api_key="k").connect("", []))
+    assert len(tries) == 3
+
+
+def test_bare_names_in_a_drag_are_things_to_move_too():
+    assert ag.inner_quotes('drag @"a one" "b" @"Box"') == 'drag @"a one" @"b" @"Box"'
+
+
+def test_after_another_line_the_very_name_is_waited_for():
+    import time as _t
+
+    from skyhand.live.resolve import Resolver
+
+    t0, filler = _t.perf_counter(), [item("AXButton", f"Tool {n}", y=200 + n * 20) for n in range(12)]
+    like = [*filler, item("AXCell", "New folder", y=90)]
+
+    async def ax(*a, **k):
+        return [*like, item("AXMenuItem", "Folder", y=40)] if _t.perf_counter() - t0 > 0.15 else like
+
+    r = Resolver(ax, None, lambda: None)
+    r.still_s = 0.5
+    f = asyncio.run(r.find("Folder", wait_s=1.0, strict=True))
+    assert f is not None and f.role == "AXMenuItem"
+
+
+def test_a_selecting_click_is_let_through_only_because_ctrl_is_held():
+    from skyhand.desktop.live import WindowsLiveHost
+    from skyhand.safety.gate import Verdict
+
+    def ask(reason, lines):
+        host = types.SimpleNamespace(agent=types.SimpleNamespace(pressable=set(lines)))
+        cmd = types.SimpleNamespace(verb="click", raw="click 5 5")
+        return asyncio.run(WindowsLiveHost._confirm(host, cmd, Verdict("confirm", reason)))
+
+    assert ask("held input: control", ["click 5 5"])
+    assert not ask("risk 0.9", ["click 5 5"]) and not ask("held input: control", [])

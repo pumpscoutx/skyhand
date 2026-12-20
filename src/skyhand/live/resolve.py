@@ -46,6 +46,7 @@ INTERACTIVE = TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "
 
 
 RECENT_S = 0.3  # a list read this long ago, with no input since, still shows the screen
+LIKE_IT_STILL_S = 0.25
 READABLE_ITEMS = 8  # fewer names than this: the app says little about its screen, so its picture is searched
 
 
@@ -480,6 +481,16 @@ class Resolver:
                 from .click_guard import match_ax_strict
 
                 m = match_ax_strict(target, cands, self.wants_field)
+                if m and self.still_s and time.perf_counter() < deadline and words(target) != words(
+                        str(m[0].get("title") or m[0].get("label") or "")):
+                    # Only something like it, while the line before may still be bringing up the very one
+                    # (the menu's "Folder", not the file "New folder"): taken once the screen lies still.
+                    now, sig = time.perf_counter(), (len(cands), tuple(sorted(str(c.get("title") or "") for c in cands)))
+                    if sig != last_sig:
+                        still_since, last_sig = now, sig
+                    if ax_pass < 2 or now - still_since < LIKE_IT_STILL_S:
+                        await asyncio.sleep(self.ax_find_poll_s)
+                        continue
             else:
                 from .click_guard import browsers_own
                 from .click_target import pick_for_click

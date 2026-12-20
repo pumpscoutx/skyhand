@@ -101,6 +101,7 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
         for i in range(1, steps + 1):
             evs.append(OSEvent("mouse_drag", x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, flags=f))
             evs.append(OSEvent("sleep", ms=12))
+        evs.append(OSEvent("sleep", ms=60))  # the place under it notices what is held over it
         evs.append(OSEvent("mouse_up", x2, y2, flags=f))
         return evs
 

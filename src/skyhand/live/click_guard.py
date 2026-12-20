@@ -79,6 +79,23 @@ def part_of_name(target: str, candidates: list[dict]) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def an_option(target: str, candidates: list[dict]) -> dict | None:
+    """Plain texts of that name repeat down a list ("Nonstop" on every row) while one control's name begins
+    with it ("Nonstop only"): the control is what can be chosen."""
+    from .click_target import BUTTON_ROLES
+    from .resolve import INTERACTIVE, exact_matches, once
+
+    same = exact_matches(target, candidates)
+    if len(same) < 2 or any(c.get("role") != "AXStaticText" for c in same):
+        return None
+    said = words(target)
+    hits = once([c for c in candidates if c.get("role") in BUTTON_ROLES | set(INTERACTIVE) - {"AXStaticText"}
+                 and c.get("role") not in ("AXTab", "AXLink") and c.get("w", 0) > 0 and c.get("h", 0) > 0
+                 and len(words(str(c.get("title") or ""))) <= len(said) + 3
+                 and words(str(c.get("title") or ""))[:len(said)] == said])
+    return hits[0] if len(hits) == 1 else None
+
+
 def holds_it(target: str, candidates: list[dict]) -> dict | None:
     """A field or pick-list asked for the way the screen text writes it ("From: Milan"), or by what it
     holds ("Milan"), when one alone does."""
@@ -155,7 +172,7 @@ def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | No
     pool, _ = scoped_pool(target, candidates)
     same = exact_matches(target, pool)
     if len(same) > 1 and not (wants_close_control(target) or NEAR.search(target) or set(words(target)) & set(ORDINALS)):
-        pair = field_or_button(same, wants_field)
+        pair = field_or_button(same, wants_field) or an_option(target, pool)
         if pair is not None:
             return pair, 1.2
         return None  # several controls with that very name: the model says which, Skyhand never guesses

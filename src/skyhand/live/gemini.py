@@ -8,6 +8,7 @@ resumption (past the 10-minute socket cap and the 120 s idle close).
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 from typing import Any, AsyncIterator, Sequence
 
@@ -45,6 +46,9 @@ def usage_from(meta: dict[str, Any]) -> Usage:
         u.out_text += int(meta.get("responseTokenCount") or 0)
     u.out_text += int(meta.get("thoughtsTokenCount") or 0)
     return u
+
+
+CONNECT_TRIES_S = (4.0, 6.0, 10.0)
 
 
 class GeminiLiveBackend:
@@ -89,7 +93,12 @@ class GeminiLiveBackend:
             system_instruction=system,
             tools=tools,
         )
-        await self.session.connect()
+        for wait_s in CONNECT_TRIES_S:  # a connection that hangs is opened again rather than waited for
+            try:
+                return await asyncio.wait_for(self.session.connect(), wait_s)
+            except (TimeoutError, asyncio.TimeoutError, OSError):
+                if wait_s == CONNECT_TRIES_S[-1]:
+                    raise
 
     @property
     def reconnects(self) -> int:
@@ -120,6 +129,9 @@ class GeminiLiveBackend:
     async def send_tool_results(self, results: list[tuple[str, str, dict]]) -> None:
         """Several results in one message: the model answers them with one turn, not one each."""
         await self.session.send_tool_response([{"id": i, "name": n, "response": r} for i, n, r in results])
+
+    async def renew(self, keep: bool = True) -> None:
+        await self.session.renew(keep)
 
     async def cancel_turn(self) -> None:
         if self.session is not None:

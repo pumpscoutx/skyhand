@@ -32,6 +32,7 @@ from .base import LiveBackend, LiveEvent, Usage
 from ..act.focus import failed
 from . import drawing, harness, places, policy, reflex, shortcuts
 from .perf import LivePerf, live_perf
+from .rank import ranking
 from .resolve import ADDRESS_BAR, RECENT_S, TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
@@ -42,12 +43,13 @@ Tools:
 - act(lines, done, expect): run Skyhand command lines in order, one per item:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press cmd+a       wait 300
-    goto "https://..." launch "App name"     drag @"item" @"place"
+    goto "https://..." launch "App name"     drag @"item" @"place"    drag @"item 1" @"item 2" @"item 3" @"place" (moves them all at once)
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
   Send the whole plan, not one click: every call costs the user a second or two, a line costs almost nothing. Put every step you can foresee in one act(), up to 20 lines, also those on things that only appear after an earlier line (an option of the menu you open, a day in the calendar, its Done button, then Search): Skyhand waits for each to appear and checks it before it clicks. If a line can't be done, the rest is not run and you hear exactly where it stopped, so planning ahead is safe. Example, a new calendar entry: ['click @"New event"', 'type "Dentist"', 'click @"Start date"', 'click @"Next" until @"May 2027"', 'click @"4 May"', 'click @"Reminder"', 'click @"1 hour before"', 'click @"Save"'].
   until repeats a click or scroll until something shows: click @"Next" until @"May 2027", scroll @"the page" 0 5 until @"Reviews". Use it instead of pressing again and again yourself.
+  When the text you were given lists everything (names, times, prices), choose from it yourself: sorting and filters are only for lists that go on beyond it.
   Name a field by its name only, not by what it holds now (it changes). wait N ends as soon as something new shows; you rarely need it.
   When these lines complete the whole request, also pass done (one short sentence for the user, "Playing the first video") and expect (a few words that will be on screen once it worked, exactly as the page or app writes them: the title of the page that opens, the new item's name). Skyhand looks for them and ends the request at once, so no other call is needed. Always do this with the last step. Leave done out when steps remain, or when the user asked a question whose answer you haven't read yet.
   Popups: use the words on the popup (Accept, Cancel, ×). Social feeds: click @"Reply" with post context (e.g. @"Reply under this post" or @"Reply near [unique words from the post]") so Skyhand does not hit Share/Like. Icons: use the accessibility name (Reply, Share, Comment). Many similar items: "near …" or "second …". Skyhand targets leaf controls, not row centres.
@@ -132,6 +134,7 @@ REF = re.compile(r'@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
 RAW_TOLERANCE_PX = 16
 READ_MAX_CHARS = 4000
 BELOW_MAX_CHARS = 5000
+WHOLE_LIST_CHARS = 14_000  # when the best of a list is asked for, the whole list is needed
 DROPDOWN_ROLES = {"AXPopUpButton"}  # native pick-list; browser <select> is AXComboBox with options
 
 
@@ -191,8 +194,9 @@ BY_PLACE = re.compile(r"\b(?:top|first|second|third|last|next)\b", re.I)
 LINK_PREVIEW = re.compile(r"AXStaticText '(?:https?://\S+|(?:[\w-]+\.)+[a-z]{2,}/\S*)'$", re.I)
 FIELD_LINE = re.compile(r"AX(?:TextField|ComboBox|TextArea) ")
 SAME_MESSAGE_S = 0.12
+MAX_RESUMES, RESUME_CONNECT_S = 3, 8.0
 ANSWER_WAIT_S = 4.0  # the model answers a result in about 0.7 s; only a silence this long is one
-DRAG_WAIT_S = 1.5
+DRAG_WAIT_S = 4.0  # a file list is slow to show that something has left it
 AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 20
@@ -249,6 +253,7 @@ def submit_matches_request(request: str, success: str) -> bool:
 
 # click @"Next" until @"March": the step, and what ends it
 UNTIL = re.compile(r'\s*((?:click|scroll)\s.+?)\s+until\s+@?"(.+?)"\s*$', re.I)
+NEAR_OUTSIDE = re.compile(r'(\s*(?:click|double|move)\s+@?"[^"]+)"\s+(?:near|beside|next to|by|under|below)\s+(?:the\s+)?(.+?)\s*$', re.I)
 UNTIL_TIMES = 15
 BARE_KEY = re.compile(r"\s*(?:(?:(?:ctrl|alt|shift|cmd|win)\+)+[a-z0-9]+|enter|tab|escape|esc)\s*$", re.I)
 
@@ -270,10 +275,31 @@ def shows_words(goal: str, els: list[dict]) -> bool:
     return False
 
 
+def together(lines: list[str]) -> list[str]:
+    """Drags of one thing after another to the same place become one drag of them all."""
+    out: list[str] = []
+    for line in lines:
+        refs = [m.group(0) for m in REF.finditer(line)] if re.match(r"\s*drag\b", line, re.I) else []
+        last = [m.group(0) for m in REF.finditer(out[-1])] if out and re.match(r"\s*drag\b", out[-1], re.I) else []
+        if len(refs) >= 2 and len(last) >= 2 and refs[-1] == last[-1] and not set(refs[:-1]) & set(last[:-1]):
+            out[-1] = "drag " + " ".join([*last[:-1], *refs])
+        else:
+            out.append(line)
+    return out
+
+
 def inner_quotes(line: str) -> str:
     """click @"Say \\"hi\\" now": a name with quotes in it stays one name (names match by their words)."""
     if BARE_KEY.match(line):
         return "press " + line.strip()  # ctrl+a, enter: the word "press" forgotten
+    if re.match(r"\s*press\b", line, re.I):  # "left arrow", "arrow left": the key is called left
+        return re.sub(r"\b(?:arrow[ _-]?)?(left|right|up|down)[ _-]?arrow(?: key)?\b|\barrow[ _-]?(left|right|up|down)\b",
+                      lambda m: m.group(1) or m.group(2), line, flags=re.I)
+    beside = NEAR_OUTSIDE.match(line)
+    if beside:  # click @"Reload" near the "Oops" message: where it is belongs to its name
+        line = f'{beside.group(1)} near {beside.group(2).replace(chr(34), "").strip()}"'
+    if re.match(r'\s*drag\s+@?"', line, re.I):  # drag @"a" "b" @"place": each name is one of the things
+        return re.sub(r'@?"([^"]+)"', r'@"\1"', line.replace('\\"', "'"))
     if re.match(r"\s*(?:click|double|move|scroll|drag)\b", line, re.I) and not UNTIL.match(line):
         line = line.replace('\\"', "'")
         m = re.match(r'(\s*(?:click|double|move)\s+@?")(.*)("\s*)$', line, re.I)
@@ -482,6 +508,7 @@ class LiveAgent:
     _calls: set = frozenset()
     _held: list = []
     _before_drag: list = []
+    _dragged_too: list = []
     _dragged: tuple | None = None  # what the last drag took hold of: its name and where it was
     _looping = False  # inside "until": pressing the same again is the point
     _running: str | None = None  # first line of the act() being carried out
@@ -578,6 +605,37 @@ class LiveAgent:
             asyncio.create_task(self._audio()),
             asyncio.create_task(self._drive()),
         ]
+
+    resumes = 0  # how often the line to the model was renewed during this request
+
+    async def resume(self) -> bool:
+        """The line to the model went dead in the middle of a request: open a new one and go on from here.
+        The first time the model keeps its memory; after that it starts afresh from Skyhand's own record."""
+        renew = getattr(self.backend, "renew", None)
+        if renew is None or self.resumes >= MAX_RESUMES or not self.may_act or self.closed:
+            return False
+        self.resumes += 1
+        keep = self.resumes == 1
+        for t in self.loops[:2]:  # events and frames: they wait on the old line
+            t.cancel()
+        await asyncio.gather(*self.loops[:2], return_exceptions=True)
+        try:
+            await asyncio.wait_for(renew(keep), RESUME_CONNECT_S)
+        except Exception as exc:
+            self.metrics.errors.append(f"resume: {exc}"[:200])
+            self.lost = True
+            return self.resumes < MAX_RESUMES  # worth another try
+        self.lost, self._held, self._owed_t, self._turn_ended = False, [], 0.0, False
+        self.driving, self.drive_stopped = True, ""
+        self.loops[:2] = [asyncio.create_task(self._events()), asyncio.create_task(self._frames())]
+        self.trace.append({"t": round(self.s.clock.now(), 3), "agent": f"line renewed ({self.resumes})"})
+        text = self.next_step_text()
+        if not keep:
+            text += "\nEverything done so far, in order: " + ("; ".join(self.acted[-ACTED_KEEP:]) or "nothing")
+        body = await self._screen_context(SCREEN_IN_RESULT)
+        await self.backend.send_text(text + (f"\n\n[Screen text now, top to bottom]\n{body}" if body else ""))
+        self._sent_t = self._last_event_t = self.s.clock.now()
+        return True
 
     async def close(self) -> None:
         self.closed = True
@@ -987,14 +1045,24 @@ class LiveAgent:
         return self._square
 
     async def _resolve_drag(self, line: str) -> tuple[str | None, str | None]:
-        """drag @"item" @"place": both ends by name."""
-        ends = []
+        """drag @"item" @"place": both ends by name. With several items before the place, they are
+        selected together first and moved in one go."""
+        ends, self._dragged_too = [], []
+        refs = list(REF.finditer(line))
+        if len(refs) > 2:
+            if not ASKS_TO_MOVE.search(self.request or self.user_text):
+                return None, "the user did not ask to move anything"
+            why = await self._select([m.group(1) or m.group(2) or m.group(3) for m in refs[:-1]])
+            if why:
+                return None, why
+            line = f"drag {refs[0].group(0)} {refs[-1].group(0)}"
         for m in REF.finditer(line):
             desc = m.group(1) or m.group(2)
             f = self.refs.get(m.group(3)) if not desc else await self.resolver.find(
                 desc, wait_s=max(self._patience, self.perf.click_wait_strict_s), strict=True)
             if f is None:
-                return None, f"could not find {desc or m.group(3)!r} on screen"
+                near = self._names_like(desc or "") or self._controls()
+                return None, f"could not find {desc or m.group(3)!r} on screen" + (f". On screen now: {near}" if near else "")
             if not ends:
                 spot = await self._land(f.box, (f.x, f.y))
                 if isinstance(spot, str):
@@ -1011,6 +1079,40 @@ class LiveAgent:
         drag = "drag " + " ".join(map(str, ends))
         self._let_press(drag)
         return drag, None
+
+    async def _select(self, names: list[str]) -> str:
+        """Select these things together (the first with a click, the others with Ctrl held); why not, or ""."""
+        spots = []
+        for name in names:
+            f = self.refs.get(name) or await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
+            if f is None:
+                return f"could not find {name!r} on screen; nothing was moved"
+            spot = await self._land(f.box, (f.x, f.y))
+            if isinstance(spot, str):
+                return f"can't select {name!r}: {spot}; nothing was moved"
+            spots.append(spot or (f.x, f.y))
+            self._dragged_too.append((name, f.role))
+        key = "ctrl" if IS_WINDOWS else "cmd"
+        clicks = [f"click {x} {y}" for x, y in spots]
+        for line in (f"hold {key}", *clicks[1:]):
+            self._let_press(line)
+        try:
+            out = await self.s.live_act([clicks[0], f"hold {key}", *clicks[1:]])
+        finally:
+            await self.s.live_act([f"release {key}"])
+            self.pressable -= {f"hold {key}", *clicks[1:]}  # for this selection only
+        bad = next((o for o in out if failed(o)), "")
+        return f"couldn't select them: {bad}" if bad else ""
+
+    async def _left_behind(self) -> str:
+        """Of several things moved together, those still listed although the first one is gone."""
+        from .resolve import exact_matches
+
+        if not self._dragged_too:
+            return ""
+        els = await self._read_elements(recent=True) or []
+        still = [n for n, role in self._dragged_too if any(c.get("role") == role for c in exact_matches(n, els))]
+        return ", ".join(still) if len(still) < len(self._dragged_too) else ""
 
     async def _drag_took(self) -> bool:
         """Has the dragged thing left its place (or come to be somewhere else too, when it was copied)?
@@ -1079,6 +1181,14 @@ class LiveAgent:
         names = dict.fromkeys(str(e.get("title") or "").strip() for e in els
                               if e.get("role") in BUTTON_ROLES | TEXT_ROLES and e.get("y", 0) >= top)
         return ", ".join(f'"{n}"' for n in [n for n in names if n and len(n) <= 60][:30])
+
+    async def _menu_instead_of_a_field(self, before: set[str]) -> str:
+        """The entries of the menu that has opened, when no text field has the keyboard."""
+        els = await self._read_elements(fresh=True) or []
+        if any(e.get("focused") and e.get("role") in TEXT_ROLES for e in els):
+            return ""
+        return ", ".join(dict.fromkeys(f'"{e["title"]}"' for e in els if e.get("role") == "AXMenuItem" and e.get("title")
+                                       and not any(b.startswith(f"AXMenuItem {e['title']!r}") for b in before)))[:500]
 
     def _same_name(self, desc: str) -> str:
         """Several controls with that very name: each with a ref and what tells it apart, to choose from."""
@@ -1182,7 +1292,7 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         else:
             lines = list(lines or ())
-        lines = [inner_quotes(l) for l in lines]
+        lines = together([inner_quotes(l) for l in lines])
         if not lines:
             return {"ok": False, "error": "no lines"}
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
@@ -1416,6 +1526,12 @@ class LiveAgent:
                                 "e.g. example.com needs its dot). Typed into the address bar it becomes a web search. "
                                 "Use read() and click @\"Search\" or @\"search field\" on the page, then type there."}
                 request = self.request or self.user_text
+                if verb == "type" and field_at is not None and not picking and not in_address_bar \
+                        and field_at.role in ("AXButton", "AXPopUpButton", "AXMenuButton"):
+                    menu = await self._menu_instead_of_a_field(before)
+                    if menu:
+                        return {"ok": False, "done": done, "error": f"{field_at.label} opened a menu, so there is nowhere to type "
+                                f"yet. Click one of its entries first: {menu}"}
                 if verb == "type" and not in_address_bar and not picking and field_at is None \
                         and self._focus_field is None:
                     # The field that has the keyboard now, whoever put it there.
@@ -1522,7 +1638,9 @@ class LiveAgent:
                     took = await self._drag_took()
                     if not took:  # it is still where it was, so once more does no harm
                         again, err2 = await self._resolve_drag(line.strip())
-                        if again and not err2:
+                        if err2 and "could not find" in err2:
+                            took = True  # it has left meanwhile
+                        elif again and not err2:
                             out = await self.s.live_act([again])
                             status = out[-1] if out else status
                             took = not failed(status) and await self._drag_took()
@@ -1530,6 +1648,10 @@ class LiveAgent:
                         done.append(status)
                         return {"ok": False, "done": done, "error": f"{self._dragged[0]!r} is still where it was: the drag "
                                 "didn't move it. Try another way (cut and paste, or its menu)."}
+                    left = await self._left_behind()
+                    if left:
+                        done.append(status)
+                        return {"ok": False, "done": done, "error": f"the others moved, but these are still there: {left}"}
                 if verb == "click" and click_found is not None and status_ok and deep_verify:
                     miss = await self._verify_click(click_found, click_before if click_before is not None else before)
                     if miss:
@@ -1813,7 +1935,8 @@ class LiveAgent:
             return ("Nothing on screen changed after these actions: if the screen already showed what you "
                     "wanted, move on; otherwise they didn't work, so try another way.")
         if len(new) + len(gone) > 14:
-            return "The screen changed a lot (a new page or view)."
+            page = next((m.group(1) for l in new if (m := re.match(r"document '(.*?)'(?: = '|$)", l))), "")
+            return "The screen changed a lot (a new page or view" + (f": {page!r}" if page else "") + ")."
         parts = ([f"now shows {'; '.join(new[:8])}"] if new else []) + ([f"no longer shows {'; '.join(gone[:6])}"] if gone else [])
         return "The screen " + ", and ".join(parts) + "."
 
@@ -1848,6 +1971,8 @@ class LiveAgent:
         for e in rows:
             name = str(e.get("title") or e.get("label") or "").strip()
             value = str(e.get("value") or "").strip()
+            if name and e.get("role") == "AXLink" and re.match(r"\w+:", value):
+                value = ""  # a link's address is long and says nothing its name doesn't
             text = f"{name}: {value}" if name and value and value != name else (name or value)
             if e.get("options"):
                 text += f" (options: {', '.join(map(str, e['options']))})"
@@ -1906,11 +2031,23 @@ class LiveAgent:
         """The page's text beyond what `shown` says already."""
         more = getattr(getattr(self, "s", None), "read_below", None)
         text = await more(BELOW_MAX_CHARS) if more is not None else ""
+        now = _address(await self._snapshot(recent=True) or set()) if text else ""
+        was, end = getattr(self, "_page_text", None), time.monotonic() + PAGE_WAIT_S
+        while was and text and text == was[1] and now != was[0] and time.monotonic() < end:
+            await asyncio.sleep(0.1)  # the address is the new page's, the text still the old one's
+            text = await more(BELOW_MAX_CHARS)
+        self._page_text = (now, text)
         if not text:
             return ""
         self.seen_text = (getattr(self, "seen_text", "") + "\n" + text)[-200_000:]
+        request = getattr(self, "request", "") or getattr(self, "user_text", "")
+        ranked = ranking(text, request)
+        most = WHOLE_LIST_CHARS if CHOOSING.search(request) else BELOW_MAX_CHARS
         have = set(shown.splitlines())
-        return "\n".join(l for l in text.splitlines() if l not in have)[:BELOW_MAX_CHARS]
+        rest = "\n".join(l for l in text.splitlines() if l not in have)
+        if len(rest) > most:
+            rest = rest[:most] + "\n(the page goes on: scroll down for the rest)"
+        return (f"[Compared by Skyhand] {ranked}\n" if ranked else "") + rest
 
     async def _preview_pointer(self, found: Found) -> float:
         """Skyhand's on-screen cursor sets off for the target. Returns the seconds until it is there."""
@@ -2111,6 +2248,10 @@ class LiveAgent:
             body = ""
         if body:
             text += f"\n\n[Screen text now, top to bottom]\n{body}"
+            if CHOOSING.search(request):  # the one asked for may be anywhere in the list, not just in view
+                rest = await self._rest_of_page(body)
+                if rest:
+                    text += f"\n\n[Further down the same page]\n{rest}"
         self._sent_t = self.s.clock.now()
         await self.backend.send_text(text)
 

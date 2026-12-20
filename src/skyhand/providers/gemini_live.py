@@ -304,6 +304,25 @@ class GeminiLiveSession:
         await self.connect(timing=timing)
         return True
 
+    async def renew(self, keep: bool = True) -> None:
+        """A new socket in place of one that went silent, which is not waited for: it may never answer again.
+        keep: the model goes on with what it knew (the resumption handle)."""
+        old, self._ws_cm, self._ws = self._ws_cm, None, None
+        if old is not None:
+            async def drop() -> None:
+                try:
+                    await old.__aexit__(None, None, None)
+                except Exception:
+                    pass
+
+            self._dropping = asyncio.create_task(drop())
+        self._send_lock = asyncio.Lock()  # a send may be stuck on the old socket
+        if not keep:
+            self.state.resumption_handle = None
+        self.state.reconnect_count += 1
+        self.state.go_away_received = False
+        await self.connect()
+
     async def _send_json(self, payload: dict[str, Any]) -> None:
         if self._ws is None and not self._closed:
             # A socket rotation (goAway or drop) is in progress: wait for it.

@@ -135,9 +135,11 @@ class WindowsLiveHost:
 
     async def _confirm(self, cmd, verdict) -> bool:
         """What the safety gate would ask about: only a drag this request's own drawing or moving
-        step worked out, once. Everything else it stops stays stopped."""
+        step worked out, or Ctrl held to select what it moves, once. Everything else it stops stays stopped."""
         lines = getattr(self.agent, "pressable", None) or set()
-        if cmd.verb in ("drag", "stroke") and cmd.raw in lines:
+        selecting = cmd.raw in ("hold ctrl", "hold cmd") or (  # (a click stopped for any other reason stays stopped)
+            cmd.verb == "click" and str(getattr(verdict, "reason", "")).startswith("held input"))
+        if (cmd.verb in ("drag", "stroke") or selecting) and cmd.raw in lines:
             lines.discard(cmd.raw)
             return True
         return False
