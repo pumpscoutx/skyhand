@@ -892,3 +892,16 @@ def test_a_plan_needs_facts_and_times():
     assert "no times" in ag.plan_lacks(ask, "Go to the gardens", ["Rose Garden | 9:00-17:00"])
     assert not ag.plan_lacks(ask, "10:00-11:30 Rose Garden, 12 pm Lake", ["Rose Garden | 9:00-17:00"])
     assert not ag.plan_lacks("how much is the Basic plan?", "12", []) and not ag.plan_lacks("open the schedule", "", [])
+
+
+def test_until_is_reached_only_when_the_picture_shows_it():
+    assert ag.ASKS_UNTIL.search("play until there is a 64 tile").group(1) == "there is a 64 tile"
+    assert not ag.ASKS_UNTIL.search("book a table until 10 pm") and not ag.ASKS_UNTIL.search("wait until tomorrow")
+    a, _ = session("press next until the lake shows", LIST, LIST, Judge())
+
+    async def reached(goal):
+        return goal != "the lake shows"
+
+    a._reached, a.acted = reached, ['click @"Next" -> ok']
+    res = asyncio.run(a.tool_finish(summary="The lake shows."))
+    assert res["status"] == "not_done" and "not reached yet" in res["why"] and not a.finish_rejections

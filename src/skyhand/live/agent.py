@@ -341,6 +341,9 @@ ASKS_PLAN = re.compile(r"(?:^|[,.;!]\s*|\b(?:and|then|please|to|me|you)\s+)plan 
 CLOCK = re.compile(r"\b(?:[01]?\d|2[0-3])(?:[:.h][0-5]\d|\s?[ap]\.?m\b)", re.I)
 
 
+ASKS_UNTIL = re.compile(r"\b(?:until|till)\s+(?!(?:then|now|today|tomorrow|tonight|noon|midnight|\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)?\b))(.{4,160})", re.I | re.S)
+
+
 def plan_lacks(request: str, answer: str, notes: list[str]) -> str:
     """What a plan the user asked for still needs before it can be called one; "" when it isn't asked or is complete."""
     if not ASKS_PLAN.search(request or ""):
@@ -3323,6 +3326,11 @@ class LiveAgent:
             return {"ok": True, "status": "not_done", "why": lacks, "next": f"Not finished: {lacks}. Do that now, then call finish."}
         if lacks:  # asked for often enough: not passed off as done
             problems.append(lacks)
+        goal = ASKS_UNTIL.search(request)
+        if goal and not await self._reached(goal.group(1).strip()):
+            why = f"not reached yet: the screen doesn't show \"{goal.group(1).strip()}\""
+            self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
+            return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the newest frame and go on."}
         if ASKS_PLAN.search(request):  # the times of a plan are worked out, they stand on no page
             missing = [v for v in missing if not CLOCK.search(f"{answer} {summary}"[max(0, f"{answer} {summary}".find(v) - 1):][:len(v) + 5])]
         if ASKS_ANSWER.search(request) and not answer.strip():
@@ -3426,6 +3434,28 @@ class LiveAgent:
                            "tell the user plainly what is still not done or not confirmed." if status == "not_done" else
                            "Skyhand could not confirm it: tell the user it may be done but is unconfirmed.")
         return res
+
+    async def _reached(self, goal: str) -> bool:
+        """Does the picture of the screen show what was to be reached (a game's board is drawn, not written)?
+        True when nobody can say."""
+        from ..decide.base import Question
+
+        if self.decider is None or not hasattr(self.s, "ring"):
+            return True
+        if self.last_act_t is not None:
+            await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
+        frame = self.s.ring.newest()
+        if frame is None:
+            return True
+        q = Question(name="reached", kind="predicate", instructions=f"Look at the screenshot only. Does it show that this is true "
+                     f"right now: {goal!r}? A score, a counter, a title or a best result is not the thing itself. If you can't see it, say no.")
+        try:
+            answers = await asyncio.wait_for(self.decider.decide([q], text="", images=[frame]), JUDGE_WAIT_S)
+        except Exception:
+            return True
+        p = answers[0].probability if answers else None
+        self.trace.append({"t": round(self.s.clock.now(), 3), "reached": p})
+        return p is None or p >= 0.6
 
     def _seen_to_work(self, request: str, answer: str) -> bool:
         """Skyhand's own evidence is enough: the last step ran and changed the screen, or the answer
