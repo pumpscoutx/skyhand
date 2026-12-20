@@ -401,7 +401,7 @@ COOKIE_DECLINE = re.compile(r"^\s*((?:reject|decline|refuse|deny)\b.{0,60}\bcook
                             r"continue without accepting|do not consent|manage options? ?- ?reject)\s*$", re.I)
 COOKIE_ACCEPT = re.compile(r"^\s*(?:accept|agree|allow)\b(?: (?:to )?(?:all|the use of))?(?: cookies\b.{0,80})?\s*$|"
                            r"^\s*(?:i (?:agree|accept)|accept (?:and|&) (?:continue|close))\s*$", re.I)
-MAX_STARTS_OVER = 2  # the same address opened this often in one request: once more brings the same page
+MAX_STARTS_OVER = 3  # the same address opened this often in one request: once more brings the same page
 PROMPT_CONTEXT = re.compile(r"\b(newsletter|subscribe|sign ?up|notifications?|install|download (?:the|our) app|"
                             r"get the app|join|offer|discount)\b", re.I)
 PROMPT_DISMISS = re.compile(r"^\s*(no,? thanks?(?: you)?|not now|maybe later|skip(?: for now)?|no thank you|later)\s*$", re.I)
@@ -580,10 +580,12 @@ class LiveAgent:
     _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
     _nudged: frozenset | set = frozenset()  # addresses whose page was woken
+    _given_last = ""  # the page whose text was given last
     _scrolls = 0  # acts in a row that only scrolled
     _page_text: tuple | None = None
     _given: dict = {}  # page address -> (how far the model was given its text, that text)
     _spoken = ""  # what the model said in its last turn, when it called nothing
+    _wrote_at = ""  # the page whose spreadsheet Skyhand typed into
     _filled: dict = {}  # what Skyhand typed into the cells of a spreadsheet
     _unread: list = []  # figures put into a table that stand in nothing that was read
     _rewrote = ""  # what a field made of the words typed into it
@@ -1097,6 +1099,13 @@ class LiveAgent:
                 f = self.refs.get(m.group(3))
                 if f is None:
                     return None, f"unknown ref {m.group(3)}"
+                if re.match(r"\s*(?:click|double)\b", line, re.I):
+                    from .click_guard import ASKS_TO_CLOSE, closes_the_window, element_at_point
+
+                    els = await self._read_elements(recent=True) or []
+                    if closes_the_window(element_at_point(els, f.x, f.y), els) and not ASKS_TO_CLOSE.search(
+                            self.request or self.user_text):
+                        return None, "that would close the window or tab itself, which the user did not ask for"
             self._last_found = f
             if desc and f.role == "AXLink" and len(desc.split()) > 4:
                 self._titles = self._titles | {desc}
@@ -1490,6 +1499,14 @@ class LiveAgent:
         """The lines before, the repeated step until its goal shows, then the lines after."""
         step, goal = UNTIL.match(lines[i]).groups()
         done: list[str] = []
+        more = getattr(self.s, "read_below", None)
+        if SCROLL_LINE.match(step) and not i and more is not None:
+            from .resolve import words
+
+            page, said = words(await more(BELOW_MAX_CHARS) or ""), words(goal)
+            if len(page) > 50 and said and f" {' '.join(said)} " not in f" {' '.join(page)} ":
+                return {"ok": False, "done": [], "error": f"{goal!r} stands nowhere on this page, so scrolling won't bring it. "
+                        "read gives you the page's text."}
         if i:
             res = await self._do_act(lines[:i])
             done += res.get("done") or []
@@ -1605,6 +1622,7 @@ class LiveAgent:
                 return f"fill: {put} rows (ok)", f"row {int(top) + i}: {bad}"
             put += 1
         self._filled = {**self._filled, **want}
+        self._wrote_at = _address(await self._snapshot(recent=True) or set())
         await asyncio.sleep(self.perf.dismiss_settle_s)
         now = cells(await self._read_elements(fresh=True))
         plain = lambda t: re.sub(r"[\s,.']", "", str(t)).casefold()  # noqa: E731  (12,500 and 12500 are the same)
@@ -1730,7 +1748,11 @@ class LiveAgent:
                 request = self.request or self.user_text
                 from .click_guard import forbid_press
 
-                why = forbid_press(resolved, request)
+                leaving = verb == "goto" or verb == "type" and in_address_bar
+                if leaving and self._wrote_at and _address(await self._snapshot(recent=True) or set()) == self._wrote_at:
+                    return {"ok": False, "done": done, "error": "this tab holds what you typed, and another address would wipe it. "
+                            "Go to another tab first (click it, or press ctrl+t for a new one) and open the address there."}
+                why = "" if self._wrote_at and re.search(r"(?:ctrl|cmd)\+t$", resolved) else forbid_press(resolved, request)
                 if why:
                     return {"ok": False, "done": done, "error": why, "fatal": True}
                 why_h = harness.check_act_line(
@@ -1814,6 +1836,7 @@ class LiveAgent:
                     # A cell of a spreadsheet is opened first (not all notice words typed on a closed one), and left
                     # again, or the words are not in it yet.
                     leaves = idx + 1 < len(lines) and re.match(r"\s*press\s+(?:tab|enter|return)\b", lines[idx + 1], re.I)
+                    self._wrote_at = _address(before or set()) if idx == 0 else _address(await self._snapshot(recent=True) or set())
                     batch = ["press delete", "press f2", resolved, *([] if leaves else ["press enter"])]
                     text = re.search(r'"(.*)"', resolved, re.S)
                     if text and not text.group(1).startswith("=") and len(re.sub(r"\D", "", text.group(1))) >= 3:
@@ -2300,6 +2323,9 @@ class LiveAgent:
     def _next_part(self, text: str, address: str, most: int) -> str:
         """The part of a page's text the model hasn't been given. All of it again with every step would cost
         time and bury the request; whole lines left out would shift the cells of a table."""
+        if address != self._given_last:  # back from another page: what it was given then may be out of its sight
+            self._given.pop(address, None)
+        self._given_last = address
         end, before = self._given.get(address, (0, ""))
         if not text.startswith(before):
             end = 0  # the page is another one by now
@@ -2910,6 +2936,7 @@ class LiveAgent:
         self._stumbles = {}
         self._given = {}
         self._filled = {}
+        self._wrote_at = ""
         self._spoken = ""
         self._nudged = set()
         self._unread = []

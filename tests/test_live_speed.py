@@ -492,7 +492,7 @@ def test_the_same_address_is_not_opened_over_and_over():
     a, _ = session("find a flight", LIST, LIST, Judge())
     a._opened = {}
     said = []
-    for _ in range(3):
+    for _ in range(ag.MAX_STARTS_OVER + 1):
         a._last_batch = None
         said.append(asyncio.run(a._act(['goto "https://shop.example/"'])))
     assert "already" in str(said[-1].get("error")) and "opened this address" not in str(said[:2])
@@ -711,3 +711,28 @@ def test_a_page_is_given_once_part_by_part():
 def test_files_that_were_not_moved_are_not_sorted():
     assert ag.ASKS_TO_FILE.search("sort the files into two folders by type") and not ag.ASKS_TO_FILE.search("open the folder")
     assert ag.MOVED.match('drag @"a" @"b" (ok)') and not ag.MOVED.match('click @"New" -> ok')
+
+
+def test_a_window_is_not_closed_by_ref_either():
+    els = [item("AXButton", "Minimise", y=0), item("AXButton", "Close", y=0)]
+    els[0]["x"] = 400
+    a, _ = session("find a flight", els, els, Judge())
+    a.refs["t4"] = types.SimpleNamespace(x=els[1]["x"] + 2, y=2, label="AXButton 'Close'", role="AXButton")
+    line, err = asyncio.run(a._resolve_line("click @t4"))
+    assert line is None and "close the window" in err
+
+
+def test_coming_back_to_a_page_gives_its_text_again():
+    a, _ = session("which is the largest?", LIST, LIST, Judge())
+    a._given = {}
+    assert a._next_part("one", "a.example", 60) == "one" and a._next_part("one", "a.example", 60) == ag.ALL_GIVEN
+    a._next_part("two", "b.example", 60)
+    assert a._next_part("one", "a.example", 60) == "one"
+
+
+def test_the_tab_that_holds_the_work_is_not_navigated_away():
+    bar = {"role": "AXTextField", "title": "Address and search bar", "value": "sheet.example", "x": 100, "y": 40, "w": 600, "h": 30}
+    a, _ = session("put this in the sheet", [bar], [bar], Judge())
+    a._wrote_at = ag._address(ag.LiveAgent._snap_of([bar]))
+    res = asyncio.run(a._act(['goto "https://other.example/"']))
+    assert not res["ok"] and "holds what you typed" in res["error"]
