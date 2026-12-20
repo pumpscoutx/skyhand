@@ -215,7 +215,7 @@ READ_IN_ACT_CHARS = 2500  # of each page read on the way, at least
 ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
-NUDGE_AFTER_S = 0.9  # a page still blank after this long is woken, once
+NUDGE_AFTER_S, NUDGES = 0.9, 4  # a page still blank after this long is woken; and again, so often at most
 OPENING_WAIT_S = 4.0  # a page that shows nothing at all yet
 JUDGE_WAIT_S = 3.0
 # The user wants to be told something: done only once there is an answer.
@@ -361,6 +361,11 @@ def text_around(text: str, goal: str, before: int = 300, after: int = 3000) -> s
 
     m = re.search(r"\W+".join(map(re.escape, words(goal))), text, re.I) if words(goal) else None
     return text[max(0, m.start() - before):m.start() + after] if m else ""
+
+
+def _site(address: str) -> str:
+    """The site in a listed address bar: "AXTextField 'Address bar' = 'a.example/x'" -> a.example."""
+    return re.sub(r"^\w+://", "", address.split(" = ", 1)[-1].strip("' ")).split("/", 1)[0]
 
 
 def request_short(request: str) -> str:
@@ -622,11 +627,12 @@ class LiveAgent:
     _looping = False  # inside "until": pressing the same again is the point
     _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
-    _nudged: frozenset | set = frozenset()  # addresses whose page was woken
+    _nudged: dict = {}  # address -> (how often its page was woken, when last)
     _given_last = ""  # the page whose text was given last
     _scrolls = 0  # acts in a row that only scrolled
     _page_text: tuple | None = None
     _given: dict = {}  # page address -> (how far the model was given its text, that text)
+    _mine: set = set()  # sites Skyhand opened itself during this request
     _spoken = ""  # what the model said in its last turn, when it called nothing
     _wrote_at = ""  # the page whose spreadsheet Skyhand typed into
     _filled: dict = {}  # what Skyhand typed into the cells of a spreadsheet
@@ -1402,9 +1408,15 @@ class LiveAgent:
             return res
         self._as_expected = bool(expect)  # what the model said would appear has appeared
         try:
+            before = self.finish_rejections
             fin = await self.tool_finish(summary=done)
         finally:
             self._as_expected = False
+        if fin.get("status") != "confirmed" and not has_consequence(self.request or self.user_text) \
+                and not any(CONSEQUENCE.search(a) for a in self.acted):
+            self.finish_rejections = before  # (said with a step on the way, like "Opened the list": no reason to stop)
+            res["next"] = f"Not finished yet ({fin.get('why') or 'that was a step on the way'}). Go on with the request."
+            return res
         if fin.get("status") == "confirmed":
             res.pop("screen", None)
             res["finished"] = "Done and shown to the user. Say nothing more."
@@ -1631,6 +1643,11 @@ class LiveAgent:
                 res.pop("no_progress", None)
         return res
 
+    def _theirs(self, now: set[str]) -> bool:
+        """Is the page in front one the user had open (not a blank tab, nor a site Skyhand went to itself)?"""
+        address = _address(now)
+        return " = " in address and _site(address) not in self._mine and "newtab" not in address
+
     async def _suggestions_in(self, before: set[str] | None) -> None:
         """Enter takes the first suggestion: pressed before the list has come, it takes the wrong one or nothing."""
         end = time.monotonic() + SUGGEST_WAIT_S
@@ -1825,7 +1842,11 @@ class LiveAgent:
                 if elsewhere:
                     return {"ok": False, "done": done, "error": elsewhere}
                 leaving = verb == "goto" or verb == "type" and in_address_bar
-                if leaving and self._wrote_at and _address(await self._snapshot(recent=True) or set()) == self._wrote_at:
+                if verb == "type" and in_address_bar and IN_A_TAB.search(request) and self._theirs(
+                        await self._snapshot(recent=True) or set()):
+                    return {"ok": False, "done": done, "error": "the user needs the page in this tab. Use goto \"https://...\" "
+                            "instead: it opens the address in a tab of its own."}
+                if verb != "goto" and leaving and self._wrote_at and _address(await self._snapshot(recent=True) or set()) == self._wrote_at:
                     return {"ok": False, "done": done, "error": "this tab holds what you typed, and another address would wipe it. "
                             "Go to another tab first (click it, or press ctrl+t for a new one) and open the address there."}
                 why = "" if self._wrote_at and re.search(r"(?:ctrl|cmd)\+t$", resolved) else forbid_press(resolved, request)
@@ -1979,7 +2000,11 @@ class LiveAgent:
                                 f"{seen - 1} times already and it went the same way. Don't start over: try something "
                                 "different from where you are, or tell the user plainly what the page says."}
                 opener = getattr(self.s, "open_url", None) if verb == "goto" else None
+                if opener is not None and IN_A_TAB.search(request) and self._theirs(await self._snapshot(recent=True) or set()):
+                    await self.s.live_act(["press ctrl+t", "wait 250"])  # the user needs the tab that is open
                 out = [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
+                if opener is not None:
+                    self._mine.add(_site(_address(await self._snapshot(fresh=True) or set())))
                 status = out[-1] if out else "no result"
                 status_ok = not failed(status)
                 if verb == "drag" and status_ok and self._dragged and REF.search(line):
@@ -2256,10 +2281,16 @@ class LiveAgent:
         end = start + OPENING_WAIT_S
         while els and not page_is_in(els):
             now = self._snap_of(els)
-            if nudge is not None and time.monotonic() - start > NUDGE_AFTER_S and _address(now) not in self._nudged:
-                self._nudged = {*self._nudged, _address(now)}
+            known_empty = bool(_address(now)) and _address(now) == getattr(self, "_empty_page", None)
+            times, last = self._nudged.get(_address(now), (0, -1e9))
+            if nudge is not None and (known_empty or time.monotonic() - start > NUDGE_AFTER_S) \
+                    and times < NUDGES and time.monotonic() - last > NUDGE_AFTER_S:
+                self._nudged[_address(now)] = (times + 1, time.monotonic())
                 await nudge()
-            if _address(now) and _address(now) == getattr(self, "_empty_page", None):
+                await asyncio.sleep(0.25)
+                els = await self._read_elements(fresh=True) or els
+                continue
+            if known_empty:
                 break
             if time.monotonic() >= end:
                 self._empty_page = _address(now)
@@ -2415,6 +2446,7 @@ class LiveAgent:
         end, before = self._given.get(address, (0, ""))
         if not text.startswith(before):
             end = 0  # the page is another one by now
+        goes_on = end > 0
         part = text[end:end + most]
         if end + most < len(text) and "\n" in part:
             part = part[:part.rindex("\n") + 1]
@@ -2422,7 +2454,8 @@ class LiveAgent:
         self._given[address] = (end, text[:end])
         if not part.strip():
             return ALL_GIVEN
-        return part + ("(there is more of this page: read gives the next part, scrolling is not needed)" if end < len(text) else "")
+        return (("(this page goes on; its beginning was given to you before)\n" if goes_on else "") + part
+                + ("(there is more of this page: read gives the next part, scrolling is not needed)" if end < len(text) else ""))
 
     def _site_stumbled(self, text: str, address: str) -> str:
         """The page says its own site failed: what to do about it (a reload, at most twice for one page)."""
@@ -3024,7 +3057,8 @@ class LiveAgent:
         self._filled = {}
         self._wrote_at = ""
         self._spoken = ""
-        self._nudged = set()
+        self._nudged = {}
+        self._mine = set()
         self._unread = []
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it

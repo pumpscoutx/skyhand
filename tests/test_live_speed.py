@@ -660,13 +660,13 @@ def test_a_filled_table_is_sorted_with_its_formulas():
     assert "its Data menu" in asyncio.run(a._sort('sort @"C1"'))[1]
 
 
-def test_a_page_that_stays_blank_is_woken_once(monkeypatch):
+def test_a_page_that_stays_blank_is_woken(monkeypatch):
     bar = {"role": "AXTextField", "title": "Address and search bar", "value": "a.example", "x": 100, "y": 40, "w": 600, "h": 30}
     page = {"role": "document", "title": "", "x": 0, "y": 80, "w": 1200, "h": 600}
     monkeypatch.setattr(ag, "NUDGE_AFTER_S", 0.05)
     monkeypatch.setattr(ag, "OPENING_WAIT_S", 0.5)
     a, _ = session("read this", [bar], [bar], Judge())
-    a._nudged, shown, woken = set(), [bar], []
+    a._nudged, shown, woken = {}, [bar], []
 
     async def els(**_):
         return list(shown)
@@ -678,8 +678,10 @@ def test_a_page_that_stays_blank_is_woken_once(monkeypatch):
     a._read_elements, a.s.nudge_page = els, nudge
     assert any("Play" in l for l in asyncio.run(a._page_in())) and woken == [1]
     shown[:] = [bar]
+    a.s.nudge_page = lambda: asyncio.sleep(0, woken.append(1))
     asyncio.run(a._page_in())
-    assert woken == [1]
+    asyncio.run(a._page_in())
+    assert 2 <= len(woken) <= ag.NUDGES  # again, but not for ever
 
 
 def test_an_answer_that_was_only_said_is_checked_at_once():
@@ -703,7 +705,7 @@ def test_a_page_is_given_once_part_by_part():
     assert first.startswith("row 0\n1\nrow 1\n1\n") and "read gives the next part" in first
     got = first.split("(there")[0]
     while len(got) < len(text):
-        got += a._next_part(text, "a.example", 60).split("(there")[0]
+        got += a._next_part(text, "a.example", 60).split("before)\n")[1].split("(there")[0]
     assert got == text and a._next_part(text, "a.example", 60) == ag.ALL_GIVEN
     assert a._next_part("another page", "a.example", 60) == "another page"
 
@@ -730,12 +732,34 @@ def test_coming_back_to_a_page_gives_its_text_again():
     assert a._next_part("one", "a.example", 60) == "one"
 
 
-def test_the_tab_that_holds_the_work_is_not_navigated_away():
-    bar = {"role": "AXTextField", "title": "Address and search bar", "value": "sheet.example", "x": 100, "y": 40, "w": 600, "h": 30}
-    a, _ = session("put this in the sheet", [bar], [bar], Judge())
-    a._wrote_at = ag._address(ag.LiveAgent._snap_of([bar]))
-    res = asyncio.run(a._act(['goto "https://other.example/"']))
-    assert not res["ok"] and "holds what you typed" in res["error"]
+def test_the_tab_the_user_needs_is_kept():
+    bar = {"role": "AXTextField", "title": "Address and search bar", "value": "sheet.example/a", "x": 100, "y": 40, "w": 600, "h": 30}
+    a, _ = session("put this in the sheet in the other tab", [bar], [bar], Judge())
+    a._mine, pressed = set(), []
+    act = a.s.live_act
+
+    async def live_act(lines):
+        pressed.extend(lines)
+        return await act(lines)
+
+    a.s.live_act = live_act
+    a.s.open_url = lambda url: asyncio.sleep(0, pressed.append(url))
+    asyncio.run(a._act(['goto "https://other.example/"']))
+    assert pressed[0] == "press ctrl+t" and pressed[-1] == "https://other.example/"
+    assert ag._site("AXTextField 'Address' = 'https://a.example/x/y'") == "a.example"
+    b, _ = session("look up the river", [bar], [bar], Judge())
+    b._mine, opened = set(), []
+    b.s.open_url = lambda url: asyncio.sleep(0, opened.append(url))
+    asyncio.run(b._act(['goto "https://other.example/"']))
+    assert opened == ["https://other.example/"]
+
+
+def test_a_step_on_the_way_is_no_failed_finish():
+    a, _ = session("sort the files into folders", LIST, LIST, Judge())
+    a.finish_rejections = 0
+    res = asyncio.run(a.tool_act(['click @"Ferns"'], done="Opened the list."))
+    assert a.finish_rejections == 0 and ("Go on" in str(res.get("next")) or res.get("finished"))
+
 
 
 def test_what_the_user_has_in_a_sheet_is_not_lost():
