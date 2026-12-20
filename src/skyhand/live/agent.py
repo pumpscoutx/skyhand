@@ -325,6 +325,21 @@ ASKS_TO_REPLACE = re.compile(r"\b(replace|overwrite|update|change|correct|fix|ed
 SUGGEST_WAIT_S = 0.8
 
 
+UNDER_WAY = re.compile(r"\b(?:i'?m|i am|i'?ll|i will|let me|going to|about to)\b(?! (?:done|finished))", re.I)
+IN_A_TAB = re.compile(r"\b(?:in|on|into|from|to) (?:the |this |that |my )?(?:other |next |first |second |last |open |same )?(?:browser )?(?:tabs?|page|website|site)\b", re.I)
+
+
+def opens_elsewhere(line: str, request: str) -> str:
+    """Why an app isn't opened: the user said the work is in a tab or page that is open, and named no such app."""
+    m = re.match(r'\s*launch\s+"?([^"]+)', line, re.I)
+    if not m or not IN_A_TAB.search(request or ""):
+        return ""
+    if any(len(w) > 2 and w in (request or "").casefold() for w in re.findall(r"\w+", m.group(1).casefold())):
+        return ""
+    return (f"{m.group(1).strip()} was not opened: the user said the work is in a tab or page that is open already. "
+            "Look at the browser's tabs and click the one they mean")
+
+
 def request_short(request: str) -> str:
     return " ".join((request or "").split())[:300]
 
@@ -1351,6 +1366,8 @@ class LiveAgent:
             if mine:
                 self._running = None
         done, expect = str(done or "").strip(), str(expect or "").strip()
+        if UNDER_WAY.search(done):  # "I'm opening the list": a word on the way, not a claim to be finished
+            done = ""
         if not done or not res.get("ok") or res.get("finished"):
             return res
         if ASKS_ANSWER.search(self.request or self.user_text):
@@ -1767,6 +1784,9 @@ class LiveAgent:
                 request = self.request or self.user_text
                 from .click_guard import forbid_press
 
+                elsewhere = opens_elsewhere(resolved, request)
+                if elsewhere:
+                    return {"ok": False, "done": done, "error": elsewhere}
                 leaving = verb == "goto" or verb == "type" and in_address_bar
                 if leaving and self._wrote_at and _address(await self._snapshot(recent=True) or set()) == self._wrote_at:
                     return {"ok": False, "done": done, "error": "this tab holds what you typed, and another address would wipe it. "

@@ -749,3 +749,14 @@ def test_what_the_user_has_in_a_sheet_is_not_lost():
     assert not res["ok"] and "Nothing was deleted" in res["error"]
     c, _ = session("clear this sheet", [cell], [cell], Judge())
     assert "Nothing was deleted" not in str(asyncio.run(c._act(["press ctrl+a", "press delete"])))
+
+
+def test_an_app_is_not_opened_when_the_work_is_in_a_tab():
+    assert ag.opens_elsewhere('launch "Paint"', "draw a tree in the other tab")
+    assert not ag.opens_elsewhere('launch "Paint"', "draw a tree") and not ag.opens_elsewhere('launch "Paint"', "copy the picture from this page into Paint")
+    assert not ag.opens_elsewhere('click @"Paint"', "draw a tree in the other tab")
+
+
+def test_a_word_on_the_way_is_no_claim_to_be_done():
+    assert ag.UNDER_WAY.search("I'm opening the list") and ag.UNDER_WAY.search("I'll read it next")
+    assert not ag.UNDER_WAY.search("The folder was made") and not ag.UNDER_WAY.search("I'm done") and not ag.UNDER_WAY.search("I've moved the files")
