@@ -336,6 +336,23 @@ IN_A_TAB = re.compile(r"\b(?:in|on|into|from|to) (?:the |this |that |my )?(?:oth
 THIS_ONE = re.compile(r"\b(?:this|these|the (?:current|open)) (?!is\b|was\b|week|month|year|morning|afternoon|evening|weekend|time)\w+", re.I)
 
 
+ASKS_PLAN = re.compile(r"(?:^|[,.;!]\s*|\b(?:and|then|please|to|me|you)\s+)plan (?:a|an|my|our|the|out|me|us|for)\b|"
+                       r"\b(?:make|create|suggest|give me|work out|put together|prepare|write|draw up)\b[^.?!]{0,40}\b(?:plan|itinerary|schedule|timetable)\b", re.I)
+CLOCK = re.compile(r"\b(?:[01]?\d|2[0-3])(?:[:.h][0-5]\d|\s?[ap]\.?m\b)", re.I)
+
+
+def plan_lacks(request: str, answer: str, notes: list[str]) -> str:
+    """What a plan the user asked for still needs before it can be called one; "" when it isn't asked or is complete."""
+    if not ASKS_PLAN.search(request or ""):
+        return ""
+    if not notes:
+        return ("a plan needs facts, and none were noted: for each stop open a page and note its opening hours on that day, "
+                "how long a visit takes and where it is")
+    if len(CLOCK.findall(answer or "")) < 3:
+        return "the plan has no times: give for every stop when to be there and when to leave, within its opening hours, in the answer"
+    return ""
+
+
 def needs_what_is_open(request: str) -> bool:
     return bool(IN_A_TAB.search(request or "") or THIS_ONE.search(request or ""))
 
@@ -646,6 +663,7 @@ class LiveAgent:
     _given: dict = {}  # page address -> (how far the model was given its text, that text)
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
+    _plan_said = 0  # how often a plan was sent back for what it lacks
     _spoken = ""  # what the model said in its last turn, when it called nothing
     _wrote_at = ""  # the page whose spreadsheet Skyhand typed into
     _filled: dict = {}  # what Skyhand typed into the cells of a spreadsheet
@@ -3146,6 +3164,7 @@ class LiveAgent:
         self._nudged = {}
         self._mine = set()
         self._notes = []
+        self._plan_said = 0
         self._unread = []
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
@@ -3257,7 +3276,9 @@ class LiveAgent:
         if fin.get("status") == "confirmed":
             self.stop_driving("finish: confirmed")
             return True
-        self.finish_rejections, self.outcome = 0, None  # it never claimed to be done
+        self.finish_rejections = 0  # it never claimed to be done
+        if "plan" not in str(fin.get("why")):
+            self.outcome = None
         return False
 
     def next_step_text(self) -> str:
@@ -3295,6 +3316,13 @@ class LiveAgent:
         screen = (self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
                   + "\n" + "\n".join(self.acted))
         missing = [v for v in values(answer + " " + summary) if not on_screen(v, request) and not on_screen(v, screen)]
+        lacks = plan_lacks(request, f"{answer} {summary}", self._notes)
+        if lacks and self._plan_said < 3:
+            self._plan_said += 1
+            self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [lacks], "p": None, "evidence": ""}
+            return {"ok": True, "status": "not_done", "why": lacks, "next": f"Not finished: {lacks}. Do that now, then call finish."}
+        if ASKS_PLAN.search(request):  # the times of a plan are worked out, they stand on no page
+            missing = [v for v in missing if not CLOCK.search(f"{answer} {summary}"[max(0, f"{answer} {summary}".find(v) - 1):][:len(v) + 5])]
         if ASKS_ANSWER.search(request) and not answer.strip():
             answer = summary
         if missing:

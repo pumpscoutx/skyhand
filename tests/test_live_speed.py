@@ -884,3 +884,11 @@ def test_this_note_is_the_one_on_screen():
     assert ag.opens_elsewhere('launch "Note"', "check this note and correct it") and ag.opens_elsewhere('launch "Notepad"', "check this note")
     assert not ag.opens_elsewhere('launch "Notepad"', "write this down in Notepad") and not ag.opens_elsewhere('launch "Mail"', "open mail")
     assert ag.needs_what_is_open("fix this sheet") and not ag.needs_what_is_open("what happens this week in town?")
+
+
+def test_a_plan_needs_facts_and_times():
+    ask = "plan a day in Oakham with two gardens"
+    assert "none were noted" in ag.plan_lacks(ask, "Go to the gardens", [])
+    assert "no times" in ag.plan_lacks(ask, "Go to the gardens", ["Rose Garden | 9:00-17:00"])
+    assert not ag.plan_lacks(ask, "10:00-11:30 Rose Garden, 12 pm Lake", ["Rose Garden | 9:00-17:00"])
+    assert not ag.plan_lacks("how much is the Basic plan?", "12", []) and not ag.plan_lacks("open the schedule", "", [])
