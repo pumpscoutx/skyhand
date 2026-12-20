@@ -15,6 +15,7 @@ import re
 import time
 from typing import Any, Callable
 
+HEARD_BOOST_S = 3.0  # after words are heard, watch the screen closely for this long
 IDLE_CLOSE_S = 120.0
 # Why a request ended for good: starting it up again would repeat what failed, or act against the user.
 FINAL_STOPS = ("the user took over", "you stopped it", "too many", "the finish check", "step or time budget",
@@ -95,6 +96,7 @@ class LiveEngine:
         from .live import open_live
 
         self.host, self.agent = await open_live(self.cfg, emit=self.emit, live=True, connect=False)
+        self._rest(not self.busy)
         # Reflexes work from here on; the model connects meanwhile (requests wait for it).
         self._connecting = asyncio.create_task(self.agent.start())
         prefetch = getattr(self.agent, "_prefetch_screen", None)
@@ -103,6 +105,12 @@ class LiveEngine:
         if self._idle is None or self._idle.done():
             self._idle = asyncio.create_task(self._close_when_idle())
         return self.host, self.agent
+
+    def _rest(self, on: bool) -> None:
+        """Between requests the screen is watched slowly; words being said speed it up before the request starts."""
+        capturer = getattr(self.host, "capturer", None)
+        if capturer is not None:
+            capturer.rest(on)
 
     async def _await_model(self):
         if self._connecting is None:
@@ -182,6 +190,9 @@ class LiveEngine:
         else:
             new = not self._last_words or na[:12] != nb[:12]
         self._last_words = text
+        capturer = getattr(self.host, "capturer", None)
+        if capturer is not None:
+            capturer.boost(HEARD_BOOST_S)
         if self.agent is None:
             asyncio.ensure_future(self._heard_after_open(text))
             return
@@ -231,6 +242,7 @@ class LiveEngine:
         hold["killswitch"] = host.killswitch
         self._hold = hold
         self.busy = True
+        self._rest(False)
         agent.agent_text = ""  # what the model was still saying about the last request
         auth = getattr(agent, "authorize", None)
         if auth:
@@ -431,6 +443,7 @@ class LiveEngine:
             _debug(request=text, ms=round((time.monotonic() - started) * 1000),
                    run_ms=round((time.monotonic() - _t_run) * 1000))
             self.busy = False
+            self._rest(True)
             hold.pop("typed", None)
             self._used = time.monotonic()
             self._last_words = ""

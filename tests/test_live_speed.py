@@ -310,3 +310,18 @@ def test_what_a_price_includes_is_not_an_error():
     assert not PAGE_PROBLEM.search("Prices include required taxes + fees for 1 adult.")
     for said in ("This field is required", "Email required", "Required field", "Required: name"):
         assert PAGE_PROBLEM.search(said) and ag.FAILURE.search(said), said
+
+
+def test_between_requests_the_screen_is_watched_slowly_and_at_once_again_when_needed():
+    from skyhand.capture.capturer import BOOST_FPS, REST_FPS, Capturer
+
+    c = Capturer(None, None, None, fps=10.0)
+    assert c.pace() == 10.0
+    c.rest(True)
+    assert c.pace() == REST_FPS
+    c.boost(5)  # words are heard
+    assert c.pace() == BOOST_FPS and c._wake.is_set()
+    c._boost_until = 0.0
+    c._wake.clear()
+    c.rest(False)  # a request
+    assert c.pace() == 10.0 and c._wake.is_set()

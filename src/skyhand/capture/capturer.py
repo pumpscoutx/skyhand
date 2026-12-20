@@ -15,6 +15,7 @@ from .ring import FrameRing
 
 BOOST_FPS = 10.0  # right after an action (a grab takes ~60 ms)
 BOOST_S = 1.5
+REST_FPS = 1.0  # nobody has asked for anything: a full-speed watch costs most of a processor core
 
 
 class Capturer:
@@ -99,6 +100,19 @@ class Capturer:
         self._boost_until = max(self._boost_until, time.monotonic() + seconds)
         self._wake.set()
 
+    _resting = False
+
+    def rest(self, on: bool) -> None:
+        """Between requests the screen is looked at once a second; a request looks again at once."""
+        self._resting = on
+        if not on:
+            self._wake.set()
+
+    def pace(self) -> float:
+        """Looks per second, right now."""
+        fps = REST_FPS if self._resting else self.fps
+        return max(fps, BOOST_FPS) if time.monotonic() < self._boost_until else fps
+
     def _run(self) -> None:
         while not self._stop.is_set():
             start = time.monotonic()
@@ -107,7 +121,7 @@ class Capturer:
             except Exception as exc:  # keep capturing; surface the last error
                 self.stats["errors"] += 1
                 self.last_error = str(exc)
-            fps = max(self.fps, BOOST_FPS) if time.monotonic() < self._boost_until else self.fps
+            fps = self.pace()
             elapsed = time.monotonic() - start
             self._wake.wait(max(0.0, 1.0 / max(fps, 0.1) - elapsed))
             self._wake.clear()
