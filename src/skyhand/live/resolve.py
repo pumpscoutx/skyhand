@@ -46,6 +46,7 @@ INTERACTIVE = TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "
 
 
 RECENT_S = 0.3  # a list read this long ago, with no input since, still shows the screen
+CHOOSE_S = 1.5  # a model picking from the list takes a second, or too long
 LIKE_IT_STILL_S = 0.25
 READABLE_ITEMS = 8  # fewer names than this: the app says little about its screen, so its picture is searched
 
@@ -420,8 +421,12 @@ class Resolver:
             options=options,
         )
         decide = asyncio.create_task(self.chooser.decide([q]))
+        end = time.perf_counter() + CHOOSE_S
         try:
             while not decide.done():
+                if time.perf_counter() > end:
+                    decide.cancel()
+                    return None
                 if self._aborting():
                     decide.cancel()
                     return None

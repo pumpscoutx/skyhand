@@ -207,6 +207,8 @@ DRAG_WAIT_S = 4.0  # a file list is slow to show that something has left it
 AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
+FREEHAND = re.compile(r"\b(pen|pencil|brush|free ?hand|marker|crayon|draw)\b", re.I)  # tools that stay taken up
+RELOAD_KEY = re.compile(r"^\s*press\s+(?:f5|(?:ctrl|cmd)\+r)\s*$", re.I)
 NOTE_LINE = re.compile(r'^\s*note\s+"?(.+?)"?\s*$', re.I | re.S)  # take down these facts from the page in front
 FILL_LINE = re.compile(r'^\s*fill\s+@?"?([A-Z]{1,2})(\d{1,6})"?\s*[:\s]\s*(.+)$', re.I | re.S)  # a table, from this cell on
 CELL_LABEL = re.compile(r"^AXCell '[A-Z]{1,2}\d{1,6}'$")
@@ -416,13 +418,11 @@ def has_consequence(request: str) -> bool:
     return bool((ORDERED if ASKS_ANSWER.search(request) else CONSEQUENCE).search(request))
 
 
-def next_year_note() -> str:
-    """The rule for dates, with this year's own example: on December 20, 2026 an early March is in 2027."""
-    import datetime
+def _days(request: str) -> str:
+    from .dates import named_days
 
-    d = datetime.date.today()
-    past = d - datetime.timedelta(days=30)
-    return f"{past:%B} {past.day} now means {past:%B} {past.day}, {past.year + 1}"
+    days = named_days(request)
+    return f"The days meant: {days}. " if days else ""
 
 
 def today() -> str:
@@ -1547,8 +1547,9 @@ class LiveAgent:
         loop = next((i for i, l in enumerate(lines) if UNTIL.match(l)), None)
         if loop is not None:
             return await self._until(lines, loop)
+        # (Where the site itself failed, loading it again is the cure, not leaving the task.)
         why_batch = harness.check_act_batch(
-            lines, scope=getattr(self, "scope", None), request=self.request or self.user_text,
+            [l for l in lines if not (self._stumbles and RELOAD_KEY.match(l))], scope=getattr(self, "scope", None), request=self.request or self.user_text,
             unsaved=getattr(self, "unsaved", False),
         )
         if why_batch:
@@ -1979,6 +1980,7 @@ class LiveAgent:
         picture = self.s.ring.newest() if hasattr(self.s, "ring") else None
         drew = any(re.match(r"\s*(draw|stroke|drag)\b", l, re.I) for l in lines)
         was = None  # the screen before a line whose outcome is read next
+        tool, stroked = None, False  # the drawing tool clicked last, and whether a shape was drawn with it
         typed_over = None  # the screen before words were typed into a box that suggests entries
         async with self.act_lock:
             for idx, line in enumerate(lines):
@@ -2044,7 +2046,7 @@ class LiveAgent:
                     target_label=self._last_found.label if verb == "click" and self._last_found else "",
                     unsaved=getattr(self, "unsaved", False),
                 )
-                if why_h:
+                if why_h and not (self._stumbles and RELOAD_KEY.match(resolved)):
                     return {"ok": False, "done": done, "error": why_h}
                 if verb == "type" and in_address_bar and not looks_like_address(resolved):
                     if not WEB_SEARCH.search(request or ""):
@@ -2168,6 +2170,14 @@ class LiveAgent:
                     selected = True
                 elif verb == "type":
                     editing = False
+                if verb == "click" and resolved:
+                    tool = None if self._last_found is None or FREEHAND.search(self._last_found.label) else resolved
+                elif verb == "stroke":
+                    if stroked and tool:  # many tools let go after one shape: taken up again for the next
+                        batch.insert(0, tool)
+                    stroked = True
+                if verb != "stroke":
+                    stroked = False
                 picking = verb == "click" and _is_pick_list(self._last_found)
                 option = picking and option_aimed_at(line, self._last_found.label)
                 if option:  # click @"Friday" landed on the Day dropdown: choose Friday in it
@@ -2860,7 +2870,7 @@ class LiveAgent:
                     + text)
         else:
             text = (
-                f"[Today is {today()}. A day named without its year is the next one to come: {next_year_note()}. Speak and answer in the language of the request, whatever language the pages are in.] "
+                f"[Today is {today()}. {_days(request)}Speak and answer in the language of the request, whatever language the pages are in.] "
                 "[New request — forget earlier tasks unless this message explicitly continues them. "
                 "Do not repeat or recap what you already finished; work on this only.]\n"
                 + text

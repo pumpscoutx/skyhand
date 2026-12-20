@@ -5,7 +5,7 @@ import threading
 import time
 from typing import Callable
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from ..clock import SessionClock
 from ..types import DisplayGeometry, Frame
@@ -51,6 +51,7 @@ class Capturer:
         self.stats = {"grabs": 0, "kept": 0, "errors": 0, "grab_ms": 0.0, "encode_ms": 0.0}
         self.last_error: str | None = None
 
+    _last: Image.Image | None = None  # the look before this one
     front = None  # optional: () -> (handle, title) of the window in front (act.focus.front_window)
 
     def capture_once(self) -> Frame | None:
@@ -64,6 +65,10 @@ class Capturer:
         t1 = time.monotonic()
         self.stats["grabs"] += 1
         self.stats["grab_ms"] = round((t1 - t0) * 1000, 1)
+        if self._last is None or self._last.size != img.size or self._last.mode != img.mode \
+                or ImageChops.difference(self._last, img).getbbox() is not None:
+            self.ring.still_since = t0
+        self.ring.looked_at, self._last = t0, img
         keep, changed, score = self.gate.check(img, t)
         if not keep:
             # The screen still matches the newest kept frame: record that so the

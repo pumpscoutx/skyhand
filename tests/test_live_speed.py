@@ -989,11 +989,60 @@ def test_a_button_that_is_only_a_picture_can_be_asked_for():
     assert [x.name for x in els if x.role == "button"] == ["unnamed button right of All done", "Save", "unnamed button below Save"]
 
 
-def test_a_date_without_a_year_is_the_next_one():
+def test_the_days_meant_are_worked_out():
     import datetime
 
-    past = datetime.date.today() - datetime.timedelta(days=30)
-    assert str(past.year + 1) in ag.next_year_note() and f"{past:%B}" in ag.next_year_note()
+    from skyhand.live.dates import named_days
+
+    now = datetime.date(2026, 12, 20)  # a Sunday
+    say = lambda t: named_days(t, now)  # noqa: E731
+    assert say("fly on March 12") == "March 12 = Friday, March 12, 2027" and say("on the 24th of December") == "24th of December = Thursday, December 24, 2026"
+    assert say("in March 2028") == "" and say("March 12, 2028") == "" and say("version 12 may fail") == ""
+    assert say("dinner next Friday") == "next Friday = Friday, December 25, 2026" and "Monday, December 21" in say("tomorrow")
+    assert "February 29, 2028" in say("Feb 29")
+
+
+def test_a_tool_that_lets_go_is_taken_up_again():
+    canvas = [item("AXButton", "Rectangle", y=10), item("AXButton", "Pencil", y=40)]
+    a, _ = session("draw two boxes", canvas, canvas, Judge())
+    a._square, acted = (0, 0, 1000), []
+    act = a.s.live_act
+
+    async def live_act(lines):
+        acted.append([l.split()[0] for l in lines])
+        return await act(lines)
+
+    a.s.live_act = live_act
+    asyncio.run(a._act(['click @"Rectangle"', "draw line 1 1 200 200", "draw line 300 300 500 500"]))
+    assert acted[-2:] == [["stroke"], ["click", "stroke"]]
+
+
+def test_the_pages_own_button_is_meant_not_the_browsers():
+    from skyhand.live.click_guard import match_ax_strict
+
+    bar = {"role": "AXTextField", "title": "Address and search bar", "x": 100, "y": 40, "w": 600, "h": 30}
+    page = {"role": "document", "title": "Trips", "x": 0, "y": 80, "w": 1200, "h": 600}
+    own, theirs = item("AXButton", "Reload", y=45), item("AXButton", "Reload", y=300)
+    assert match_ax_strict("Reload", [bar, page, own, theirs])[0] is theirs
+
+
+def test_an_unchanged_screen_is_not_read_again():
+    import time as _t
+
+    from skyhand.desktop import live
+
+    now = _t.monotonic()
+    host = types.SimpleNamespace(ring=types.SimpleNamespace(looked_at=now, still_since=now - 2), _elements=(now - 1, 0, [item("AXButton", "Save")]),
+                                 _read_done_t=now - 0.5, _input_t=now - 1.5)
+    same = lambda: live.WindowsLiveHost._same_screen(host)  # noqa: E731
+    assert same()
+    host.ring.still_since = now - 0.7  # it changed after the list was read
+    assert not same()
+    host.ring.still_since, host._input_t = now - 2, now - 0.2  # something was clicked since
+    assert not same()
+    host._input_t, host._read_done_t = now - 1.5, now - 0.95  # cheap to read: read it
+    assert not same()
+
 
 
 def test_the_screen_is_looked_at_before_it_is_done():

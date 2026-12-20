@@ -229,6 +229,11 @@ def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | No
     pool, _ = scoped_pool(target, candidates)
     same = exact_matches(target, pool)
     if len(same) > 1 and not (wants_close_control(target) or NEAR.search(target) or set(words(target)) & set(ORDINALS)):
+        bar, page = page_of(candidates)
+        if bar is not None and page is not None:  # the page's own "Reload", not the browser's beside the address
+            inside = [c for c in same if _centre(c)[1] >= page["y"]]
+            if len(inside) == 1 and all(c in inside or _centre(c)[1] <= bar["y"] + 2 * bar["h"] for c in same):
+                return inside[0], 1.2
         pair = field_or_button(same, wants_field) or an_option(target, pool)
         if pair is not None:
             return pair, 1.2

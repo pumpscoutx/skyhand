@@ -14,6 +14,9 @@ class FrameRing:
         self._lock = threading.Lock()
         self._seq = 0
         self.last_changed_t: float | None = None
+        # (time.monotonic) when the screen was last looked at, and since when every look has been the same to the pixel.
+        self.looked_at: float | None = None
+        self.still_since: float | None = None
 
     def push(self, frame: Frame, *, seq: int | None = None) -> Frame:
         with self._lock:

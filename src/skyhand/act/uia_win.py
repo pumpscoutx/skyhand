@@ -611,7 +611,11 @@ class _Reader:
             if _call(uia, UIA_ELEMENT_FROM_HANDLE, wintypes.HWND(hwnd), ctypes.byref(root),
                      argtypes=(wintypes.HWND, ctypes.POINTER(ctypes.c_void_p))) != 0 or not root:
                 return []
-            cond = self._visible_condition(uia)
+            if cls.value.startswith(("Chrome_WidgetWin", "Mozilla")):
+                cond = self._visible_condition(uia)  # a long page holds thousands of things out of view
+            else:  # elsewhere that filter costs more than it saves (what is out of view is left out below)
+                cond = ctypes.c_void_p()
+                _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE,
                         P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS, P_HELP, P_DESCRIPTION):

@@ -19,6 +19,10 @@ from typing import Any, Callable
 
 from ..act.focus import failed
 # The live resolver (live.resolve) matches "the Pricing link" with the Mac's role names.
+SLOW_READ_S = 0.12  # a list that took this long is not read again while the screen is the same...
+SAME_SCREEN_S = 2.0  # ...for this long at most
+LOOK_AGE_S = 0.2  # how old the last look at the screen may be for that
+
 AX_ROLES = {
     "button": "AXButton", "splitbutton": "AXMenuButton", "link": "AXLink", "textfield": "AXTextField",
     "combobox": "AXComboBox", "dropdown": "AXPopUpButton", "checkbox": "AXCheckBox", "radiobutton": "AXRadioButton",
@@ -252,6 +256,8 @@ class WindowsLiveHost:
         if fresh and max_age > 0 and self._elements and self._elements[0] >= self._input_t \
                 and time.monotonic() - self._read_done_t <= max_age:
             return self._elements[2]
+        if fresh and self._same_screen():
+            return self._elements[2]
         if (
             not fresh
             and self._elements
@@ -280,6 +286,19 @@ class WindowsLiveHost:
         rows = enrich_candidates(rows)
         self._elements, self._read_done_t = (t0, mark, rows), time.monotonic()
         return rows
+
+    def _same_screen(self) -> bool:
+        """Has nothing on screen changed, to the pixel, since the last list was read? Then reading it again gives the
+        same: in a file manager that takes half a second, and the checks around one step ask for it several times."""
+        looked, still = getattr(self.ring, "looked_at", None), getattr(self.ring, "still_since", None)
+        if not self._elements or looked is None or still is None:
+            return False
+        began, done, now = self._elements[0], self._read_done_t, time.monotonic()
+        if done - began < SLOW_READ_S or now - began > SAME_SCREEN_S or began < self._input_t:
+            return False  # cheap to read, too old, or something was typed or clicked since
+        from ..live.click_guard import page_is_in
+
+        return still <= began and looked > began and now - looked < LOOK_AGE_S and page_is_in(self._elements[2])
 
     async def clear_point(self, box, point) -> tuple[int, int] | str | None:
         """Just before a click: a place (frame pixels) where Windows says the click really lands on
