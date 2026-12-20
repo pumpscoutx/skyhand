@@ -905,3 +905,10 @@ def test_until_is_reached_only_when_the_picture_shows_it():
     a._reached, a.acted = reached, ['click @"Next" -> ok']
     res = asyncio.run(a.tool_finish(summary="The lake shows."))
     assert res["status"] == "not_done" and "not reached yet" in res["why"] and not a.finish_rejections
+
+
+def test_keys_that_move_nothing_ask_for_other_keys():
+    a, _ = session("play this game", LIST, LIST, Judge())
+    a._notes = []
+    res = asyncio.run(a._act(["press down", "press right"]))
+    assert "press another one (left, up)" in res["changed"] and not res.get("no_progress")

@@ -212,6 +212,7 @@ FILL_LINE = re.compile(r'^\s*fill\s+@?"?([A-Z]{1,2})(\d{1,6})"?\s*[:\s]\s*(.+)$'
 CELL_LABEL = re.compile(r"^AXCell '[A-Z]{1,2}\d{1,6}'$")
 SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re.I)  # the table just filled in, by this column
 DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
+PLAY_KEY = re.compile(r"^\s*press\s+(up|down|left|right)\s*$", re.I)  # the keys games and viewers are moved with
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
 NOTES_CHARS = 5000
 READ_IN_ACT_CHARS = 2500  # of each page read on the way, at least
@@ -1673,6 +1674,13 @@ class LiveAgent:
         self._reads: list[str] = []
         self._read_most = max(READ_IN_ACT_CHARS, WHOLE_LIST_CHARS // max(1, sum(bool(READ_LINE.match(l)) for l in lines)))
         res = await self._act_lines(lines, before=before)
+        keys = {m.group(1).lower() for l in lines if (m := PLAY_KEY.match(l))}
+        if keys and all(PLAY_KEY.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines) and res.get("ok"):
+            if str(res.get("changed", "")).startswith("Nothing"):  # a game or a viewer: another key may well do something
+                others = ", ".join(sorted({"up", "down", "left", "right"} - keys)) or "a few of them, one at a time"
+                res["changed"] = (f"Nothing moved: {', '.join(sorted(keys))} do nothing in this position. Don't start over: look at the "
+                                  f"newest frame and press another one ({others}), then go on.")
+            res.pop("no_progress", None)
         if self._notes:  # they stay in front of it until the task is done
             res["notes"] = "\n\n".join(self._notes)[-NOTES_CHARS:]
             if any(NOTE_LINE.match(l) for l in lines):
