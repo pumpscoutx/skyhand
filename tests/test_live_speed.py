@@ -654,6 +654,16 @@ def test_a_filled_table_is_sorted_with_its_formulas():
         return "fill: 2 rows (ok)", ""
 
     a._fill = fill
+    assert "still not in order" not in asyncio.run(a._sort('sort @"C1" ascending'))[1]  # 10, 18: in order already
+    lines.clear()
+    values = dict(zip(("C2", "C3"), ("18", "10")))
+
+    async def fill_and_show(line):
+        for e in els:
+            e["value"] = values.get(e["title"], e["value"])
+        return await fill(line)
+
+    a._fill = fill_and_show
     status, err = asyncio.run(a._sort('sort @"C1" descending'))
     assert lines == ['fill @"A2" Elmley | 9 | =B2*2\nOakham | 5 | =B3*2'] and not err and "sorted by C" in status
     a._filled = {}
@@ -828,3 +838,25 @@ def test_a_note_takes_down_only_what_the_page_says():
     res = asyncio.run(a._act(['note "people of each town"']))
     assert res["ok"] and "Oakham | 12,500" in res["notes"] and "12,500" in a.seen_text
     assert "Oakham" in asyncio.run(a._act(["wait 1"]))["notes"]  # they stay
+
+
+def test_a_sort_that_changed_nothing_says_so():
+    els = [{"role": "AXCell", "title": f"A{n}", "value": v} for n, v in enumerate(("Size", "5", "9", "7"), 1)]
+    a, _ = session("sort it", els, els, Judge())
+    a._filled = {"A1": "Size", "A2": "5", "A3": "9", "A4": "7"}
+    a._fill = lambda line: asyncio.sleep(0, ("fill: 3 rows (ok)", ""))
+    assert "still not in order" in asyncio.run(a._sort('sort @"A1"'))[1]
+
+
+def test_a_note_knows_what_was_noted_before():
+    from skyhand.live import notes
+
+    asked = []
+
+    class Model:
+        async def stream(self, messages, **_):
+            asked.append(messages[0].content)
+            yield "Oakham | 12"
+
+    asyncio.run(notes.take(Model(), "their people", "Oakham 12", "towns by size", "Oakham\nElmley"))
+    assert "towns by size" in asked[0] and "Elmley" in asked[0]

@@ -1689,6 +1689,7 @@ class LiveAgent:
                         + ". Open and read the page that has them, and copy them exactly. What can be worked out goes in as a formula.")
         if not unread:
             self._unread = []  # what was refused before has been put right
+        await self._page_in()  # (its tab may have come to the front only now)
         there, end = cells(await self._read_elements(fresh=True)), time.monotonic() + AFTER_LINE_WAIT_S
         while not there and time.monotonic() < end:  # the sheet has only just come to the front
             await asyncio.sleep(0.1)
@@ -1738,10 +1739,20 @@ class LiveAgent:
         if by not in cols or len(rows) < 2:
             return "", ("sort works on a table you filled in during this request, by one of its columns. For another table use "
                         "the app's own sorting (its Data menu, or a right click on the column)")
-        shown = {e["title"]: str(e.get("value") or "") for e in await self._read_elements(fresh=True) or []
-                 if e.get("role") == "AXCell" and e.get("title") in self._filled}
+        await self._page_in()
 
-        def figure(r: int) -> float | None:
+        async def on_sheet() -> dict[str, str]:
+            return {e["title"]: str(e.get("value") or "") for e in await self._read_elements(fresh=True) or []
+                    if e.get("role") == "AXCell" and e.get("title") in self._filled}
+
+        shown, end = await on_sheet(), time.monotonic() + AFTER_LINE_WAIT_S
+        while not any(shown.get(f"{by}{r}") for r in rows) and time.monotonic() < end:
+            await asyncio.sleep(0.1)
+            shown = await on_sheet()
+        if not any(shown.get(f"{by}{r}") for r in rows):
+            return "", f"not sorted: column {by} of your table can't be seen. Is the spreadsheet in front?"
+
+        def figure(r: int) -> float | None:  # (as `shown` has it now)
             text = re.sub(r"[\s,]", "", shown.get(f"{by}{r}", ""))
             return float(text) if re.fullmatch(r"-?\d+(?:\.\d+)?", text) else None
 
@@ -1760,6 +1771,11 @@ class LiveAgent:
         table = "\n".join(" | ".join(moved(self._filled.get(f"{c}{old}", ""), old, new) for c in cols)
                           for new, old in zip(rows, order))
         status, err = await self._fill(f'fill @"{cols[0]}{rows[0]}" {table}')
+        if not err and numbers:
+            shown = await on_sheet()
+            now = [figure(r) for r in rows]
+            if None not in now and now not in (sorted(now), sorted(now, reverse=True)):
+                return "", f"column {by} is still not in order: {now[:5]}... Sort it again"
         return status.replace("fill:", f"sorted by {by}:", 1), err
 
     async def _note(self, what: str, was: set[str] | None) -> str:
@@ -1775,7 +1791,7 @@ class LiveAgent:
         title = next((str(e.get("title")) for e in await self._read_elements(recent=True) or [] if e.get("role") == "document"
                       and e.get("title")), "this screen")
         try:
-            text, bad = await notes.take(provider, what, page) if provider is not None else ("", [])
+            text, bad = await notes.take(provider, what, page, self.request, "\n\n".join(self._notes)) if provider is not None else ("", [])
         except Exception as exc:
             self.metrics.errors.append(f"note: {exc}"[:200])
             text, bad = "", []
