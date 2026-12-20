@@ -302,3 +302,11 @@ def test_the_same_refused_step_over_and_over_ends_the_task():
         return last
     last = asyncio.run(go())
     assert n <= policy.FAILURES_TO_STOP + 4 and "No more tools" in last["error"]
+
+
+def test_what_a_price_includes_is_not_an_error():
+    from skyhand.live.policy import PAGE_PROBLEM
+
+    assert not PAGE_PROBLEM.search("Prices include required taxes + fees for 1 adult.")
+    for said in ("This field is required", "Email required", "Required field", "Required: name"):
+        assert PAGE_PROBLEM.search(said) and ag.FAILURE.search(said), said

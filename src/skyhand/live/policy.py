@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 # What the page says when something went wrong ("Please specify at least one recipient").
 PAGE_PROBLEM = re.compile(
-    r"\b(error|failed|invalid|required|please (?:specify|enter|select|fill|choose|provide|check)|"
+    r"\b(error|failed|invalid|(?:is|are|field) required|required(?=\s*(?:[.!:*)]|$|field|information))|please (?:specify|enter|select|fill|choose|provide|check)|"
     r"can'?t be (?:empty|blank)|must (?:be|have|contain)|not (?:valid|allowed|found|available)|"
     r"try again|declined|denied|missing|incorrect|too (?:short|long)|already (?:exists|taken))\b", re.I)
 

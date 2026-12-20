@@ -215,7 +215,7 @@ SUBMIT = re.compile(r"\b(book|submit|send|place order|order|pay|buy|confirm|save
                     r"check out|reserve|apply|post|publish|finish|complete)\b", re.I)
 SUCCESS = re.compile(r"\b(booked|confirmed|thank you|thanks|order placed|placed|success(?:ful(?:ly)?)?|submitted|"
                      r"received|saved|sent|reserved|registered|published|completed?)\b", re.I)
-FAILURE = re.compile(r"\b(error|failed|invalid|required|try again|not (?:available|valid)|declined|problem)\b", re.I)
+FAILURE = re.compile(r"\b(error|failed|invalid|(?:is|are|field) required|required(?=\s*(?:[.!:*)]|$|field|information))|try again|not (?:available|valid)|declined|problem)\b", re.I)
 RISKY_CLICK = re.compile(
     r"\b(book|submit|send|place order|order|pay|buy|purchase|confirm|save|sign up|register|checkout|check out|"
     r"reserve|apply|post|publish|finish|complete|delete|remove|discard|decline|reject|unsubscribe|cancel|"
