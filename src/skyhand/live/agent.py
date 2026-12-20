@@ -3432,13 +3432,15 @@ class LiveAgent:
         goal = ASKS_UNTIL.search(request)
         # An action was asked for (no question to answer): look whether the screen shows its result.
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
-                and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request):
+                and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
+                and not any(re.match(r"\s*(?:drag|fill|sort)\b", a) for a in self.acted):  # (those were checked as they were done)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
             if not await self._reached(f"this was done, as far as a screen can show it: {request_short(request)}"
-                                       + (" (every part that is named can be recognised in the drawing)" if drew else "")):
+                                       + (" (every part that is named can be recognised in the drawing)" if drew else
+                                          " (what a screen can't show, like the inside of a closed folder, counts as done)")):
                 self._looks += 1
                 why = "the picture of the screen doesn't show that it was done"
-                if self._looks > 2:  # looked at again and again: the user hears that it isn't sure
+                if self._looks > 1:  # looked at again and again: the user hears that it isn't sure
                     problems.append(why)
                 else:
                     self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
