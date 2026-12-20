@@ -3380,8 +3380,8 @@ class LiveAgent:
             # without a model call (~1 s saved, and no false "not done" on a plain confirmation).
             p = 1.0
             summary = f"{summary} (confirmed by the page's own confirmation)".strip()
-        elif not problems and self._seen_to_work(request, answer):
-            p = 1.0
+        elif not problems and (self._seen_to_work(request, answer) or ASKS_PLAN.search(request) and not has_consequence(request)):
+            p = 1.0  # (a plan: its facts were noted from pages and it has its times, see plan_lacks)
         elif not problems and self.decider is not None:
             if self.last_act_t is not None:  # judge a screenshot taken after the last action, not before it
                 await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
@@ -3426,6 +3426,12 @@ class LiveAgent:
             harness.note_confirmed(getattr(self, "scope", None))
         if status != "confirmed":
             self.finish_rejections = getattr(self, "finish_rejections", 0) + 1
+        provider = getattr(self.decider, "provider", None)
+        if status == "confirmed" and provider is not None and answer.strip():
+            from . import notes
+
+            if notes.other_language(request, answer):
+                answer = await notes.in_the_language_of(provider, request, answer)
         self.outcome = {"status": status, "summary": summary, "answer": answer, "problems": problems, "p": p,
                         "evidence": evidence[:2500]}
         self.trace.append({"t": round(self.s.clock.now(), 3), "finish": self.outcome})

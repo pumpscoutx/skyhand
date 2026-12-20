@@ -18,6 +18,29 @@ Page text:
 {text}"""
 
 
+def other_language(request: str, answer: str) -> bool:
+    """May the answer be in another language than the request? (Not one of its small words is in a long answer.)"""
+    small = {w for w in re.findall(r"[^\W\d_]+", request.casefold()) if len(w) <= 4}
+    said = re.findall(r"[^\W\d_]+", answer.casefold())
+    return len(said) >= 8 and len(small) >= 3 and not small & set(said)
+
+
+async def in_the_language_of(provider, request: str, answer: str) -> str:
+    """The answer in the language of the request, names and figures as they are."""
+    from ..types import Message
+
+    async def ask() -> str:
+        return "".join([d async for d in provider.stream([Message("user", "Give this answer in the language the request is written in. "
+            "Keep names, numbers and times exactly. If it is in that language already, repeat it as it is. Only the answer, nothing else.\n"
+            f"Request: {request[:400]}\nAnswer: {answer[:800]}")], max_tokens=400)])
+
+    try:
+        said = (await asyncio.wait_for(ask(), 4.0)).strip()
+    except Exception:
+        return answer
+    return said if said and set(figures(answer)) == set(figures(said)) else answer
+
+
 def figures(text: str) -> list[str]:
     return re.findall(r"\d+(?:[.,]\d+)*", text or "")
 

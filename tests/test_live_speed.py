@@ -912,3 +912,21 @@ def test_keys_that_move_nothing_ask_for_other_keys():
     a._notes = []
     res = asyncio.run(a._act(["press down", "press right"]))
     assert "press another one (left, up)" in res["changed"] and not res.get("no_progress")
+
+
+def test_the_answer_comes_in_the_language_of_the_request():
+    from skyhand.live import notes
+
+    ask = "plan a day in the town and tell me the plan"
+    assert notes.other_language(ask, "Inizia alle 10 al museo, prosegui al parco alle 12 e finisci al lago")
+    assert not notes.other_language(ask, "Start at the museum at 10, then the park at 12 and the lake") and not notes.other_language(ask, "Oakham, 34")
+
+    class Model:
+        def __init__(self, said):
+            self.said = said
+
+        async def stream(self, messages, **_):
+            yield self.said
+
+    go = lambda said: asyncio.run(notes.in_the_language_of(Model(said), ask, "Inizia alle 10"))  # noqa: E731
+    assert go("Start at 10") == "Start at 10" and go("Start at 11") == "Inizia alle 10"  # a changed figure is not taken
