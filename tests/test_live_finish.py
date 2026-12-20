@@ -355,7 +355,7 @@ def test_a_links_address_preview_is_not_its_page():
     reads, preview = [], item("AXStaticText", "https://example.com/story", y=700)
     page = [item("AXStaticText", "The whole story", y=90)]
 
-    async def read(fresh=False):
+    async def read(fresh=False, recent=False):
         reads.append(1)
         return [*LIST, preview] if len(reads) < 5 else page
 

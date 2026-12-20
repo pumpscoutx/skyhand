@@ -46,6 +46,7 @@ class WindowsLiveHost:
         self.agent = None
         self.capturer = self.executor = self.monitor = self.brain = None
         self.clock = self.ring = self.tasks = None
+        self._input_t = self._read_done_t = 0.0  # last input sent; last list read
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="live-uia")
         self._elements: tuple[float, Any, list[dict]] | None = None  # (read at, screen mark, elements)
         self.user_interrupts = 0
@@ -176,9 +177,9 @@ class WindowsLiveHost:
         if bad:
             raise RuntimeError(f"could not open {url}: {bad[-1][:160]}")
 
-    async def reveal(self, name: str) -> bool:
-        """Something with this name is there but scrolled out of view: bring it into view."""
-        return bool(await self._on_screen_thread("reveal", name, default=False))
+    async def reveal(self, name: str) -> str:
+        """A control that has this name or shows these words: brought into view, and what it is called."""
+        return str(await self._on_screen_thread("reveal", name, default="") or "")
 
     async def read_below(self, max_chars: int = 6000) -> str:
         """The text scrolled out of view in the window in front."""
@@ -217,7 +218,11 @@ class WindowsLiveHost:
             now = self.clock.now()
             timing = ActionTiming(0, len(self.brain.timings) + 1, cmd.raw, frame.t, now, now, now, now)
             before = len(self.brain.confirmed)
-            await self.brain._dispatch(cmd, timing, frame)  # records the timing itself
+            self._input_t = float("inf")  # whatever is read while it acts is not the screen after it
+            try:
+                await self.brain._dispatch(cmd, timing, frame)  # records the timing itself
+            finally:
+                self._input_t = time.monotonic()
             out.append(self.brain.confirmed[-1] if len(self.brain.confirmed) > before else f"{line} (ok)")
             if cmd.verb == "scroll" or (
                 cmd.verb == "press"
@@ -227,8 +232,9 @@ class WindowsLiveHost:
             frame = self.ring.newest() or frame
         return out
 
-    async def ax_query(self, *, fresh: bool = False) -> list[dict] | None:
-        """The elements of the window in front, in the newest frame's pixels (UI Automation)."""
+    async def ax_query(self, *, fresh: bool = False, max_age: float = 0.0) -> list[dict] | None:
+        """The elements of the window in front, in the newest frame's pixels (UI Automation). `fresh`
+        reads them now; with `max_age` a list read since the last input and no older than that will do."""
         if sys.platform != "win32":
             return None
         from ..act import uia_win
@@ -237,6 +243,9 @@ class WindowsLiveHost:
         if frame is None or frame.display is None:
             return None
         mark = getattr(self.ring, "last_changed_t", None)
+        if fresh and max_age > 0 and self._elements and self._elements[0] >= self._input_t \
+                and time.monotonic() - self._read_done_t <= max_age:
+            return self._elements[2]
         if (
             not fresh
             and self._elements
@@ -263,7 +272,7 @@ class WindowsLiveHost:
         from ..live.ax_enrich import enrich_candidates
 
         rows = enrich_candidates(rows)
-        self._elements = (t0, mark, rows)
+        self._elements, self._read_done_t = (t0, mark, rows), time.monotonic()
         return rows
 
     async def clear_point(self, box, point) -> tuple[int, int] | str | None:

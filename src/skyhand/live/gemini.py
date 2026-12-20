@@ -117,6 +117,10 @@ class GeminiLiveBackend:
     async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
         await self.session.send_tool_response([{"id": call_id, "name": name, "response": result}])
 
+    async def send_tool_results(self, results: list[tuple[str, str, dict]]) -> None:
+        """Several results in one message: the model answers them with one turn, not one each."""
+        await self.session.send_tool_response([{"id": i, "name": n, "response": r} for i, n, r in results])
+
     async def cancel_turn(self) -> None:
         if self.session is not None:
             await self.session.cancel()

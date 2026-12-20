@@ -66,7 +66,20 @@ EL_CACHED_CONTROL_TYPE, EL_CACHED_NAME, EL_CACHED_IS_ENABLED = 53, 55, 60
 EL_CACHED_IS_PASSWORD, EL_CACHED_ITEM_TYPE, EL_CACHED_IS_OFFSCREEN, EL_CACHED_RECT = 67, 69, 70, 75
 ARR_LENGTH, ARR_GET = 3, 4
 EL_GET_CURRENT_PATTERN_AS, SCROLL_ITEM_PATTERN = 14, 10017
+EL_FIND_FIRST, DOCUMENT, TEXT_PATTERN, TEXT_DOCUMENT_RANGE, RANGE_GET_TEXT = 5, 50030, 10014, 7, 12
+TEXT_RANGE_FROM_CHILD, RANGE_FIND_TEXT, RANGE_ENCLOSING_ELEMENT, RANGE_MOVE_ENDPOINT, RANGE_SCROLL_INTO_VIEW = 4, 8, 11, 15, 19
+UIA_CONTROL_VIEW_WALKER, WALKER_PARENT = 14, 3
+EL_CURRENT_CONTROL_TYPE, EL_CURRENT_NAME, EL_CURRENT_RECT = 21, 23, 43
+MAX_IN_BOX = 250
+MAX_MENTIONS = 15  # places on a page looked at for the words a button shows
+IID_TEXT = "{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}"
 IID_SCROLL_ITEM = "{b488300f-d015-4f19-9c29-bb595e3645ef}"
+
+
+def tidy_text(text: str) -> str:
+    """Page text without the marks that stand for pictures, and without empty lines."""
+    lines = (" ".join(l.replace("\ufffc", " ").split()) for l in text.replace("\r", "\n").split("\n"))
+    return "\n".join(l for l in lines if l)
 
 
 def plain_name(name: str) -> str:
@@ -345,8 +358,166 @@ class _Reader:
                 for o in (arr, req, cond, root):
                     _release(o)
 
+    def _page_ranges(self, hwnd: int | None = None):
+        """(text pattern, range of the whole text) of each page or document in front that offers its text."""
+        uia = self._uia()
+        ptr = ctypes.POINTER(ctypes.c_void_p)
+        for h in [hwnd] if hwnd else self._targets(self.user32.GetForegroundWindow()):
+            root, cond, doc, pat, rng = (ctypes.c_void_p() for _ in range(5))
+            try:
+                if _call(uia, UIA_ELEMENT_FROM_HANDLE, wintypes.HWND(h), ctypes.byref(root),
+                         argtypes=(wintypes.HWND, ptr)) != 0 or not root:
+                    continue
+                kind = VARIANT()
+                kind.vt, kind.p = 3, DOCUMENT  # VT_I4
+                if _call(uia, UIA_CREATE_PROPERTY_CONDITION, P_CTYPE, kind, ctypes.byref(cond),
+                         argtypes=(ctypes.c_int, VARIANT, ptr)) != 0 or not cond:
+                    continue
+                if _call(root, EL_FIND_FIRST, TREESCOPE_DESCENDANTS, cond, ctypes.byref(doc),
+                         argtypes=(ctypes.c_int, ctypes.c_void_p, ptr)) != 0 or not doc:
+                    continue
+                iid = GUID.parse(IID_TEXT)
+                if _call(doc, EL_GET_CURRENT_PATTERN_AS, TEXT_PATTERN, ctypes.byref(iid), ctypes.byref(pat),
+                         argtypes=(ctypes.c_int, ctypes.POINTER(GUID), ptr)) != 0 or not pat:
+                    continue
+                if _call(pat, TEXT_DOCUMENT_RANGE, ctypes.byref(rng), argtypes=(ptr,)) == 0 and rng:
+                    yield pat, rng
+            finally:
+                for o in (rng, pat, doc, cond, root):
+                    _release(o)
+
+    def _range_text(self, rng, max_chars: int) -> str:
+        text = ctypes.c_void_p()
+        if _call(rng, RANGE_GET_TEXT, max_chars, ctypes.byref(text),
+                 argtypes=(ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))) != 0 or not text:
+            return ""
+        try:
+            return ctypes.wstring_at(text.value)
+        finally:
+            self.oleaut.SysFreeString(text)
+
+    def page_text(self, max_chars: int = 30_000) -> str:
+        """All the text of the page or document in front, in reading order, in one call (about 40 ms on a
+        page whose elements take seconds to list). "" when the app offers no such text."""
+        try:
+            for _, rng in self._page_ranges():
+                text = tidy_text(self._range_text(rng, max_chars))
+                if text:
+                    return text
+        except OSError:  # the page was replaced meanwhile
+            pass
+        return ""
+
+    def shown_as(self, words: str, hwnd: int | None = None) -> str:
+        """The name of the one control that shows exactly these words, scrolled into view. What a button
+        shows and what it is called can differ; people, and the model, go by what it shows. "" when no
+        control shows them, or several do."""
+        want = plain_name(words)
+        if not want:
+            return ""
+        ptr = ctypes.POINTER(ctypes.c_void_p)
+        uia, hits = self._uia(), {}
+        self.oleaut.SysAllocString.restype = ctypes.c_void_p
+        self.oleaut.SysAllocString.argtypes = [ctypes.c_wchar_p]
+        walker, bstr = ctypes.c_void_p(), ctypes.c_void_p(self.oleaut.SysAllocString(words.strip()))
+        try:
+            _call(uia, UIA_CONTROL_VIEW_WALKER, ctypes.byref(walker), argtypes=(ptr,))
+            for pat, rest in self._page_ranges(hwnd):
+                for _ in range(MAX_MENTIONS):
+                    at = ctypes.c_void_p()
+                    if _call(rest, RANGE_FIND_TEXT, bstr, 0, 1, ctypes.byref(at),
+                             argtypes=(ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ptr)) != 0 or not at:
+                        break
+                    try:
+                        hits = self._controls_showing(walker, pat, at, want)
+                        if hits:
+                            break
+                        # look on from the end of this mention
+                        if _call(rest, RANGE_MOVE_ENDPOINT, 0, at, 1,
+                                 argtypes=(ctypes.c_int, ctypes.c_void_p, ctypes.c_int)) != 0:
+                            break
+                    finally:
+                        _release(at)
+                if hits:
+                    break
+        except OSError:  # the page was replaced meanwhile
+            return ""
+        finally:
+            self.oleaut.SysFreeString(bstr)
+            _release(walker)
+        return next(iter(hits.values())) if len(hits) == 1 else ""
+
+    def _controls_showing(self, walker, pat, at, want: str) -> dict[tuple, str]:
+        """{place: name} of the controls at this piece of text that show just these words. A browser may
+        place the text a few letters off, so the controls in the box around it are looked at too."""
+        ptr = ctypes.POINTER(ctypes.c_void_p)
+        el = ctypes.c_void_p()
+        _call(at, RANGE_ENCLOSING_ELEMENT, ctypes.byref(el), argtypes=(ptr,))
+        for _ in range(4):
+            if not el:
+                break
+            up = ctypes.c_void_p()
+            try:
+                actionable = self._int(el, EL_CURRENT_CONTROL_TYPE) in ACTIONABLE
+                found = self._showing(pat, el, want) if actionable else self._showing_inside(pat, el, want)
+                if found or actionable:
+                    return found
+                _call(walker, WALKER_PARENT, el, ctypes.byref(up), argtypes=(ctypes.c_void_p, ptr))
+            finally:
+                _release(el)
+            el = up
+        _release(el)
+        return {}
+
+    def _showing(self, pat, el, want: str) -> dict[tuple, str]:
+        own, r = ctypes.c_void_p(), wintypes.RECT()
+        try:
+            _call(pat, TEXT_RANGE_FROM_CHILD, el, ctypes.byref(own),
+                  argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)))
+            if not own or plain_name(self._range_text(own, 400)) != want:
+                return {}
+            if not self._scroll_to(el):
+                _call(own, RANGE_SCROLL_INTO_VIEW, 0, argtypes=(ctypes.c_int,))
+            _call(el, EL_CURRENT_RECT, ctypes.byref(r), argtypes=(ctypes.POINTER(wintypes.RECT),))
+            name = " ".join(self._bstr(el, EL_CURRENT_NAME).split())
+            return {(r.left, r.top, r.right, r.bottom): name} if name else {}
+        except OSError:  # no text of its own
+            return {}
+        finally:
+            _release(own)
+
+    def _showing_inside(self, pat, box, want: str) -> dict[tuple, str]:
+        uia, out = self._uia(), {}
+        ptr = ctypes.POINTER(ctypes.c_void_p)
+        cond, req, arr = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ptr,))
+            _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ptr,))
+            _call(req, CR_ADD_PROPERTY, P_CTYPE, argtypes=(ctypes.c_int,))
+            if _call(box, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
+                     argtypes=(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ptr)) != 0 or not arr:
+                return out
+            count = self._int(arr, ARR_LENGTH)
+            for i in range(count if count <= MAX_IN_BOX else 0):  # (more: that is the whole page, not a box)
+                el = ctypes.c_void_p()
+                if _call(arr, ARR_GET, i, ctypes.byref(el), argtypes=(ctypes.c_int, ptr)) != 0:
+                    continue
+                try:
+                    if self._int(el, EL_CACHED_CONTROL_TYPE) in ACTIONABLE:
+                        out.update(self._showing(pat, el, want))
+                finally:
+                    _release(el)
+            return out
+        finally:
+            for o in (arr, req, cond):
+                _release(o)
+
     def below(self, max_chars: int) -> str:
         """The text of what is scrolled out of view, in page order."""
+        with self._lock:
+            whole = self.page_text()
+        if whole:
+            return whole
         lines: list[str] = []
         size = [0]
 
@@ -360,35 +531,42 @@ class _Reader:
             self._offscreen(visit)
         return "\n".join(lines)[:max_chars]
 
-    def reveal(self, name: str) -> bool:
-        """Scroll the control with exactly this name into view, as its app does it. Controls come before
-        plain text of the same name."""
+    def _scroll_to(self, el) -> bool:
+        """Bring this element into view, as its app does it."""
+        pat, iid = ctypes.c_void_p(), GUID.parse(IID_SCROLL_ITEM)
+        if _call(el, EL_GET_CURRENT_PATTERN_AS, SCROLL_ITEM_PATTERN, ctypes.byref(iid), ctypes.byref(pat),
+                 argtypes=(ctypes.c_int, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p))) != 0 or not pat:
+            return False
+        try:
+            return _call(pat, 3) == 0
+        finally:
+            _release(pat)
+
+    def reveal(self, name: str) -> str:
+        """Scroll the control with exactly this name, or showing exactly these words, into view, as its app
+        does it; returns what it is called ("" when there is none). Controls come before plain text."""
         want = plain_name(name)
         if not want:
-            return False
+            return ""
+        with self._lock:
+            called = self.shown_as(name)
+        if called:
+            return called
         done = [False]
-
-        def scroll(el) -> bool:
-            pat, iid = ctypes.c_void_p(), GUID.parse(IID_SCROLL_ITEM)
-            if _call(el, EL_GET_CURRENT_PATTERN_AS, SCROLL_ITEM_PATTERN, ctypes.byref(iid), ctypes.byref(pat),
-                     argtypes=(ctypes.c_int, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p))) != 0 or not pat:
-                return False
-            try:
-                return _call(pat, 3) == 0
-            finally:
-                _release(pat)
 
         with self._lock:
             for actionable in (True, False):
                 def visit(el, ctype, shown) -> bool:
-                    if (ctype in ACTIONABLE) is actionable and plain_name(shown) == want:
-                        done[0] = scroll(el)
+                    name = plain_name(shown)
+                    if (ctype in ACTIONABLE) is actionable and (
+                            name == want or want.count(" ") >= 3 and name.startswith(want + " ")):
+                        done[0] = self._scroll_to(el)
                     return done[0]
 
                 self._offscreen(visit)
                 if done[0]:
-                    return True
-        return False
+                    return name
+        return ""
 
     def landing(self, rect, points) -> tuple[int | None, str]:
         """The first of `points` (screen pixels) where a click reaches the control at `rect`
@@ -632,10 +810,10 @@ def read_below(max_chars: int = 6000) -> str:
     return r.below(max_chars) if r else ""
 
 
-def reveal(name: str) -> bool:
-    """Scroll the control with this name into view; False when there is none."""
+def reveal(name: str) -> str:
+    """Scroll the control with this name into view; returns its own name, "" when there is none."""
     r = _the_reader()
-    return r.reveal(name) if r else False
+    return r.reveal(name) if r else ""
 
 
 def read_foreground() -> list[Element]:

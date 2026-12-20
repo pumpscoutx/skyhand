@@ -14,6 +14,7 @@ the screen; its function calls become Skyhand line commands.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import re
 import time
@@ -31,7 +32,7 @@ from .base import LiveBackend, LiveEvent, Usage
 from ..act.focus import failed
 from . import drawing, harness, places, policy, reflex, shortcuts
 from .perf import LivePerf, live_perf
-from .resolve import ADDRESS_BAR, TEXT_ROLES, Found, Resolver
+from .resolve import ADDRESS_BAR, RECENT_S, TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
@@ -45,6 +46,9 @@ Tools:
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
+  Send the whole plan, not one click: every call costs the user a second or two, a line costs almost nothing. Put every step you can foresee in one act(), up to 20 lines, also those on things that only appear after an earlier line (an option of the menu you open, a day in the calendar, its Done button, then Search): Skyhand waits for each to appear and checks it before it clicks. If a line can't be done, the rest is not run and you hear exactly where it stopped, so planning ahead is safe. Example, a new calendar entry: ['click @"New event"', 'type "Dentist"', 'click @"Start date"', 'click @"Next" until @"May 2027"', 'click @"4 May"', 'click @"Reminder"', 'click @"1 hour before"', 'click @"Save"'].
+  until repeats a click or scroll until something shows: click @"Next" until @"May 2027", scroll @"the page" 0 5 until @"Reviews". Use it instead of pressing again and again yourself.
+  Name a field by its name only, not by what it holds now (it changes). wait N ends as soon as something new shows; you rarely need it.
   When these lines complete the whole request, also pass done (one short sentence for the user, "Playing the first video") and expect (a few words that will be on screen once it worked, exactly as the page or app writes them: the title of the page that opens, the new item's name). Skyhand looks for them and ends the request at once, so no other call is needed. Always do this with the last step. Leave done out when steps remain, or when the user asked a question whose answer you haven't read yet.
   Popups: use the words on the popup (Accept, Cancel, ×). Social feeds: click @"Reply" with post context (e.g. @"Reply under this post" or @"Reply near [unique words from the post]") so Skyhand does not hit Share/Like. Icons: use the accessibility name (Reply, Share, Comment). Many similar items: "near …" or "second …". Skyhand targets leaf controls, not row centres.
   To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. In a chat: type into the message box the user is already in (click @"message field"); don't start a new conversation or change its settings unless they asked. When they say "type here" / "in this chat", click the focused multiline field (or type if it already has focus). To open a site: goto "https://its-address" (one step, from any app; you know the addresses of well-known sites). To open an installed app: launch "its name". The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page). Never type a product search or plain words into the address bar. After Skyhand opens a site or search URL for you, do not press ctrl+l or type the site's URL again—read() the page and work there.
@@ -159,6 +163,15 @@ class LiveMetrics:
 
 FINISH_THRESHOLD = 0.7
 CHANGE_WAIT_S = 0.12
+WAIT_LINE = re.compile(r"\s*wait\b\s*(\d+)?", re.I)
+NEW_WAIT_S, LOADING_WAIT_S = 1.2, 6.0  # for something new; while the screen itself says it is loading
+LOADING = re.compile(r"\b(loading|please wait|fetching|verifying|searching|caricamento|chargement|cargando|carregando|"
+                     r"wird geladen|laden)\b", re.I)
+# Controls made to be pressed again and again. Pressed again after its result was seen, it is meant.
+STEPPER = re.compile(r'^\s*click\s+@?"?(?:next|previous|prev|forward|back|more|(?:load|show|see) more|increase|decrease|'
+                     r"plus|minus|add one|up|down|zoom (?:in|out)|[+\-<>‹›«»])(?:\s+(?:month|page|week|day|year|slide|photo|button))?"
+                     r'"?\s*$', re.I)
+SEEN_FIRST_S = 0.35  # a call this soon after a result was made before the result was read
 REPEAT_GUARD_S = 10.0  # the same action batch again this soon after it worked: refused
 MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d+ (?:of|copies|times|items|pages?)|"
                             r"page\s+\d+|until|keep (?:going|scrolling|clicking|pressing))\b", re.I)  # repeats are asked for
@@ -177,7 +190,11 @@ BY_PLACE = re.compile(r"\b(?:top|first|second|third|last|next)\b", re.I)
 # The address a browser shows while the pointer rests on a link: it says the link is there, not that it opened.
 LINK_PREVIEW = re.compile(r"AXStaticText '(?:https?://\S+|(?:[\w-]+\.)+[a-z]{2,}/\S*)'$", re.I)
 FIELD_LINE = re.compile(r"AX(?:TextField|ComboBox|TextArea) ")
-AFTER_LINE_WAIT_S = 0.9
+SAME_MESSAGE_S = 0.12
+ANSWER_WAIT_S = 4.0  # the model answers a result in about 0.7 s; only a silence this long is one
+DRAG_WAIT_S = 1.5
+AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
+AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 20
 ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
@@ -230,9 +247,34 @@ def submit_matches_request(request: str, success: str) -> bool:
     return True
 
 
+# click @"Next" until @"March": the step, and what ends it
+UNTIL = re.compile(r'\s*((?:click|scroll)\s.+?)\s+until\s+@?"(.+?)"\s*$', re.I)
+UNTIL_TIMES = 15
+BARE_KEY = re.compile(r"\s*(?:(?:(?:ctrl|alt|shift|cmd|win)\+)+[a-z0-9]+|enter|tab|escape|esc)\s*$", re.I)
+
+
+def shows_words(goal: str, els: list[dict]) -> bool:
+    """Is this text on screen, word for word, as a name or part of one? (Not in the browser's own bars.)"""
+    from .click_guard import page_of
+    from .resolve import words
+
+    said = words(goal)
+    bar, page = page_of(els)
+    top = page["y"] if bar is not None and page is not None else None
+    for e in els:
+        if e.get("role") in ("document", "AXTab") or top is not None and e.get("y", 0) < top:
+            continue
+        n = words(str(e.get("title") or e.get("label") or ""))
+        if said and any(n[i:i + len(said)] == said for i in range(len(n) - len(said) + 1)):
+            return True
+    return False
+
+
 def inner_quotes(line: str) -> str:
     """click @"Say \\"hi\\" now": a name with quotes in it stays one name (names match by their words)."""
-    if re.match(r"\s*(?:click|double|move|scroll|drag)\b", line, re.I):
+    if BARE_KEY.match(line):
+        return "press " + line.strip()  # ctrl+a, enter: the word "press" forgotten
+    if re.match(r"\s*(?:click|double|move|scroll|drag)\b", line, re.I) and not UNTIL.match(line):
         line = line.replace('\\"', "'")
         m = re.match(r'(\s*(?:click|double|move)\s+@?")(.*)("\s*)$', line, re.I)
         if m:
@@ -431,7 +473,18 @@ def diff_box(prev: Image.Image | None, cur: Image.Image, threshold: int = 24) ->
     return frac, full
 
 
+CALLED_AT: contextvars.ContextVar[float] = contextvars.ContextVar("called_at", default=float("inf"))
+
+
 class LiveAgent:
+    _owed_t = 0.0  # when a result was sent that the model has not answered yet
+    _call_t = _said_t = 0.0  # the last tool call; the last thing the user said or typed
+    _calls: set = frozenset()
+    _held: list = []
+    _before_drag: list = []
+    _dragged: tuple | None = None  # what the last drag took hold of: its name and where it was
+    _looping = False  # inside "until": pressing the same again is the point
+    _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
     _patience = 0.0  # extra time a target may take to appear, after an earlier line of the same batch
 
@@ -464,6 +517,8 @@ class LiveAgent:
         self.trace: list[dict[str, Any]] = []
         self.metrics = LiveMetrics()
         self.refs: dict[str, Found] = {}
+        self._calls: set[asyncio.Task] = set()  # tool calls being carried out
+        self._held: list[tuple[str, str, dict]] = []  # results waiting to go out together
         self.tasks: set[asyncio.Task] = set()
         self.loops: list[asyncio.Task] = []
         self.audio_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=500)
@@ -655,8 +710,22 @@ class LiveAgent:
     async def _on_event(self, ev: LiveEvent) -> None:
         s = self.s
         self._last_event_t = s.clock.now()
+        if ev.kind == "transcript_in":
+            self._said_t = time.monotonic()
+        if ev.kind in ("tool_call", "transcript_out", "audio_out") or \
+                ev.kind == "turn_complete" and self._last_event_t - self._owed_t > SAME_MESSAGE_S:
+            self._owed_t = 0.0  # the model has answered the last result
         if ev.kind == "tool_call":
-            t = asyncio.create_task(self._tool(ev))
+            now = time.monotonic()
+            running = any(not t.done() for t in self._calls)
+            # Calls of one message arrive together; a later one was decided before the running one's result.
+            # (Unless the user said something meanwhile: then it answers them.)
+            early = running and now - self._call_t > SAME_MESSAGE_S and self._said_t < self._call_t
+            if not early:
+                self._call_t = now
+            t = asyncio.create_task(self._tool(ev, early=early))
+            self._calls.add(t)
+            t.add_done_callback(self._calls.discard)
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
         elif ev.kind == "transcript_in":
@@ -705,12 +774,17 @@ class LiveAgent:
             self.metrics.errors.append(ev.text[:200])
 
     # ------------------------------------------------------------------- tools
-    async def _tool(self, ev: LiveEvent) -> None:
+    async def _tool(self, ev: LiveEvent, early: bool = False) -> None:
+        if early and ev.name in ("act", "finish"):
+            await self._reply(ev, {"ok": False, "error": "Not done: this was sent before the result of the step before it "
+                                   "was there. That result comes with this answer: decide from it."})
+            return
         if not self.may_act and ev.name in ("act", "find", "task", "finish"):
             await self._reply(ev, {"ok": False, "error": "No request is active. Skyhand only acts when you ask."})
             return
         t0 = self.s.clock.now()
         self.last_tool_t = t0
+        CALLED_AT.set(t0)
         handler = {"act": self.tool_act, "find": self.tool_find, "check": self.tool_check, "say": self.tool_say,
                    "task": self.tool_task, "read": self.tool_read, "finish": self.tool_finish}.get(ev.name)
         scope = getattr(self, "scope", None)
@@ -737,8 +811,21 @@ class LiveAgent:
         await self._reply(ev, result)
 
     async def _reply(self, ev: LiveEvent, result: dict) -> None:
+        """Each result sent makes the model take a turn. While another call is still being carried out the
+        result waits for that one's, so there is one turn that knows everything, never two side by side."""
+        me = asyncio.current_task()
+        self._held = [*self._held, (ev.call_id, ev.name, result)]
+        if any(t is not me and not t.done() for t in self._calls):
+            return
+        held, self._held = self._held, []
         try:
-            await self.backend.send_tool_result(ev.call_id, ev.name, result)
+            together = getattr(self.backend, "send_tool_results", None)
+            if len(held) > 1 and together is not None:
+                await together(held)
+            else:
+                for one in held:
+                    await self.backend.send_tool_result(*one)
+            self._owed_t = self.s.clock.now()
         except Exception as exc:
             self.metrics.errors.append(f"tool reply: {exc}"[:200])
 
@@ -794,8 +881,14 @@ class LiveAgent:
                     wait_s=max(self._patience, self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s),
                     strict=strict,
                 )
-                if f is None and await self._reveal(desc):
+                if f is None and (called := await self._reveal(desc)):
+                    desc = called
                     f = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
+                if f is None:
+                    from .resolve import exact_matches
+
+                    if len(exact_matches(desc, await self._read_elements(recent=True) or [])) == 1:
+                        f = await self.resolver.find(desc, wait_s=0.0, strict=strict)  # it came just now
                 if f is None:
                     several = self._same_name(desc) if strict else ""
                     if several:
@@ -806,9 +899,9 @@ class LiveAgent:
                         return None, msg + f". On screen now: {near}. Use one of these exact names if it is what you mean."
                     if strict:
                         msg += " (or several things matched—be more specific, e.g. near a product name)"
-                    fields = self._fields()
-                    if fields:
-                        msg += f". Fields on screen: {fields}"
+                    there = self._controls()
+                    if there:
+                        msg += f". What can be clicked now: {there}"
                     return None, msg
                 if strict:
                     from .click_guard import validate_resolved_click
@@ -821,6 +914,12 @@ class LiveAgent:
                     why_v = validate_resolved_click(
                         desc, f, els or [], self.request or self.user_text,
                     )
+                    if why_v:  # the screen moved between the two looks: find it again, once
+                        again = await self.resolver.find(desc, wait_s=self.perf.click_wait_strict_s, strict=True)
+                        els = await self._read_elements(recent=True)
+                        if again is not None and not validate_resolved_click(
+                                desc, again, els or [], self.request or self.user_text):
+                            f, why_v = again, ""
                     if why_v:
                         return None, why_v
                 if verb0 in ("click", "double"):
@@ -869,13 +968,15 @@ class LiveAgent:
                 return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
 
-    async def _reveal(self, desc: str) -> bool:
-        """It isn't in view: if the window holds something of that name further down, scroll to it."""
+    async def _reveal(self, desc: str) -> str:
+        """Nothing in view has that name: if the window holds something further down that has it, or a control
+        that shows those words but is called something else, scroll to it. Returns what it is called."""
         reveal = getattr(self.s, "reveal", None)
-        if reveal is None or not await reveal(desc):
-            return False
+        called = await reveal(desc) if reveal is not None else ""
+        if not called:
+            return ""
         await asyncio.sleep(0.12)  # the scroll is drawn
-        return True
+        return called if isinstance(called, str) else desc
 
     async def _drawing_square(self) -> tuple[float, float, float]:
         """Where drawings go, the same for a whole request: later strokes fit the earlier ones."""
@@ -894,6 +995,14 @@ class LiveAgent:
                 desc, wait_s=max(self._patience, self.perf.click_wait_strict_s), strict=True)
             if f is None:
                 return None, f"could not find {desc or m.group(3)!r} on screen"
+            if not ends:
+                spot = await self._land(f.box, (f.x, f.y))
+                if isinstance(spot, str):
+                    return None, f"can't take hold of {desc or m.group(3)!r}: {spot}"
+                if spot is not None:
+                    f.x, f.y = spot
+                self._before_drag = await self._read_elements(recent=True) or []
+                self._dragged = (desc or re.sub(r"^\S+ ", "", f.label).strip("'"), f)
             ends += [f.x, f.y]
         if len(ends) != 4:
             return None, 'drag needs two things on screen: drag @"item" @"place"'
@@ -902,6 +1011,41 @@ class LiveAgent:
         drag = "drag " + " ".join(map(str, ends))
         self._let_press(drag)
         return drag, None
+
+    async def _drag_took(self) -> bool:
+        """Has the dragged thing left its place (or come to be somewhere else too, when it was copied)?
+        Then the list is waited for until it lies still, so the next drag finds things where they are."""
+        from .resolve import exact_matches
+
+        name, f = self._dragged
+        box = f.box or (f.x, f.y, 0, 0)
+
+        def there(c: dict) -> bool:
+            return abs(c["y"] + c["h"] / 2 - box[1] - box[3] / 2) <= 6 and c["x"] < box[0] + box[2] and box[0] < c["x"] + c["w"]
+
+        def elsewhere(els: list[dict]) -> int:
+            return sum(c.get("role") == f.role and not there(c) for c in exact_matches(name, els))
+
+        others, gone = elsewhere(self._before_drag), 0
+        end = time.monotonic() + DRAG_WAIT_S
+        while True:
+            els = await self._read_elements(fresh=True)
+            if not els:
+                return True  # nothing to check against
+            # (Twice in a row: a list that is being redrawn is empty for a moment.)
+            gone = gone + 1 if not any(there(c) for c in exact_matches(name, els)) or elsewhere(els) > others else 0
+            if gone >= 2:
+                break
+            if time.monotonic() >= end:
+                return False
+            await asyncio.sleep(0.06)
+        for _ in range(6):
+            now = [(c.get("title"), c["x"], c["y"]) for c in els or [] if "x" in c]
+            await asyncio.sleep(0.06)
+            els = await self._read_elements(fresh=True)
+            if now == [(c.get("title"), c["x"], c["y"]) for c in els or [] if "x" in c]:
+                break
+        return True
 
     def _let_press(self, line: str) -> None:
         """This exact drag was worked out by Skyhand (a stroke on a free part of a canvas, or one named
@@ -915,10 +1059,26 @@ class LiveAgent:
         cache = getattr(self, "_screen_cache", None)
         names = list(dict.fromkeys(str(e.get("title") or e.get("label") or "").strip() for e in (cache[1] if cache else []) or []))
         want = set(re.findall(r"\w{3,}", desc.lower()))
-        near = [n for n in names if n and len(n) <= 140 and (
-            want & set(re.findall(r"\w{3,}", n.lower()))
-            or difflib.SequenceMatcher(None, desc.lower(), n.lower()).ratio() > 0.6)]
-        return ", ".join(f'"{n}"' for n in near[:6])
+        near = []
+        for n in names:
+            if n and len(n) <= 140:
+                shared = len(want & set(re.findall(r"\w{3,}", n.lower())))
+                alike = difflib.SequenceMatcher(None, desc.lower(), n.lower()).ratio()
+                if shared or alike > 0.6:
+                    near.append((-shared, -alike, n))
+        return ", ".join(f'"{n}"' for *_, n in sorted(near)[:8])
+
+    def _controls(self) -> str:
+        """What can be clicked in the page or app in front, by name: nothing there is like what was asked."""
+        from .click_guard import page_of
+        from .click_target import BUTTON_ROLES
+
+        els = (getattr(self, "_screen_cache", None) or (0, []))[1] or []
+        bar, page = page_of(els)
+        top = page["y"] if bar is not None and page is not None else -1
+        names = dict.fromkeys(str(e.get("title") or "").strip() for e in els
+                              if e.get("role") in BUTTON_ROLES | TEXT_ROLES and e.get("y", 0) >= top)
+        return ", ".join(f'"{n}"' for n in [n for n in names if n and len(n) <= 60][:30])
 
     def _same_name(self, desc: str) -> str:
         """Several controls with that very name: each with a ref and what tells it apart, to choose from."""
@@ -937,12 +1097,6 @@ class LiveAgent:
             rows.append(f"@{ref} ({kind} at {c['x']},{c['y']}" + (f", holds {c['value']!r}" if c.get("value") else "")
                         + (f", beside {beside[0]!r}" if beside else "") + ")")
         return f"{len(same)} things are called {desc!r}: " + "; ".join(rows) + ". Nothing was clicked: use the ref of the one you mean, e.g. click " + rows[0].split(" ")[0]
-
-    def _fields(self) -> str:
-        """The fields on screen by name, for a try that guessed at one."""
-        els = (getattr(self, "_screen_cache", None) or (0, []))[1] or []
-        names = dict.fromkeys(str(e.get("title") or "").strip() for e in els if e.get("role") in ("AXTextField", "AXComboBox", "AXTextArea"))
-        return ", ".join(f'"{n}"' for n in list(names)[:8] if n)
 
     async def _picture_changed(self, before, found=None) -> bool:
         """Did the picture change although no text did? Canvases, games and highlighted buttons list
@@ -973,7 +1127,17 @@ class LiveAgent:
     async def tool_act(self, lines: list[str] | str = (), done: str = "", expect: str = "") -> dict:
         """The actions, and when the model says they complete the request, the end of it: what it said
         would be on screen is looked for here, which takes milliseconds instead of another turn."""
-        res = await self._do_act(lines)
+        first = next((l.strip() for l in (lines.splitlines() if isinstance(lines, str) else lines or ()) if l.strip()), "")
+        if first and self._running == first:  # sent again before the answer came: once is enough
+            return {"ok": False, "error": "this is being carried out right now: wait for its result"}
+        mine = self._running is None
+        if mine:
+            self._running = first
+        try:
+            res = await self._do_act(lines)
+        finally:
+            if mine:
+                self._running = None
         done, expect = str(done or "").strip(), str(expect or "").strip()
         if not done or not res.get("ok") or res.get("finished"):
             return res
@@ -1024,6 +1188,9 @@ class LiveAgent:
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
             return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most {MAX_LINES}. "
                                           "Nothing was done: split it into smaller batches."}
+        loop = next((i for i, l in enumerate(lines) if UNTIL.match(l)), None)
+        if loop is not None:
+            return await self._until(lines, loop)
         why_batch = harness.check_act_batch(
             lines, scope=getattr(self, "scope", None), request=self.request or self.user_text,
             unsaved=getattr(self, "unsaved", False),
@@ -1046,6 +1213,8 @@ class LiveAgent:
         if getattr(self, "_shortcut_busy", False):
             return {"ok": False, "error": "Skyhand is doing this request directly right now (it takes about a second): "
                     "wait for its note, then carry on from what it says."}
+        if all(WAIT_LINE.match(l) for l in lines):
+            return await self._wait_for_new(sum(int(WAIT_LINE.match(l).group(1) or 1000) for l in lines) / 1000)
         failures = getattr(self, "failures", None) or policy.FailureLog()
         self.failures = failures
         key = policy.batch_key(lines)
@@ -1054,8 +1223,18 @@ class LiveAgent:
         screen = policy.screen_key(before)
         why = failures.blocked(key, screen)
         if why:
+            # Asked for again and again, it would go on like this until the time is up.
+            failures.in_a_row += 1
+            if failures.in_a_row >= policy.FAILURES_TO_STOP + 2:
+                self.stop_driving("the same refused step over and over")
+                self.authorize(False)
+                await self.s.emit("note", text="Stopped: I kept getting stuck on the same step.")
+                return {"ok": False, "error": "Stopped: the same step failed again and again. No more tools: tell the user "
+                        "in one sentence what is in the way."}
+            there = self._controls()
             return {"ok": False, "error": f"this failed {policy.REPEAT_FAILURES} times on this same screen ({why[:160]}). "
-                    "Don't repeat it: look at what the page says and try a different way."}
+                    "Don't repeat it: look at what the page says and try a different way."
+                    + (f" What can be clicked now: {there}" if there else "")}
         res = await self._act(lines, before=before)
         no_progress = bool(res.pop("no_progress", False))
         if res.get("fatal"):
@@ -1081,6 +1260,88 @@ class LiveAgent:
                 await self.s.emit("note", text="Stopped: several actions in a row didn't work.")
         return res
 
+    async def _press_again(self, step: str) -> dict:
+        """One more of the same click or scroll, found afresh, and only as long as its effect takes."""
+        before = await self._snapshot(recent=True)
+        line, err = await self._resolve_line(step)
+        if err:
+            return {"ok": False, "error": err}
+        async with self.act_lock:
+            out = await self.s.live_act([line])
+        status = out[-1] if out else "no result"
+        if failed(status):
+            return {"ok": False, "error": status}
+        self.acted.append(f"{step} -> {status}"[:200])
+        self.last_act_t = self.s.clock.now()
+        end = time.monotonic() + self.perf.click_change_wait_s
+        after = await self._snapshot(fresh=True)
+        while after == before and time.monotonic() < end:
+            await asyncio.sleep(0.03)
+            after = await self._snapshot(fresh=True)
+        return {"ok": True, "changed": "Nothing on screen changed." if after == before else "It changed."}
+
+    async def _until(self, lines: list[str], i: int) -> dict:
+        """The lines before, the repeated step until its goal shows, then the lines after."""
+        step, goal = UNTIL.match(lines[i]).groups()
+        done: list[str] = []
+        if i:
+            res = await self._do_act(lines[:i])
+            done += res.get("done") or []
+            if not res.get("ok"):
+                return {**res, "done": done}
+        shown, times = False, 0
+        while True:
+            end = time.monotonic() + (AFTER_LINE_STILL_S if i or times else 0.0)
+            while True:  # what the last press brought up may still be drawing
+                shown = shows_words(goal, await self._read_elements(recent=True) or [])
+                if shown or time.monotonic() >= end:
+                    break
+                await asyncio.sleep(0.05)
+                await self._read_elements(fresh=True)
+            if shown or times >= UNTIL_TIMES:
+                break
+            self._looping = True
+            try:  # the first time with every check; after that it is the same press again
+                res = await (self._press_again(step) if times else self._do_act([step]))
+            finally:
+                self._looping = False
+            if not res.get("ok") or str(res.get("changed", "")).startswith("Nothing"):
+                return {**res, "ok": False, "done": done,
+                        "error": f"after {times} times {step!r} {goal!r} doesn't show, and it can't go further: "
+                                 f"{res.get('error') or 'nothing changes any more'}"}
+            times += 1
+        done.append(f"{step} until {goal!r} ({times} times, {'it shows' if shown else 'it does not show'})")
+        if not shown:
+            return {"ok": False, "done": done, "error": f"{goal!r} doesn't show after {times} times {step!r}: is it spelled "
+                    "as the screen writes it?"}
+        if i + 1 == len(lines):
+            return {"ok": True, "done": done, "changed": f"{goal!r} shows now.",
+                    "screen": await self._screen_context(SCREEN_IN_RESULT)}
+        res = await self._do_act(lines[i + 1:])
+        return {**res, "done": done + (res.get("done") or [])}
+
+    async def _wait_for_new(self, most_s: float) -> dict:
+        """Wait for the screen to show something new, no longer: the result says what came."""
+        t0 = time.monotonic()
+        before = after = await self._snapshot(recent=True)
+        if before is None:
+            await asyncio.sleep(min(most_s, NEW_WAIT_S))
+            return {"ok": True, "changed": "Waited."}
+        while after is None or all(LINK_PREVIEW.match(l) for l in after ^ before):
+            loading = any(LOADING.search(l) for l in after or ())
+            if time.monotonic() - t0 >= min(most_s, LOADING_WAIT_S if loading else NEW_WAIT_S):
+                break
+            await asyncio.sleep(0.08)
+            after = await self._snapshot(fresh=True)
+        took = f"after {time.monotonic() - t0:.1f} s"
+        if after == before:
+            return {"ok": True, "changed": f"Nothing new {took}: the page is not loading, so act on what is there."}
+        self._after = after = await self._page_in() or after
+        self.seen_text = (getattr(self, "seen_text", "") + "\n" + "\n".join(sorted(after - before)))[-200_000:]
+        self._screen_text_cache = None
+        return {"ok": True, "changed": f"{self._describe_change(before, after)} ({took})",
+                "screen": await self._screen_context(SCREEN_IN_RESULT)}
+
     async def _act(self, lines: list[str], *, before: set[str] | None = None) -> dict:
         done: list[str] = []
         typed: list[tuple] = []  # (field, text) typed in this batch since its last submit
@@ -1096,8 +1357,8 @@ class LiveAgent:
         same_batch = bool(last) and (
             last[0] == lines or policy.batch_key(last[0]) == policy.batch_key(lines)
         )
-        if (same_batch and now - last[1] < REPEAT_GUARD_S
-                and not all(re.match(r"\s*wait\b", l, re.I) for l in lines)  # waiting again is no mistake
+        if (same_batch and not self._looping and now - last[1] < REPEAT_GUARD_S
+                and not (last[2] and all(STEPPER.match(l) for l in lines) and CALLED_AT.get() - last[1] > SEEN_FIRST_S)
                 and not MORE_THAN_ONCE.search(self.request or self.user_text)):
             previous_worked = bool(last[2])
             same_screen = (getattr(self, "_last_batch_screen", None) is None
@@ -1123,6 +1384,7 @@ class LiveAgent:
                     await asyncio.sleep(self.perf.scroll_settle_s)
                 # A line before this one may still be bringing up what this one needs (a list, a new folder).
                 self._patience = AFTER_LINE_WAIT_S if idx else 0.0
+                self.resolver.still_s = AFTER_LINE_STILL_S if idx else None
                 text_next = idx + 1 < len(lines) and lines[idx + 1].lstrip().lower().startswith("type")
                 self.resolver.wants_field = True if text_next else None
                 resolved, err = await self._resolve_line(line.strip())
@@ -1154,6 +1416,14 @@ class LiveAgent:
                                 "e.g. example.com needs its dot). Typed into the address bar it becomes a web search. "
                                 "Use read() and click @\"Search\" or @\"search field\" on the page, then type there."}
                 request = self.request or self.user_text
+                if verb == "type" and not in_address_bar and not picking and field_at is None \
+                        and self._focus_field is None:
+                    # The field that has the keyboard now, whoever put it there.
+                    has_it = next((e for e in await self._read_elements(recent=True) or [] if e.get("focused")
+                                   and e.get("role") in TEXT_ROLES and not ADDRESS_BAR.search(str(e.get("title") or ""))), None)
+                    if has_it is not None and not _is_pick_list(has := self.resolver._found(
+                            has_it, "ax", self.s.clock.now(), 0.95, str(has_it.get("title") or ""))):
+                        field_at = self._focus_field = has
                 if verb == "type" and not in_address_bar and not picking and field_at is None \
                         and self._focus_field is None:
                     from .click_target import match_message_field, wants_type_in_place
@@ -1237,17 +1507,29 @@ class LiveAgent:
                 # A full per-click verify (with polling) costs up to still_give_up_s: keep it
                 # for one-click batches and the final click, and only glance at clicks in the
                 # middle of a batch (their following steps will reveal a miss).
-                click_before = await self._snapshot(fresh=True) \
+                click_before = await self._snapshot(recent=True) \
                     if click_found is not None and deep_verify else None
                 perf = getattr(self, "perf", None)
                 if verb in ("click", "double", "scroll", "goto", "drag"):
-                    effect_wait_s = max(effect_wait_s, float(getattr(perf, "click_change_wait_s", 0.18)))
+                    effect_wait_s = max(effect_wait_s, float(getattr(perf, "click_change_wait_s", 0.9)))
                 elif verb in ("type", "press"):
                     effect_wait_s = max(effect_wait_s, float(getattr(perf, "change_wait_s", 0.08)))
                 opener = getattr(self.s, "open_url", None) if verb == "goto" else None
                 out = [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
                 status = out[-1] if out else "no result"
                 status_ok = not failed(status)
+                if verb == "drag" and status_ok and self._dragged and REF.search(line):
+                    took = await self._drag_took()
+                    if not took:  # it is still where it was, so once more does no harm
+                        again, err2 = await self._resolve_drag(line.strip())
+                        if again and not err2:
+                            out = await self.s.live_act([again])
+                            status = out[-1] if out else status
+                            took = not failed(status) and await self._drag_took()
+                    if not took:
+                        done.append(status)
+                        return {"ok": False, "done": done, "error": f"{self._dragged[0]!r} is still where it was: the drag "
+                                "didn't move it. Try another way (cut and paste, or its menu)."}
                 if verb == "click" and click_found is not None and status_ok and deep_verify:
                     miss = await self._verify_click(click_found, click_before if click_before is not None else before)
                     if miss:
@@ -1378,6 +1660,11 @@ class LiveAgent:
             screen_body = await self._screen_context(SCREEN_IN_RESULT)
             if screen_body:
                 res["screen"] = screen_body
+                if ASKS_ANSWER.search(self.request or self.user_text) and _address(after or set()):
+                    # A question, on a web page: all of it at once, rather than a turn spent on read().
+                    rest = await self._rest_of_page(screen_body)
+                    if rest:
+                        res["further_down"] = rest
                 request = self.request or self.user_text
                 if (request and not self.failures.counts and not DOWNLOAD.search(request)
                         and not ASKS_ANSWER.search(request)
@@ -1400,7 +1687,7 @@ class LiveAgent:
         if query is None or not hasattr(self.s, "live_act"):
             return ""
         try:
-            els = await query()
+            els = await self._read_elements(recent=True)
         except Exception:
             return ""
         if not els:
@@ -1427,13 +1714,20 @@ class LiveAgent:
         except Exception:
             return time.monotonic()
 
-    async def _read_elements(self, *, fresh: bool = False) -> list[dict] | None:
-        """Read the current AX elements; fresh bypasses the host's short frame-mark cache."""
+    async def _read_elements(self, *, fresh: bool = False, recent: bool = False) -> list[dict] | None:
+        """Read the current AX elements; fresh bypasses the host's short frame-mark cache. `recent`: a
+        list read since the last input, a moment ago, will do (the checks before one click need one look)."""
         query = getattr(self.resolver, "ax_query", None)
         if query is None:
             return None
         try:
-            if fresh:
+            if recent:
+                fresh = True
+                try:
+                    els = await query(fresh=True, max_age=RECENT_S)
+                except TypeError:
+                    els = await self._read_elements(fresh=True)
+            elif fresh:
                 try:
                     els = await query(fresh=True)
                 except TypeError:
@@ -1454,8 +1748,8 @@ class LiveAgent:
         return {f"{e.get('role', '')} '{e.get('title') or e.get('label') or ''}'"
                 + (f" = '{e['value']}'" if e.get("value") else "") for e in els}
 
-    async def _snapshot(self, *, fresh: bool = False) -> set[str] | None:
-        return self._snap_of(await self._read_elements(fresh=fresh))
+    async def _snapshot(self, *, fresh: bool = False, recent: bool = False) -> set[str] | None:
+        return self._snap_of(await self._read_elements(fresh=fresh, recent=recent))
 
     async def _page_in(self, els: list[dict] | None = None) -> set[str] | None:
         """A page that is still opening lists only the browser's own buttons: wait for its content rather
@@ -1463,7 +1757,7 @@ class LiveAgent:
         from .click_guard import page_is_in
 
         if els is None:
-            els = await self._read_elements(fresh=True)
+            els = await self._read_elements(recent=True)
         end = time.monotonic() + OPENING_WAIT_S
         while els and not page_is_in(els):
             now = self._snap_of(els)
@@ -1487,7 +1781,8 @@ class LiveAgent:
         poll = float(getattr(perf, "change_poll_s", 0.025))
         # Fresh reads are essential: the host's frame-mark cache can otherwise show the pre-action
         # tree for up to ~0.65 s, hiding a real change and inviting a duplicate click.
-        after = self._snap_of(await self._read_elements(fresh=True))
+        # (What the click's own check read a moment ago was read after the click: it counts.)
+        after = self._snap_of(await self._read_elements(recent=True))
         start, on_link = time.monotonic(), any(LINK_PREVIEW.match(l) for l in before)
 
         def waiting() -> bool:
@@ -1602,12 +1897,20 @@ class LiveAgent:
         self._screen_text_cache = (now, out)
         res = {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
         if below:
-            more = getattr(getattr(self, "s", None), "read_below", None)
-            text = await more(BELOW_MAX_CHARS) if more is not None else ""
+            text = await self._rest_of_page(out)
             if text:
-                self.seen_text = (self.seen_text + "\n" + text)[-200_000:]
                 res["further_down"] = text
         return res
+
+    async def _rest_of_page(self, shown: str) -> str:
+        """The page's text beyond what `shown` says already."""
+        more = getattr(getattr(self, "s", None), "read_below", None)
+        text = await more(BELOW_MAX_CHARS) if more is not None else ""
+        if not text:
+            return ""
+        self.seen_text = (getattr(self, "seen_text", "") + "\n" + text)[-200_000:]
+        have = set(shown.splitlines())
+        return "\n".join(l for l in text.splitlines() if l not in have)[:BELOW_MAX_CHARS]
 
     async def _preview_pointer(self, found: Found) -> float:
         """Skyhand's on-screen cursor sets off for the target. Returns the seconds until it is there."""
@@ -2213,6 +2516,7 @@ class LiveAgent:
         self.drive_stopped = ""
         self._turn_ended = False
         self._drive_t0 = self.s.clock.now()
+        self._said_t = time.monotonic()
         self._last_instruction_t = self.s.clock.now()
         self._follow_addendum = addendum
         self.acted = self.acted[-ACTED_KEEP:]
@@ -2240,6 +2544,8 @@ class LiveAgent:
             quiet_need = self.perf.drive_quiet_s + (0.35 if self.drive_steps > 12 else 0.0)
             if now - max(self._last_event_t, self.last_tool_t) < quiet_need:
                 continue
+            if self._owed_t and now - self._owed_t < ANSWER_WAIT_S:
+                continue  # it is answering the last result: a nudge now would start a second turn beside it
             if now - self._last_instruction_t < self.perf.drive_after_instruction_s:
                 continue
             if self.outcome and self.outcome["status"] == "confirmed":

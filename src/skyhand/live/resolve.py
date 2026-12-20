@@ -45,6 +45,10 @@ STOP = {"the", "a", "an", "on", "in", "of", "to", "at", "for", "please", "that",
 INTERACTIVE = TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "AXDisclosureTriangle", "AXImage", "AXStaticText"}
 
 
+RECENT_S = 0.3  # a list read this long ago, with no input since, still shows the screen
+READABLE_ITEMS = 8  # fewer names than this: the app says little about its screen, so its picture is searched
+
+
 def words(text: str) -> list[str]:
     out = []
     for w in re.findall(r"[^\W_]+", text.lower()):  # in any alphabet
@@ -106,16 +110,22 @@ def exact_matches(target: str, candidates: list[dict]) -> list[dict]:
         hits = [c for c in live if want in {plain(c.get(k)) for k in ("title", "label", "placeholder")}
                 and (roles is None or c.get("role") in roles)]
         controls = [c for c in hits if c.get("role") in INTERACTIVE and c.get("role") != "AXStaticText"]
-        out: list[dict] = []
-        for c in sorted(controls or hits, key=lambda c: c["w"] * c["h"]):  # (a link inside a row of the same name)
-            cx, cy = _centre(c)
-            if not any(o["x"] <= cx <= o["x"] + o["w"] and o["y"] <= cy <= o["y"] + o["h"]
-                       or c["x"] <= _centre(o)[0] <= c["x"] + c["w"] and c["y"] <= _centre(o)[1] <= c["y"] + c["h"]
-                       for o in out):
-                out.append(c)
+        out = once(controls or hits)  # (a link inside a row of the same name)
         if out:
             return out
     return []
+
+
+def once(cs: list[dict]) -> list[dict]:
+    """A control and the parts inside it that repeat its name count once (the smallest is kept)."""
+    out: list[dict] = []
+    for c in sorted(cs, key=lambda c: c["w"] * c["h"]):
+        cx, cy = _centre(c)
+        if not any(o["x"] <= cx <= o["x"] + o["w"] and o["y"] <= cy <= o["y"] + o["h"]
+                   or c["x"] <= _centre(o)[0] <= c["x"] + c["w"] and c["y"] <= _centre(o)[1] <= c["y"] + c["h"]
+                   for o in out):
+            out.append(c)
+    return out
 
 
 def name_part(c: dict, candidates: list[dict]) -> dict | None:
@@ -426,9 +436,16 @@ class Resolver:
             return None
         return usable[options.index(a.choice)] if a.choice in options else None
 
-    async def _ax(self, *, fresh: bool = False) -> list[dict] | None:
+    still_s: float | None = None  # how long an unchanging screen is watched for the target (None: the usual)
+
+    async def _ax(self, *, fresh: bool = False, max_age: float = 0.0) -> list[dict] | None:
         if self.ax_query is None:
             return None
+        if max_age:
+            try:
+                return await self.ax_query(fresh=fresh, max_age=max_age)  # type: ignore[call-arg]
+            except TypeError:
+                pass
         try:
             return await self.ax_query(fresh=fresh)  # type: ignore[call-arg]
         except TypeError:
@@ -438,6 +455,7 @@ class Resolver:
         """AX first (retrying briefly: the element may be about to appear),
         then the grounder."""
         from .ax_enrich import enrich_candidates
+        from .click_target import ICON_HINT
 
         t0 = time.perf_counter()
         if strict:
@@ -452,7 +470,7 @@ class Resolver:
                 return None
             # Retry passes must bypass the host's short frame-mark cache, or an element that
             # appears during the wait is invisible and we fall through to the slow grounder.
-            cands = await self._ax(fresh=strict or ax_pass > 0)
+            cands = await self._ax(fresh=strict or ax_pass > 0, max_age=0.0 if ax_pass else RECENT_S)
             ax_pass += 1
             if cands is not None:
                 cands = enrich_candidates(cands)
@@ -481,18 +499,22 @@ class Resolver:
                 break
             if not strict and now - still_since >= self.still_give_up_s:
                 break
-            if strict and ax_pass >= 2 and now - still_since >= self.still_give_up_s:
+            if strict and ax_pass >= 2 and now - still_since >= (self.still_s or self.still_give_up_s):
                 break
             if self._aborting():
                 return None
             await asyncio.sleep(self.ax_find_poll_s)
         if strict and cands and len(exact_matches(target, cands)) > 1:
             return None  # several have that very name: the caller says which there are, no model guesses
+        if strict and cands and len(cands) >= READABLE_ITEMS and not ICON_HINT.search(target):
+            return None  # the screen can be read and this isn't on it: the caller hears so at once
         # Not by name: the model choosing from the list and the vision grounder run at once, and
         # the first good answer wins (one after the other they cost two model calls in a row).
         frame = frame or self.frame()
         jobs: dict[asyncio.Task, str] = {}
-        if cands and self.chooser is not None:
+        # (For a click on a screen that can be read, no model guesses: it took 2 to 4 s and mostly found
+        # nothing. The caller hears at once what is there, and names it.)
+        if cands and self.chooser is not None and not (strict and len(cands) >= READABLE_ITEMS):
             jobs[asyncio.create_task(self._choose(target, cands))] = "choice"
         if self.grounder is not None and frame is not None:
             crop = None

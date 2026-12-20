@@ -46,14 +46,57 @@ def begins_with(target: str, candidates: list[dict]) -> dict | None:
     """A long name given without its end (a title without its "3 hours, 36 minutes"): the one control whose
     name begins with those very words. None when several do."""
     from .click_target import BUTTON_ROLES
-    from .resolve import INTERACTIVE
+    from .resolve import INTERACTIVE, once
 
     said = words(target)
     if len(said) < 4:
         return None
     hits = [c for c in candidates if c.get("role") in BUTTON_ROLES | set(INTERACTIVE) and c.get("role") != "AXTab"
+            and c.get("w", 0) > 0 and c.get("h", 0) > 0
             and words(str(c.get("title") or c.get("label") or ""))[:len(said)] == said]
+    hits = once([c for c in hits if c.get("role") != "AXStaticText"] or hits)
     return hits[0] if len(hits) == 1 else None
+
+
+def part_of_name(target: str, candidates: list[dict]) -> dict | None:
+    """The one control whose name is the first part of what was asked ("Friday, March 12, 2027" for that and
+    "departure date"), or holds all of it, word for word ("March 12"). None when several do."""
+    from .click_target import BUTTON_ROLES
+    from .resolve import INTERACTIVE, once
+
+    said = words(target)
+    if len(said) < 2 or NEAR.search(target) or set(said) & set(ORDINALS):
+        return None
+    live = [(c, words(str(c.get("title") or c.get("label") or ""))) for c in candidates
+            if c.get("role") in BUTTON_ROLES | set(INTERACTIVE) - {"AXStaticText"} and c.get("role") != "AXTab"
+            and c.get("w", 0) > 0 and c.get("h", 0) > 0 and c.get("enabled", True) is not False]
+    starts = [(c, n) for c, n in live if len(n) >= 3 and said[:len(n)] == n]
+    if starts:
+        most = max(len(n) for _, n in starts)
+        hits = once([c for c, n in starts if len(n) == most])
+        return hits[0] if len(hits) == 1 else None
+    hits = once([c for c, n in live if any(n[i:i + len(said)] == said for i in range(len(n) - len(said) + 1))])
+    return hits[0] if len(hits) == 1 else None
+
+
+def holds_it(target: str, candidates: list[dict]) -> dict | None:
+    """A field or pick-list asked for the way the screen text writes it ("From: Milan"), or by what it
+    holds ("Milan"), when one alone does."""
+    from .resolve import TEXT_ROLES, once
+
+    said = words(target)
+    live = [c for c in candidates if c.get("role") in TEXT_ROLES | {"AXPopUpButton", "AXMenuButton", "AXComboBox"}
+            and c.get("value") and c.get("w", 0) > 0 and c.get("h", 0) > 0]
+    for shown in (lambda c: words(f"{c.get('title') or ''} {c['value']}"), lambda c: words(str(c["value"]))):
+        hits = once([c for c in live if said and shown(c) == said])
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    if ":" in target:  # "From: Milan", and it holds something else by now
+        name = words(target.split(":", 1)[0])
+        hits = once([c for c in candidates if c.get("role") in TEXT_ROLES | {"AXPopUpButton", "AXMenuButton", "AXComboBox"}
+                     and c.get("w", 0) > 0 and c.get("h", 0) > 0 and name and words(str(c.get("title") or "")) == name])
+        return hits[0] if len(hits) == 1 else None
+    return None
 
 
 def page_of(els: list[dict]) -> tuple[dict | None, dict | None]:
@@ -72,7 +115,9 @@ def page_is_in(els: list[dict]) -> bool:
     if bar is None:
         return True
     if page is None:
-        return False
+        # (An app with an address bar that isn't a browser, like a file manager, has its content there.)
+        below = bar.get("y", 0) + 3 * bar.get("h", 0)
+        return sum(bool(e.get("title") or e.get("label")) and _centre(e)[1] > below for e in els) >= 8
     inside = 0
     for e in els:
         cx, cy = _centre(e)
@@ -115,7 +160,7 @@ def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | No
             return pair, 1.2
         return None  # several controls with that very name: the model says which, Skyhand never guesses
     if not same:
-        begun = begins_with(target, pool)
+        begun = holds_it(target, pool) or begins_with(target, pool) or part_of_name(target, pool)
         if begun is not None:
             return begun, 1.2
     m = pick_for_click(target, candidates, strict=True)
@@ -243,7 +288,7 @@ def validate_resolved_click(
             f"blocked {name!r}: that is not a place to type. "
             'Use @"message field" for typing, or name the exact button.'
         )
-    if typing_intent(desc, request) and el is not None and el.get("role") not in EDITABLE_ROLES:
+    if typing_intent(desc) and el is not None and el.get("role") not in EDITABLE_ROLES:
         if el.get("role") in ("AXButton", "AXComboBox", "AXMenuButton", "AXPopUpButton", "AXLink"):
             return (
                 f"blocked {candidate_text(el)!r}: use the multiline message field "

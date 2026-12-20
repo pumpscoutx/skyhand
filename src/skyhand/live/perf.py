@@ -32,7 +32,7 @@ class LivePerf:
     stable_words_s: float = 0.14
     reflex_slot_s: float = 0.07
     change_wait_s: float = 0.08
-    click_change_wait_s: float = 0.18
+    click_change_wait_s: float = 0.9  # ends at the first change; "nothing happened", said too early, costs a whole turn
     change_poll_s: float = 0.012
     verify_click_sleep_s: float = 0.0  # legacy; use ax/grounder split below
     verify_ax_click_s: float = 0.0
@@ -72,7 +72,7 @@ BALANCED_PERF = LivePerf(
     stable_words_s=0.34,
     reflex_slot_s=0.22,
     change_wait_s=0.16,
-    click_change_wait_s=0.32,
+    click_change_wait_s=1.2,
     change_poll_s=0.03,
     verify_click_sleep_s=0.03,
     verify_ax_click_s=0.022,
