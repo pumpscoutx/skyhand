@@ -218,7 +218,7 @@ READ_IN_ACT_CHARS = 2500  # of each page read on the way, at least
 ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
-NUDGE_AFTER_S, NUDGES = 0.9, 4  # a page still blank after this long is woken; and again, so often at most
+NUDGE_AFTER_S, NUDGES = 0.35, 6  # a page still blank after this long is woken; and again, so often at most
 OPENING_WAIT_S = 4.0  # a page that shows nothing at all yet
 JUDGE_WAIT_S = 3.0
 # The user wants to be told something: done only once there is an answer.

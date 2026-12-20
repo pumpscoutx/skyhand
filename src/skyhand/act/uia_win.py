@@ -831,27 +831,18 @@ def read_below(max_chars: int = 6000) -> str:
     return r.below(max_chars) if r else ""
 
 
-def nudge_page(times: int | None = None) -> bool:
-    """A browser tab shown for the first time may never hand out its page, however often it is asked, until its
-    window changes size: one pixel shorter for a moment (more when that
-    was not enough), then exactly as it was. Only the browser in front."""
+def nudge_page(_=None) -> bool:
+    """A browser tab shown for the first time may not hand out its page, however often its window is asked for it,
+    until something is asked about a point on it, as a screen reader following the mouse does. Nothing moves."""
     r = _the_reader()
     if not r:
         return False
-    user32, box = r.user32, wintypes.RECT()
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd or not r._class(hwnd).startswith("Chrome_WidgetWin") or any(
-            user32.GetAsyncKeyState(b) & 0x8000 for b in (1, 2, 4)):  # (not while a mouse button is held)
+    box, hwnd = wintypes.RECT(), r.user32.GetForegroundWindow()
+    if not hwnd or not r._class(hwnd).startswith("Chrome_WidgetWin"):
         return False
-    user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(box))
-    w, h = box.right - box.left, box.bottom - box.top
-    if h < 200:
-        return False
-    keep = 0x0002 | 0x0004 | 0x0010 | 0x0200  # its place, its layer, the keyboard and the windows over it
-    user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h - (40 if times else 1), keep)
-    time.sleep(0.3 if times else 0.12)  # (a shorter one may go unnoticed)
-    user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h, keep)
-    return True
+    r.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(box))
+    with r._lock:
+        return r._at(r._uia(), wintypes.POINT((box.left + box.right) // 2, (box.top + box.bottom) // 2)) is not None
 
 
 def reveal(name: str) -> str:
