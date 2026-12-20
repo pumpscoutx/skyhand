@@ -996,17 +996,33 @@ def test_a_date_without_a_year_is_the_next_one():
     assert str(past.year + 1) in ag.next_year_note() and f"{past:%B}" in ag.next_year_note()
 
 
-def test_a_drawing_is_looked_at_before_it_is_done():
+def test_the_screen_is_looked_at_before_it_is_done():
     a, _ = session("draw a boat with a sail", LIST, LIST, Judge())
+    a.backend = types.SimpleNamespace(pictures_in_messages=True)
     asked = []
 
     async def reached(goal):
         asked.append(goal)
         return len(asked) > 1
 
-    a._reached, a.acted, a._redraws = reached, ["draw line 1 1 2 2 -> ok"], 0
-    assert "doesn't show all of it" in asyncio.run(a.tool_finish(summary="Drawn."))["why"] and "a boat with a sail" in asked[0]
-    assert "doesn't show all of it" not in asyncio.run(a.tool_finish(summary="Drawn."))["why"]
+    a._reached, a.acted, a._looks = reached, ["draw line 1 1 2 2 -> ok"], 0
+    first = asyncio.run(a.tool_finish(summary="Drawn."))
+    assert first["status"] == "not_done" and "doesn't show" in first["why"] and "a boat with a sail" in asked[0]
+    assert "doesn't show" not in asyncio.run(a.tool_finish(summary="Drawn."))["why"]
+
+
+def test_a_name_is_typed_once_its_box_is_there(monkeypatch):
+    a, _ = session("make a folder called Box", [], [], Judge())
+    looks = []
+
+    async def els(**_):
+        looks.append(1)
+        return [item("AXTextField", "Name", focused=len(looks) > 2)]
+
+    a._read_elements = els
+    asyncio.run(a._name_box_ready())
+    assert len(looks) == 3
+
 
 
 def test_the_square_is_placed_in_the_picture():

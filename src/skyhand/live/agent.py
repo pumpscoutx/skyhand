@@ -682,7 +682,7 @@ class LiveAgent:
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
     _pictured: int | None = None  # the last screen picture the model was given in a message
-    _redraws = 0  # how often a drawing was sent back for a missing part
+    _looks = 0  # how often the screen did not show what was said to be done
     _beaten = False  # the answer was sent back once, as the page lists a better one
     _plan_said = 0  # how often a plan was sent back for what it lacks
     _spoken = ""  # what the model said in its last turn, when it called nothing
@@ -1745,6 +1745,18 @@ class LiveAgent:
         address = _address(now)
         return " = " in address and _site(address) not in self._mine and "newtab" not in address
 
+    async def _name_box_ready(self) -> None:
+        """A menu's entry was clicked and words come next ("New folder", its name): they go into a box that is
+        only just opening, and the first letters typed before it is there are lost."""
+        end = time.monotonic() + AFTER_LINE_WAIT_S
+        while time.monotonic() < end:
+            els = await self._read_elements(fresh=True) or []
+            if any(e.get("focused") and e.get("role") in TEXT_ROLES for e in els):
+                return
+            if not any(e.get("focused") for e in els) and time.monotonic() > end - AFTER_LINE_WAIT_S + 1.0:
+                return  # this app doesn't say who has the keyboard
+            await asyncio.sleep(0.05)
+
     async def _suggestions_in(self, before: set[str] | None) -> None:
         """Enter takes the first suggestion: pressed before the list has come, it takes the wrong one or nothing."""
         end = time.monotonic() + SUGGEST_WAIT_S
@@ -2109,6 +2121,8 @@ class LiveAgent:
                     in_address_bar = False
                 if picking and verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
                     continue  # "select all" means nothing in an open list
+                if verb == "type" and field_at is not None and field_at.role == "AXMenuItem":
+                    await self._name_box_ready()
                 wipes = verb == "press" and resolved.lower().split()[-1] in ("delete", "backspace")
                 own_cell = field_at is not None and (m_c := re.search(r"'([A-Z]{1,2}\d+)'", field_at.label)) and m_c.group(1) in self._filled
                 if wipes and selected and not own_cell and not ASKS_TO_DELETE.search(request) and (
@@ -3244,7 +3258,7 @@ class LiveAgent:
         self._notes = []
         self._plan_said = 0
         self._beaten = False
-        self._redraws = 0
+        self._looks = 0
         self._pictured = None
         self._unread = []
         self.failures = policy.FailureLog()
@@ -3416,13 +3430,21 @@ class LiveAgent:
                 return {"ok": True, "status": "not_done", "why": why, "next": f"Wait: {why}. Check each against all conditions "
                         "of the request. If one fits, that is the answer; if none does, call finish again as before."}
         goal = ASKS_UNTIL.search(request)
-        drawn = DRAWS.search(request) if any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted) else None
-        if drawn and self._redraws < 1 and not await self._reached(f"the drawing shows {drawn.group(1).strip()}, with every part that is named"):
-            self._redraws += 1
-            why = f"the drawing doesn't show all of it yet: {drawn.group(1).strip()}"
-            self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
-            return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the picture that comes with "
-                    "this, see which parts are missing, and draw only those. {self._square_note()}"}
+        # An action was asked for (no question to answer): look whether the screen shows its result.
+        if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
+                and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request):
+            drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
+            if not await self._reached(f"this was done, as far as a screen can show it: {request_short(request)}"
+                                       + (" (every part that is named can be recognised in the drawing)" if drew else "")):
+                self._looks += 1
+                why = "the picture of the screen doesn't show that it was done"
+                if self._looks > 2:  # looked at again and again: the user hears that it isn't sure
+                    problems.append(why)
+                else:
+                    self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
+                    return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the picture that comes "
+                            "with this and compare it with the request: what is missing or wrong? Put that right, then finish. "
+                            + (self._square_note() if drew else "")}
         if goal and not await self._reached(goal.group(1).strip()):
             why = f"not reached yet: the screen doesn't show \"{goal.group(1).strip()}\""
             self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
