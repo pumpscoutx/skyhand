@@ -2284,7 +2284,7 @@ class LiveAgent:
                     if rest:
                         res["further_down"] = rest
                 if len(self.acted) > 4 and request_short(self.request):  # (long results push it out of sight)
-                    res["remember"] = f"The request is: {request_short(self.request)}"
+                    res["remember"] = f"The request is: {request_short(self.request)} (answer in the language of these words)"
                 stumbled = self._site_stumbled(screen_body + "\n" + res.get("further_down", ""), _address(after or set()))
                 if stumbled:
                     res["next"] = stumbled
