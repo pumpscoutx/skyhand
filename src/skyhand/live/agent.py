@@ -346,8 +346,8 @@ def plan_lacks(request: str, answer: str, notes: list[str]) -> str:
     if not ASKS_PLAN.search(request or ""):
         return ""
     if not notes:
-        return ("a plan needs facts, and none were noted: for each stop open a page and note its opening hours on that day, "
-                "how long a visit takes and where it is")
+        return ("a plan needs facts, and none were noted: open each stop's page or map entry and, in the same act, "
+                'note "opening hours on that day, how long a visit takes, where it is"')
     if len(CLOCK.findall(answer or "")) < 3:
         return "the plan has no times: give for every stop when to be there and when to leave, within its opening hours, in the answer"
     return ""
@@ -2768,7 +2768,7 @@ class LiveAgent:
                     + text)
         else:
             text = (
-                f"[Today is {today()}.] "
+                f"[Today is {today()}. Speak and answer in the language of the request, whatever language the pages are in.] "
                 "[New request — forget earlier tasks unless this message explicitly continues them. "
                 "Do not repeat or recap what you already finished; work on this only.]\n"
                 + text
@@ -3321,6 +3321,8 @@ class LiveAgent:
             self._plan_said += 1
             self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [lacks], "p": None, "evidence": ""}
             return {"ok": True, "status": "not_done", "why": lacks, "next": f"Not finished: {lacks}. Do that now, then call finish."}
+        if lacks:  # asked for often enough: not passed off as done
+            problems.append(lacks)
         if ASKS_PLAN.search(request):  # the times of a plan are worked out, they stand on no page
             missing = [v for v in missing if not CLOCK.search(f"{answer} {summary}"[max(0, f"{answer} {summary}".find(v) - 1):][:len(v) + 5])]
         if ASKS_ANSWER.search(request) and not answer.strip():
