@@ -433,6 +433,11 @@ class GeminiLiveSession:
         )
         return True
 
+    async def send_turn(self, text: str, frame: Frame) -> None:
+        """A whole user turn of words and the picture they are about, answered at once."""
+        await self._send_json({"clientContent": {"turns": [{"role": "user", "parts": [
+            {"inlineData": {"mimeType": frame.mime, "data": frame.b64()}}, {"text": text}]}], "turnComplete": True}})
+
     async def send_text(self, text: str) -> None:
         """Send realtime text input."""
         if not text:

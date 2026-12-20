@@ -120,15 +120,26 @@ class GeminiLiveBackend:
             self.frames_sent += 1
         return ok
 
-    async def send_text(self, text: str) -> None:
-        await self.session.send_text(text)
+    # The video stream only counts while the user speaks: what is sent of it beside typed words or between two
+    # steps mostly never reaches the model, which then guesses. A picture inside the message itself always does.
+    pictures_in_messages = True
+
+    async def send_text(self, text: str, frame: Frame | None = None) -> None:
+        if frame is None:
+            await self.session.send_text(text)
+        else:
+            await self.session.send_turn(text, frame)
 
     async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
         await self.session.send_tool_response([{"id": call_id, "name": name, "response": result}])
 
-    async def send_tool_results(self, results: list[tuple[str, str, dict]]) -> None:
-        """Several results in one message: the model answers them with one turn, not one each."""
-        await self.session.send_tool_response([{"id": i, "name": n, "response": r} for i, n, r in results])
+    async def send_tool_results(self, results: list[tuple[str, str, dict]], frame: Frame | None = None) -> None:
+        """Several results in one message: the model answers them with one turn, not one each. frame: the
+        screen now, which goes with the last of them."""
+        answers = [{"id": i, "name": n, "response": r} for i, n, r in results]
+        if frame is not None and answers:
+            answers[-1]["parts"] = [{"inlineData": {"mimeType": frame.mime, "data": frame.b64()}}]
+        await self.session.send_tool_response(answers)
 
     async def renew(self, keep: bool = True) -> None:
         await self.session.renew(keep)

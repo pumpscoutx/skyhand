@@ -937,3 +937,42 @@ def test_the_only_text_field_is_the_one_meant():
     assert ag.LiveAgent._only_field([head, field]) is field
     assert ag.LiveAgent._only_field([head, field, item("AXTextField", "Other", y=300)]) is None
     assert ag.LiveAgent._only_field([head, {"role": "AXTextField", "title": "Address and search bar", "x": 0, "y": 5, "w": 90, "h": 9}]) is None
+
+
+def test_every_message_carries_the_screen_as_it_is():
+    from skyhand.live.gemini import GeminiLiveBackend
+    from skyhand.types import Frame
+
+    sent = []
+    backend = GeminiLiveBackend("m", api_key="k")
+
+    class Session:
+        async def send_tool_response(self, answers):
+            sent.append(answers)
+
+        async def send_turn(self, text, frame):
+            sent.append((text, frame.seq))
+
+        async def send_text(self, text):
+            sent.append(text)
+
+    backend.session = Session()
+    frames = [Frame(b"one", 10, 10, 1.0, seq=1)]
+    a, _ = session("play this game", LIST, LIST, Judge())
+    a.backend, a._held, a._calls, a.last_act_t, a._pictured = backend, [], set(), None, None
+
+    async def wait_for(predicate, timeout):
+        return next((f for f in frames if predicate(f)), None)
+
+    a.s.ring = types.SimpleNamespace(newest=lambda: frames[-1], wait_for=wait_for)
+
+    async def go():
+        await a._tell("play this game")
+        call = types.SimpleNamespace(call_id="1", name="act")
+        await a._reply(call, {"ok": True})  # the same picture is not sent twice
+        frames.append(Frame(b"two", 10, 10, 2.0, seq=2))
+        await a._reply(call, {"ok": True})
+
+    asyncio.run(go())
+    assert sent[0] == ("play this game", 1) and "parts" not in sent[1][0]
+    assert sent[2][0]["parts"][0]["inlineData"]["mimeType"] == "image/jpeg"

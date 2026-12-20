@@ -219,6 +219,8 @@ READ_IN_ACT_CHARS = 2500  # of each page read on the way, at least
 ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
+PICTURE_WAIT_S = 0.25  # for a picture taken after the last action
+TALKING_S = 12.0  # the screen is streamed while the user talks, and this long after
 NUDGE_AFTER_S, NUDGES = 0.35, 6  # a page still blank after this long is woken; and again, so often at most
 OPENING_WAIT_S = 4.0  # a page that shows nothing at all yet
 JUDGE_WAIT_S = 3.0
@@ -667,6 +669,7 @@ class LiveAgent:
     _given: dict = {}  # page address -> (how far the model was given its text, that text)
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
+    _pictured: int | None = None  # the last screen picture the model was given in a message
     _beaten = False  # the answer was sent back once, as the page lists a better one
     _plan_said = 0  # how often a plan was sent back for what it lacks
     _spoken = ""  # what the model said in its last turn, when it called nothing
@@ -796,7 +799,7 @@ class LiveAgent:
         if not keep:
             text += "\nEverything done so far, in order: " + ("; ".join(self.acted[-ACTED_KEEP:]) or "nothing")
         body = await self._screen_context(SCREEN_IN_RESULT)
-        await self.backend.send_text(text + (f"\n\n[Screen text now, top to bottom]\n{body}" if body else ""))
+        await self._tell(text + (f"\n\n[Screen text now, top to bottom]\n{body}" if body else ""))
         self._sent_t = self._last_event_t = self.s.clock.now()
         return True
 
@@ -869,6 +872,28 @@ class LiveAgent:
             fast = min(fast, self.perf.frame_busy_s)
         return fast if busy else max(fast, self.idle_gap_s)
 
+    async def _picture(self) -> Frame | None:
+        """The screen as it is now, to go inside the next message; None when the model has that picture
+        already, or takes none in messages."""
+        ring = getattr(self.s, "ring", None)
+        if ring is None or not getattr(self.backend, "pictures_in_messages", False):
+            return None
+        if self.last_act_t is not None:  # what the last action did is still being drawn
+            t = self.last_act_t
+            await ring.wait_for(lambda f: f.t > t, timeout=PICTURE_WAIT_S)
+        f = ring.newest()
+        if f is None or f.seq == self._pictured:
+            return None
+        self._pictured = f.seq
+        self.metrics.frames_sent += 1
+        return f
+
+    async def _tell(self, text: str) -> None:
+        """Words to the model, with the screen they are about."""
+        self._pictured = None  # (a new message is about the screen as a whole, seen before or not)
+        picture = await self._picture()
+        await (self.backend.send_text(text) if picture is None else self.backend.send_text(text, picture))
+
     async def _frames(self) -> None:
         """Change-gated frames at <= the backend's fps (paced by activity);
         crops of small changes for backends that bill each image separately."""
@@ -881,6 +906,9 @@ class LiveAgent:
                 idle = getattr(self.backend, "idle_s", 0.0)
                 if f is not None and prev is not None and idle > self.keepalive_s:
                     await self.backend.send_frame(f)  # keeps the 120 s idle timer away
+                continue
+            if getattr(self.backend, "pictures_in_messages", False) and self.s.clock.now() - self.last_voice_t > TALKING_S:
+                last_seq = f.seq  # nobody is talking: the stream would not be looked at (messages carry their own picture)
                 continue
             # Wait out the gap, but wake early when the user starts talking.
             while (wait := self.frame_gap() - (time.monotonic() - last_sent)) > 0:
@@ -1043,7 +1071,10 @@ class LiveAgent:
         held, self._held = self._held, []
         try:
             together = getattr(self.backend, "send_tool_results", None)
-            if len(held) > 1 and together is not None:
+            picture = await self._picture() if together is not None else None
+            if picture is not None:
+                await together(held, picture)
+            elif len(held) > 1 and together is not None:
                 await together(held)
             else:
                 for one in held:
@@ -2833,7 +2864,7 @@ class LiveAgent:
                 if rest:
                     text += f"\n\n[Further down the same page]\n{rest}"
         self._sent_t = self.s.clock.now()
-        await self.backend.send_text(text)
+        await self._tell(text)
 
     async def _run_shortcut(self, request: str, *, allow_repeat: bool = True) -> str:
         """Do a common request directly (shortcuts.py): open the address, then the one action it
@@ -3297,7 +3328,7 @@ class LiveAgent:
                 continue
             self.drive_steps += 1
             self._turn_ended = False
-            await self.backend.send_text(self.next_step_text())
+            await self._tell(self.next_step_text())
 
     async def _spoken_answer(self) -> bool:
         """The model said the answer instead of calling finish: check that, rather than ask for it again."""
