@@ -340,6 +340,29 @@ def opens_elsewhere(line: str, request: str) -> str:
             "Look at the browser's tabs and click the one they mean")
 
 
+def own_rows(rows: list[list[str]], top: int) -> list[list[str]]:
+    """A column of the same formula over and over (=C2/B2, =C3/B3...): each is about its own row. When a row was
+    left out or moved, the numbers written in them slip, and every result after it would be another row's."""
+    ref = re.compile(r"(?<![A-Za-z$])([A-Z]{1,2})(\d+)\b")
+    rows = [list(r) for r in rows]
+    for j in range(max((len(r) for r in rows), default=0)):
+        at = [i for i, r in enumerate(rows) if j < len(r) and r[j].startswith("=")]
+        shapes = {ref.sub(r"\1#", rows[i][j]) for i in at}
+        if len(at) >= 2 and len(shapes) == 1 and all(len({n for _, n in ref.findall(rows[i][j])}) == 1 for i in at) \
+                and len({rows[i][j] for i in at}) > 1:  # (the very same cell in all of them is meant)
+            for i in at:
+                rows[i][j] = ref.sub(lambda m, n=top + i: f"{m.group(1)}{n}", rows[i][j])
+    return rows
+
+
+def text_around(text: str, goal: str, before: int = 300, after: int = 3000) -> str:
+    """The part of a page's text where these words stand (line breaks between them don't matter), or ""."""
+    from .resolve import words
+
+    m = re.search(r"\W+".join(map(re.escape, words(goal))), text, re.I) if words(goal) else None
+    return text[max(0, m.start() - before):m.start() + after] if m else ""
+
+
 def request_short(request: str) -> str:
     return " ".join((request or "").split())[:300]
 
@@ -1417,11 +1440,12 @@ class LiveAgent:
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
             return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most {MAX_LINES}. "
                                           "Nothing was done: split it into smaller batches."}
-        if all(SCROLL_LINE.match(l) for l in lines) and not any(UNTIL.match(l) for l in lines):
+        if all(SCROLL_LINE.match(l) or READ_LINE.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines) \
+                and any(SCROLL_LINE.match(l) for l in lines) and not any(UNTIL.match(l) for l in lines):
             self._scrolls += 1
             end, text = self._given.get(_address(await self._snapshot(recent=True) or set()), (0, ""))
-            if self._scrolls > 2 and text and self._page_text and end >= len(self._page_text[1]):
-                return {"ok": False, "error": "Scrolling shows nothing you don't have: you were given the whole text of this page. "
+            if self._scrolls > 2 and text and self._page_text and (end >= len(self._page_text[1]) or self._scrolls > 4):
+                return {"ok": False, "error": "Scrolling shows nothing you don't have: you were given the text of this page. "
                         f"Take what is needed from it and do the next step. The request is: {request_short(self.request)}"}
         else:
             self._scrolls = 0
@@ -1525,10 +1549,18 @@ class LiveAgent:
         if SCROLL_LINE.match(step) and not i and more is not None:
             from .resolve import words
 
-            page, said = words(await more(BELOW_MAX_CHARS) or ""), words(goal)
-            if len(page) > 50 and said and f" {' '.join(said)} " not in f" {' '.join(page)} ":
+            text = await more(BELOW_MAX_CHARS) or ""
+            part = text_around(text, goal)
+            if len(words(text)) > 50 and words(goal) and not part:
                 return {"ok": False, "done": [], "error": f"{goal!r} stands nowhere on this page, so scrolling won't bring it. "
                         "read gives you the page's text."}
+            if part and all(READ_LINE.match(l) for l in lines[1:]):  # go straight there, and say what stands there
+                self.seen_text = (self.seen_text + "\n" + text)[-200_000:]
+                await self._reveal(goal)
+                self.acted.append(f"{step} until {goal!r} -> ok")
+                self.last_act_t = self.s.clock.now()
+                return {"ok": True, "done": [f"{step} until {goal!r} (ok)"], "read": [part],
+                        "next": "That is the page's text from there on: no more scrolling is needed for it."}
         if i:
             res = await self._do_act(lines[:i])
             done += res.get("done") or []
@@ -1615,6 +1647,7 @@ class LiveAgent:
         first, top, body = FILL_LINE.match(line).groups()
         body = body.strip().strip('"').replace("\\n", "\n")
         rows = [[c.strip() for c in row.strip().strip("|").split("|")] for row in body.split("\n") if row.strip()]
+        rows = own_rows(rows, int(top))
         want = {f"{column_after(first.upper(), j)}{int(top) + i}": cell
                 for i, row in enumerate(rows) for j, cell in enumerate(row)}
 
@@ -1649,7 +1682,8 @@ class LiveAgent:
             for j, text in enumerate(row):
                 # (Opened with F2, as every spreadsheet does: not all of them notice words typed on a closed cell.)
                 if text:
-                    lines += ["press delete", "press f2"]
+                    was = there.get(f"{column_after(first.upper(), j)}{int(top) + i}") or {}
+                    lines += (["press delete"] if was.get("value") else []) + ["press f2"]
                     lines.append('type "' + text.replace("\\", "\\\\").replace('"', '\\"') + '"')
                 lines.append("press tab" if j + 1 < len(row) else "press enter")
             bad = next((o for o in await self.s.live_act(lines) if failed(o)), "")
@@ -1685,6 +1719,9 @@ class LiveAgent:
             text = re.sub(r"[\s,]", "", shown.get(f"{by}{r}", ""))
             return float(text) if re.fullmatch(r"-?\d+(?:\.\d+)?", text) else None
 
+        blank = [f"{by}{r} = {shown.get(f'{by}{r}', '')!r}" for r in rows[1:] if figure(r) is None]
+        if blank and len(blank) < len(rows) - 1:
+            return "", f"not sorted: some rows have no figure there ({', '.join(blank[:4])}). Put those right first"
         if figure(rows[0]) is None and any(figure(r) is not None for r in rows[1:]):
             rows = rows[1:]  # the first row is the headings
         numbers = all(figure(r) is not None for r in rows)
@@ -2111,7 +2148,7 @@ class LiveAgent:
             screen_body = await self._screen_context(SCREEN_IN_RESULT)
             if screen_body:
                 res["screen"] = screen_body
-                if (ASKS_ANSWER.search(self.request or self.user_text) or CHOOSING.search(self.request or self.user_text)) \
+                if not self._reads and (ASKS_ANSWER.search(self.request or self.user_text) or CHOOSING.search(self.request or self.user_text)) \
                         and _address(after or set()):
                     # A question, on a web page: all of it at once, rather than a turn spent on read().
                     rest = await self._rest_of_page(screen_body, give=True)

@@ -591,8 +591,7 @@ def test_a_table_is_typed_in_one_step_and_checked():
     a.s.live_act = act
     status, err = asyncio.run(a._fill('fill @"A1" name | amount\\nFerns | =2*3'))
     assert "2 rows (ok)" in status and not err and "B2 = =2*3" in status
-    assert typed[0] == ["click 50 30", "press delete", "press f2", 'type "name"', "press tab",
-                        "press delete", "press f2", 'type "amount"', "press enter"]
+    assert typed[0] == ["click 50 30", "press f2", 'type "name"', "press tab", "press f2", 'type "amount"', "press enter"]
     assert asyncio.run(a._fill('fill @"K1" x'))[1].startswith("there is no cell K1")
 
 
@@ -760,3 +759,25 @@ def test_an_app_is_not_opened_when_the_work_is_in_a_tab():
 def test_a_word_on_the_way_is_no_claim_to_be_done():
     assert ag.UNDER_WAY.search("I'm opening the list") and ag.UNDER_WAY.search("I'll read it next")
     assert not ag.UNDER_WAY.search("The folder was made") and not ag.UNDER_WAY.search("I'm done") and not ag.UNDER_WAY.search("I've moved the files")
+
+
+def test_formulas_are_about_their_own_row():
+    rows = [["Town", "Size", "Twice"], ["Oakham", "5", "=B2*2"], ["Elmley", "9", "=B4*2"]]  # a row was left out
+    assert [r[2] for r in ag.own_rows(rows, 1)] == ["Twice", "=B2*2", "=B3*2"]
+    running = [["1", "=A1"], ["2", "=B1+A2"], ["3", "=B2+A3"]]
+    assert ag.own_rows(running, 1) == running
+    same = [["1", "=A1/B9"], ["2", "=A2/B9"]]
+    assert ag.own_rows(same, 1) == same
+
+
+def test_words_are_found_in_a_page_across_lines():
+    text = "Head\n1\nOakham\n12,500\n2\nElmley\n"
+    assert ag.text_around(text, "1 Oakham", 0, 12).startswith("1\nOakham") and not ag.text_around(text, "Norton")
+
+
+def test_a_column_with_gaps_is_not_sorted():
+    els = [{"role": "AXCell", "title": k, "value": v} for k, v in {"A1": "Size", "A2": "5", "A3": "NaN", "A4": "7"}.items()]
+    a, _ = session("sort it", els, els, Judge())
+    a._filled = {"A1": "Size", "A2": "5", "A3": "=B9", "A4": "7"}
+    status, err = asyncio.run(a._sort('sort @"A1"'))
+    assert not status and "A3" in err
