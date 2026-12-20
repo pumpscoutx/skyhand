@@ -2252,7 +2252,7 @@ class LiveAgent:
                     # batch must not turn "Ada" into "AdaAda".
                     batch.insert(0, "press cmd+a" if not IS_WINDOWS else "press ctrl+a")
                 if verb == "press" and resolved.lower().split()[-1] in ("enter", "return") and self.unsaved \
-                        and field_at is not None and field_at.role not in ("AXTextArea",):
+                        and (field_at is None or field_at.role not in ("AXTextArea",)):
                     self.unsaved = False  # (Enter has sent it, or named the folder: nothing is left half typed)
                 if verb == "type" and not in_address_bar:
                     self.unsaved = True
