@@ -104,9 +104,10 @@ def tab_called(target: str, candidates: list[dict]) -> dict | None:
     said = words(target)
     hits = [c for c in candidates if c.get("role") == "AXTab" and c.get("w", 0) > 0
             and said and words(str(c.get("title") or ""))[:len(said)] == said]
-    if len({str(c["title"]) for c in hits}) != 1 or any(abs(_centre(c)[0] - _centre(hits[0])[0]) > hits[0]["w"] for c in hits):
-        return None  # none, or different tabs (one tab may be listed with its inner part)
-    return max(hits, key=lambda c: c["w"] * c.get("h", 0))
+    if not hits:
+        return None
+    tab = max(hits, key=lambda c: c["w"] * c.get("h", 0))  # (one tab may be listed with its inner part)
+    return tab if all(tab["x"] - 4 <= _centre(c)[0] <= tab["x"] + tab["w"] + 4 for c in hits) else None
 
 
 def part_of_name(target: str, candidates: list[dict]) -> dict | None:

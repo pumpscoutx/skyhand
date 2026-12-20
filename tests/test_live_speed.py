@@ -609,7 +609,8 @@ def test_a_tab_is_found_although_the_browser_added_to_its_name():
 
     tabs = [item("AXTab", "Budget - Memory usage - 87.3 MB"), item("AXTab", "Garden Wiki")]
     assert tab_called("Budget", tabs) is tabs[0] and tab_called("Wiki", tabs) is None
-    assert tab_called("Budget", [*tabs, item("AXTab", "Budget 2025")]) is None
+    other = {**item("AXTab", "Budget 2025"), "x": 900}
+    assert tab_called("Budget", [*tabs, other]) is None
 
 
 def test_figures_that_were_never_read_are_not_put_in_a_table():
@@ -736,3 +737,15 @@ def test_the_tab_that_holds_the_work_is_not_navigated_away():
     a._wrote_at = ag._address(ag.LiveAgent._snap_of([bar]))
     res = asyncio.run(a._act(['goto "https://other.example/"']))
     assert not res["ok"] and "holds what you typed" in res["error"]
+
+
+def test_what_the_user_has_in_a_sheet_is_not_lost():
+    cell = {"role": "AXCell", "title": "A1", "value": "My budget", "x": 100, "y": 100, "w": 80, "h": 20}
+    a, _ = session("put the towns in the sheet", [cell], [cell], Judge())
+    a._filled, a._unread = {}, []
+    assert "already hold" in asyncio.run(a._fill('fill @"A1" Oakham'))[1]
+    b, _ = session("put the towns in the sheet", [cell], [cell], Judge())
+    res = asyncio.run(b._act(["press ctrl+a", "press delete"]))
+    assert not res["ok"] and "Nothing was deleted" in res["error"]
+    c, _ = session("clear this sheet", [cell], [cell], Judge())
+    assert "Nothing was deleted" not in str(asyncio.run(c._act(["press ctrl+a", "press delete"])))

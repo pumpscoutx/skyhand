@@ -320,6 +320,11 @@ ASKS_TO_FILE = re.compile(r"\b(?:move|sort|drag|organi[sz]e|tidy|put|file)\b.{0,
 MOVED = re.compile(r"\s*(?:drag\b|press (?:ctrl|cmd)\+[xv]\b|click .*(?:move|cut|paste))", re.I)
 
 
+ASKS_TO_DELETE = re.compile(r"\b(delete|remove|clear|erase|empty|wipe|get rid of|start over|replace|overwrite)\b", re.I)
+ASKS_TO_REPLACE = re.compile(r"\b(replace|overwrite|update|change|correct|fix|edit|clear|redo)\b", re.I)
+SUGGEST_WAIT_S = 0.8
+
+
 def request_short(request: str) -> str:
     return " ".join((request or "").split())[:300]
 
@@ -1577,6 +1582,15 @@ class LiveAgent:
                 res.pop("no_progress", None)
         return res
 
+    async def _suggestions_in(self, before: set[str] | None) -> None:
+        """Enter takes the first suggestion: pressed before the list has come, it takes the wrong one or nothing."""
+        end = time.monotonic() + SUGGEST_WAIT_S
+        while before is not None and time.monotonic() < end:
+            now = await self._snapshot(fresh=True) or set()
+            if sum(not FIELD_LINE.match(l) and not LINK_PREVIEW.match(l) for l in now - before) >= 2:
+                return
+            await asyncio.sleep(0.05)
+
     async def _fill(self, line: str) -> tuple[str, str]:
         """Type a table into a grid whose cells are called A1, B3...: (what was done, what went wrong)."""
         from ..act.uia_win import column_after
@@ -1605,6 +1619,10 @@ class LiveAgent:
             there = cells(await self._read_elements(fresh=True))
         if not there:
             return "", f"there is no cell {first.upper()}{top} on screen: is the spreadsheet in front?"
+        held = [f"{k} ({str(c.get('value'))[:30]!r})" for k, c in there.items() if c.get("value") and k not in self._filled]
+        if held and not ASKS_TO_REPLACE.search(self.request or self.user_text):
+            return "", ("nothing was typed: these cells already hold something the user did not ask to replace: " + ", ".join(held[:6])
+                        + ". Start at the first empty row or column instead.")
         put = 0
         for i, row in enumerate(rows):
             cell = there.get(f"{first.upper()}{int(top) + i}")
@@ -1713,6 +1731,7 @@ class LiveAgent:
         picture = self.s.ring.newest() if hasattr(self.s, "ring") else None
         drew = any(re.match(r"\s*(draw|stroke|drag)\b", l, re.I) for l in lines)
         was = None  # the screen before a line whose outcome is read next
+        typed_over = None  # the screen before words were typed into a box that suggests entries
         async with self.act_lock:
             for idx, line in enumerate(lines):
                 self._last_found = None
@@ -1831,6 +1850,16 @@ class LiveAgent:
                     in_address_bar = False
                 if picking and verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
                     continue  # "select all" means nothing in an open list
+                wipes = verb == "press" and resolved.lower().split()[-1] in ("delete", "backspace")
+                if wipes and selected and not ASKS_TO_DELETE.search(request) and (
+                        field_at is None or field_at.role not in TEXT_ROLES):
+                    return {"ok": False, "done": done, "error": "that would delete everything that is selected, which the user did "
+                            "not ask for. Nothing was deleted: write into empty cells, or beside what is there."}
+                if verb == "press" and resolved.lower().split()[-1] in ("enter", "return") and field_at is not None \
+                        and field_at.role == "AXComboBox" and idx and re.match(r"\s*type\b", lines[idx - 1], re.I):
+                    await self._suggestions_in(typed_over)
+                if verb == "type" and field_at is not None and field_at.role == "AXComboBox":
+                    typed_over = await self._snapshot(recent=True)
                 batch = [resolved]
                 if verb == "type" and field_at is not None and CELL_LABEL.match(field_at.label):
                     # A cell of a spreadsheet is opened first (not all notice words typed on a closed one), and left
