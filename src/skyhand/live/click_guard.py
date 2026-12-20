@@ -126,6 +126,9 @@ def page_of(els: list[dict]) -> tuple[dict | None, dict | None]:
     return bar, max(pages, key=lambda e: e.get("w", 0) * e.get("h", 0), default=None)
 
 
+A_TEXT = 25  # a text this long is content, not "Loading..."
+
+
 def page_is_in(els: list[dict]) -> bool:
     """False while a browser shows its own buttons but nothing yet of the page."""
     bar, page = page_of(els)
@@ -138,6 +141,8 @@ def page_is_in(els: list[dict]) -> bool:
     inside = 0
     for e in els:
         cx, cy = _centre(e)
+        if e.get("role") == "AXStaticText" and len(str(e.get("title") or "")) >= A_TEXT and cy > page["y"]:
+            return True  # a page may hold a single text and nothing else
         if e is not page and (e.get("title") or e.get("label")) and page["x"] <= cx <= page["x"] + page["w"] \
                 and page["y"] <= cy <= page["y"] + page["h"]:
             inside += 1

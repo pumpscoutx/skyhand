@@ -496,3 +496,57 @@ def test_the_same_address_is_not_opened_over_and_over():
         a._last_batch = None
         said.append(asyncio.run(a._act(['goto "https://shop.example/"'])))
     assert "already" in str(said[-1].get("error")) and "opened this address" not in str(said[:2])
+
+
+def test_several_pages_are_read_in_one_go():
+    a, _ = session("which of these is the odd one?", LIST, LIST, Judge())
+    texts = iter(["first page", "second page"])
+
+    async def here(was):
+        return next(texts)
+
+    a._read_here = here
+    res = asyncio.run(a._act(["read", "wait 1", "read"]))
+    assert res["read"] == ["first page", "second page"] and res["ok"]
+
+
+def test_a_page_with_a_single_text_is_in():
+    from skyhand.live.click_guard import page_is_in
+
+    bar = {"role": "AXTextField", "title": "Address and search bar", "x": 100, "y": 40, "w": 600, "h": 30}
+    page = {"role": "document", "title": "", "x": 0, "y": 80, "w": 1200, "h": 600}
+    assert page_is_in([bar, page, item("AXStaticText", "Minutes of the meeting held on Monday", y=120)])
+    assert not page_is_in([bar, page, item("AXStaticText", "Loading", y=120)])
+
+
+def test_a_site_that_stumbled_is_reloaded_not_filled_in_again():
+    a, _ = session("find a flight", LIST, LIST, Judge())
+    a._stumbles = {}
+    say = lambda t: a._site_stumbled(t, "https://x.example/")  # noqa: E731
+    assert "f5" in say("Results\nOops, something went wrong.") and not say("All good")
+    assert say("Something went wrong") and not say("Something went wrong")  # twice is enough
+
+
+def test_the_date_is_told():
+    import datetime
+
+    assert str(datetime.date.today().year) in ag.today()
+
+
+def test_a_question_about_a_purchase_is_not_a_purchase():
+    assert not ag.has_consequence("one purchase was paid twice. which one, and how much was it?")
+    assert not ag.has_consequence("what does this order cost?")
+    assert ag.has_consequence("find the cheapest one and buy it, then tell me the price") and ag.has_consequence("Order it. How long does it take?")
+    assert ag.has_consequence("send the mail") and ag.has_consequence("pay this bill")
+
+
+def test_a_field_that_moved_and_rewrote_the_words_took_them():
+    old = [item("AXTextField", "Date", y=400)]
+    new = [item("AXTextField", "Date", y=100, value="Fri, Mar 12")]
+    found = types.SimpleNamespace(label="AXTextField 'Date'", x=10, y=405)
+    a, _ = session("find a flight", new, new, Judge())
+    took, _ = asyncio.run(a._typed_took(found, "03/12/2027", ag.LiveAgent._snap_of(old), None))
+    assert took and "Fri, Mar 12" in a._rewrote
+    b, _ = session("find a flight", new, new, Judge())
+    took, _ = asyncio.run(b._typed_took(found, "03/12/2027", ag.LiveAgent._snap_of(new), None))
+    assert not took  # it held that before

@@ -60,6 +60,12 @@ def leaves_task(line: str, target_label: str, unsaved: bool, request: str) -> st
     return ""
 
 
+# The site itself stumbled: loading the page once more usually helps, filling it in again does not.
+WENT_WRONG = re.compile(r"\b(?:something went wrong|went wrong on our (?:end|side)|(?:couldn'?t|could not|failed to) (?:load|be loaded)|"
+                        r"(?:an )?(?:unexpected|internal|server) error)\b", re.I)
+RELOAD_HINT = "The site itself stumbled. Press f5 once to load this page again; don't start over or fill it in again."
+
+
 def page_problems(before: set[str] | None, after: set[str] | None) -> list[str]:
     """Problems the page started reporting after the action (new text only, not ones already there)."""
     if before is None or after is None:

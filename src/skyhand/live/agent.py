@@ -45,6 +45,7 @@ Tools:
     type "text"        press enter         press cmd+a       wait 300
     goto "https://..." launch "App name"     drag @"item" @"place"    drag @"item 1" @"item 2" @"item 3" @"place" (moves them all at once)
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
+    read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
   Send the whole plan, not one click: every call costs the user a second or two, a line costs almost nothing. Put every step you can foresee in one act(), up to 20 lines, also those on things that only appear after an earlier line (an option of the menu you open, a day in the calendar, its Done button, then Search): Skyhand waits for each to appear and checks it before it clicks. If a line can't be done, the rest is not run and you hear exactly where it stopped, so planning ahead is safe. Example, a new calendar entry: ['click @"New event"', 'type "Dentist"', 'click @"Start date"', 'click @"Next" until @"May 2027"', 'click @"4 May"', 'click @"Reminder"', 'click @"1 hour before"', 'click @"Save"'].
@@ -199,7 +200,9 @@ ANSWER_WAIT_S = 4.0  # the model answers a result in about 0.7 s; only a silence
 DRAG_WAIT_S = 4.0  # a file list is slow to show that something has left it
 AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
-MAX_LINES = 20
+MAX_LINES = 40
+READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
+READ_IN_ACT_CHARS = 2500  # of each page read on the way
 ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
@@ -210,6 +213,7 @@ ASKS_ANSWER = re.compile(r"\b(tell me|let me know|what|which|when|who|whose|wher
 # Steps that can't be taken back, or that others see: a second look is worth its second.
 CONSEQUENCE = re.compile(r"\b(book|submit|send|order|pay|buy|purchase|check ?out|reserve|register|sign up|post|publish|"
                          r"delete|remove|transfer|unsubscribe)\b", re.I)
+ORDERED = re.compile(r"(?:^|[.,;:!?\n]\s*|\b(?:and|then|to|please|also|you|me|sky|skyhand|just|now)\s+)(?:" + CONSEQUENCE.pattern + ")", re.I)
 MAX_FINISH_REJECTIONS = 2  # finish said not_done this often: stop rather than redo (a second order, a second booking)
 ASKS_TO_MOVE = re.compile(r"\b(drag|move|drop|put|place|reorder|rearrange|sort|swap|slide|arrange)\b", re.I)
 STOP_WORDS = re.compile(r"^\s*(stop|cancel|wait|hold on|pause|never ?mind|that'?s (?:it|all|enough))\b", re.I)
@@ -273,6 +277,20 @@ def shows_words(goal: str, els: list[dict]) -> bool:
         if said and any(n[i:i + len(said)] == said for i in range(len(n) - len(said) + 1)):
             return True
     return False
+
+
+def has_consequence(request: str) -> bool:
+    """Does the request order something that can't be taken back? A question may only mention one
+    ("which order was paid twice?"); there it counts where an order stands ("find it and buy it")."""
+    return bool((ORDERED if ASKS_ANSWER.search(request) else CONSEQUENCE).search(request))
+
+
+def today() -> str:
+    """The date here, as the model needs it for "March 12" or "next Friday": Sunday, December 20, 2026."""
+    import datetime
+
+    d = datetime.date.today()
+    return f"{d:%A}, {d:%B} {d.day}, {d.year}"
 
 
 def together(lines: list[str]) -> list[str]:
@@ -516,6 +534,8 @@ class LiveAgent:
     _looping = False  # inside "until": pressing the same again is the point
     _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
+    _rewrote = ""  # what a field made of the words typed into it
+    _stumbles: dict = {}  # pages that said their site failed, and how often
     _opened: dict = {}  # addresses opened during this request, and how often
     _patience = 0.0  # extra time a target may take to appear, after an earlier line of the same batch
 
@@ -1467,6 +1487,27 @@ class LiveAgent:
                 "screen": await self._screen_context(SCREEN_IN_RESULT)}
 
     async def _act(self, lines: list[str], *, before: set[str] | None = None) -> dict:
+        """Carry out the lines; what a "read" among them saw comes back with the result, even of a failed one."""
+        self._reads: list[str] = []
+        res = await self._act_lines(lines, before=before)
+        if self._reads:
+            res["read"] = self._reads
+        return res
+
+    async def _read_here(self, was: set[str] | None) -> str:
+        """The text of the page or window the line before brought up (was: the screen before that line)."""
+        end = time.monotonic() + self.perf.click_change_wait_s
+        while was is not None and time.monotonic() < end:
+            now = await self._snapshot(fresh=True)
+            if now is not None and any(not LINK_PREVIEW.match(l) for l in now ^ was):
+                break
+            await asyncio.sleep(0.04)
+        await self._page_in()
+        self._screen_text_cache = None
+        text = await self._rest_of_page("") or await self._screen_context(READ_IN_ACT_CHARS)
+        return text if len(text) <= READ_IN_ACT_CHARS else text[:READ_IN_ACT_CHARS] + " (there is more)"
+
+    async def _act_lines(self, lines: list[str], *, before: set[str] | None = None) -> dict:
         done: list[str] = []
         typed: list[tuple] = []  # (field, text) typed in this batch since its last submit
         picking = False  # a click opened a dropdown's list: typing moves to an option, Enter chooses it
@@ -1501,9 +1542,15 @@ class LiveAgent:
         ambiguous_click = None
         picture = self.s.ring.newest() if hasattr(self.s, "ring") else None
         drew = any(re.match(r"\s*(draw|stroke|drag)\b", l, re.I) for l in lines)
+        was = None  # the screen before a line whose outcome is read next
         async with self.act_lock:
             for idx, line in enumerate(lines):
                 self._last_found = None
+                if READ_LINE.match(line):
+                    self._reads.append(await self._read_here(was))
+                    done.append("read (ok)")
+                    continue
+                was = await self._snapshot(recent=True) if idx + 1 < len(lines) and READ_LINE.match(lines[idx + 1]) else None
                 if page_moved and line.strip().lower().startswith("click"):
                     await asyncio.sleep(self.perf.scroll_settle_s)
                 # A line before this one may still be bringing up what this one needs (a list, a new folder).
@@ -1786,6 +1833,8 @@ class LiveAgent:
         readable = before is not None and after is not None and not simulated
         if typed_ok and res.get("ok") and changed.startswith("Nothing"):
             changed = "The typed text now shows on screen."
+        if self._rewrote:
+            changed, self._rewrote = f"{changed} {self._rewrote}.".strip(), ""
         if changed:
             res["changed"] = changed
             self._changes.append(changed)
@@ -1807,6 +1856,9 @@ class LiveAgent:
                     rest = await self._rest_of_page(screen_body)
                     if rest:
                         res["further_down"] = rest
+                stumbled = self._site_stumbled(screen_body + "\n" + res.get("further_down", ""), _address(after or set()))
+                if stumbled:
+                    res["next"] = stumbled
                 request = self.request or self.user_text
                 if (request and not self.failures.counts and not DOWNLOAD.search(request)
                         and not ASKS_ANSWER.search(request)
@@ -2045,7 +2097,17 @@ class LiveAgent:
             text = await self._rest_of_page(out)
             if text:
                 res["further_down"] = text
+            stumbled = self._site_stumbled(out + "\n" + text, _address(self._snap_of(els) or set()))
+            if stumbled:
+                res["next"] = stumbled
         return res
+
+    def _site_stumbled(self, text: str, address: str) -> str:
+        """The page says its own site failed: what to do about it (a reload, at most twice for one page)."""
+        if not address or not any(len(l) <= 120 and policy.WENT_WRONG.search(l) for l in text.splitlines()):
+            return ""
+        self._stumbles[address] = self._stumbles.get(address, 0) + 1
+        return policy.RELOAD_HINT if self._stumbles[address] <= 2 else ""
 
     async def _rest_of_page(self, shown: str) -> str:
         """The page's text beyond what `shown` says already."""
@@ -2241,6 +2303,7 @@ class LiveAgent:
                     + text)
         else:
             text = (
+                f"[Today is {today()}.] "
                 "[New request — forget earlier tasks unless this message explicitly continues them. "
                 "Do not repeat or recap what you already finished; work on this only.]\n"
                 + text
@@ -2628,6 +2691,7 @@ class LiveAgent:
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
         self._dismissed = set()
         self._opened = {}
+        self._stumbles = {}
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
         self.driving, self.drive_steps, self.drive_stopped = bool(request.strip()), 0, ""
@@ -2819,7 +2883,7 @@ class LiveAgent:
                       "visible after a submit."
                     + (f"\nWhat the screen showed earlier (to check the choice the request asks for):\n"
                        f"{chr(10).join(l for l in self.seen_text.splitlines() if VALUE.search(l))[-1500:]}"
-                       if CHOOSING.search(request) else "")
+                       if CHOOSING.search(request) or ASKS_ANSWER.search(request) else "")
                     + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}")
             evidence = text
             try:
@@ -2860,7 +2924,7 @@ class LiveAgent:
         (its numbers already checked) was there to read. Not for steps with consequences."""
         failures = getattr(self, "failures", None) or policy.FailureLog()
         chose = CHOOSING.search(BY_PLACE.sub(" ", request) if getattr(self, "_as_expected", False) else request)
-        if failures.in_a_row or CONSEQUENCE.search(request) or chose and not answer.strip():
+        if failures.in_a_row or has_consequence(request) or chose and not answer.strip():
             return False
         if any(CONSEQUENCE.search(m.group(1)) for a in self.acted
                if (m := re.match(r'(?:click|double)\s+@"([^"]+)"', a)) and m.group(1) not in self._titles):
@@ -2885,6 +2949,18 @@ class LiveAgent:
                           after: set[str] | None) -> tuple[bool, set[str] | None]:
         """Did the typed text land in the field (or appear on screen)? Poll fresh AX briefly:
         OS key events and rich editors often update a few milliseconds after the batch returns."""
+        name = re.sub(r"^\S+ ", "", found.label).strip("'")
+
+        def rewritten() -> bool:
+            """The field may have moved (its calendar opened), and the site may write it in its own way
+            ("03/12/2027" becomes "Fri, Mar 12"): a field of that name holds something it didn't before."""
+            for e in els or []:
+                if e.get("role") in TEXT_ROLES and e.get("value") and name and e.get("title") == name \
+                        and not self._snap_of([e]) & (before or set()):
+                    self._rewrote = f"{name} now holds {str(e['value'])[:80]!r}"
+                    return True
+            return False
+
         els = await self._read_elements(fresh=True)
         latest = self._snap_of(els)
         if policy.text_took(text, self._value_at_point(els, found.x, found.y), before, latest):
@@ -2898,7 +2974,7 @@ class LiveAgent:
             latest = self._snap_of(els)
             if policy.text_took(text, self._value_at_point(els, found.x, found.y), before, latest):
                 return True, latest if latest is not None else after
-        return False, latest if latest is not None else after
+        return rewritten(), latest if latest is not None else after
 
     async def _value_at(self, found) -> str | None:
         """What the element under this point shows now (a dropdown's chosen option)."""
