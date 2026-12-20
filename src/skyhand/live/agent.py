@@ -347,6 +347,9 @@ CLOCK = re.compile(r"\b(?:[01]?\d|2[0-3])(?:[:.h][0-5]\d|\s?[ap]\.?m\b)", re.I)
 ASKS_UNTIL = re.compile(r"\b(?:until|till)\s+(?!(?:then|now|today|tomorrow|tonight|noon|midnight|\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)?\b))(.{4,160})", re.I | re.S)
 
 
+DRAWS = re.compile(r"\b(?:draw|sketch|paint)\b\s+(?:me\s+)?(.{4,200})", re.I | re.S)
+
+
 def plan_lacks(request: str, answer: str, notes: list[str]) -> str:
     """What a plan the user asked for still needs before it can be called one; "" when it isn't asked or is complete."""
     if not ASKS_PLAN.search(request or ""):
@@ -411,6 +414,15 @@ def has_consequence(request: str) -> bool:
     """Does the request order something that can't be taken back? A question may only mention one
     ("which order was paid twice?"); there it counts where an order stands ("find it and buy it")."""
     return bool((ORDERED if ASKS_ANSWER.search(request) else CONSEQUENCE).search(request))
+
+
+def next_year_note() -> str:
+    """The rule for dates, with this year's own example: on December 20, 2026 an early March is in 2027."""
+    import datetime
+
+    d = datetime.date.today()
+    past = d - datetime.timedelta(days=30)
+    return f"{past:%B} {past.day} now means {past:%B} {past.day}, {past.year + 1}"
 
 
 def today() -> str:
@@ -670,6 +682,7 @@ class LiveAgent:
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
     _pictured: int | None = None  # the last screen picture the model was given in a message
+    _redraws = 0  # how often a drawing was sent back for a missing part
     _beaten = False  # the answer was sent back once, as the page lists a better one
     _plan_said = 0  # how often a plan was sent back for what it lacks
     _spoken = ""  # what the model said in its last turn, when it called nothing
@@ -2831,7 +2844,7 @@ class LiveAgent:
                     + text)
         else:
             text = (
-                f"[Today is {today()}. Speak and answer in the language of the request, whatever language the pages are in.] "
+                f"[Today is {today()}. A day named without its year is the next one to come: {next_year_note()}. Speak and answer in the language of the request, whatever language the pages are in.] "
                 "[New request — forget earlier tasks unless this message explicitly continues them. "
                 "Do not repeat or recap what you already finished; work on this only.]\n"
                 + text
@@ -3229,6 +3242,8 @@ class LiveAgent:
         self._notes = []
         self._plan_said = 0
         self._beaten = False
+        self._redraws = 0
+        self._pictured = None
         self._unread = []
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
@@ -3399,6 +3414,13 @@ class LiveAgent:
                 return {"ok": True, "status": "not_done", "why": why, "next": f"Wait: {why}. Check each against all conditions "
                         "of the request. If one fits, that is the answer; if none does, call finish again as before."}
         goal = ASKS_UNTIL.search(request)
+        drawn = DRAWS.search(request) if any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted) else None
+        if drawn and self._redraws < 3 and not await self._reached(f"the drawing shows {drawn.group(1).strip()}, with every part that is named"):
+            self._redraws += 1
+            why = f"the drawing doesn't show all of it yet: {drawn.group(1).strip()}"
+            self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
+            return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the picture that comes with "
+                    "this, see which parts are missing or in the wrong place, and draw those."}
         if goal and not await self._reached(goal.group(1).strip()):
             why = f"not reached yet: the screen doesn't show \"{goal.group(1).strip()}\""
             self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}

@@ -644,6 +644,7 @@ class _Reader:
             (self._answered.add if page_has_content(out) else self._answered.discard)(hwnd)
         name_fields(out)
         name_cells(out)
+        name_buttons(out)
         if desktop:
             kinds = desktop_kinds()
             for e in out:
@@ -708,6 +709,29 @@ def page_has_content(els: list) -> bool:
     return page is not None and any(
         e is not page and e.name and page.x <= e.x + e.w / 2 <= page.x + page.w and page.y <= e.y + e.h / 2 <= page.y + page.h
         for e in els)
+
+
+def name_buttons(els: list) -> None:
+    """A button that is only a picture (a cross, a gear) goes by where it is: "unnamed button right of Thank you!".
+    Without any name it could be seen in the picture of the screen, but not asked for."""
+    texts = [e for e in els if e.name and e.role in ("text", "button", "link", "tabitem") and len(e.name) <= 60 and e.w > 0]
+    taken: dict[str, int] = {}
+    for b in sorted((e for e in els if e.role == "button" and not e.name and 8 <= e.w <= 400 and 8 <= e.h <= 400),
+                    key=lambda e: (e.y, e.x)):
+        bx, by = b.x + b.w / 2, b.y + b.h / 2
+
+        def gap(t) -> float:
+            return max(t.x - bx, 0, bx - t.x - t.w) + 1.5 * max(t.y - by, 0, by - t.y - t.h)
+
+        near = min(texts, key=gap, default=None)
+        if near is None or gap(near) > 400:
+            name = "unnamed button"
+        else:
+            side = ("right of" if bx > near.x + near.w else "left of" if bx < near.x else
+                    "above" if by < near.y else "below" if by > near.y + near.h else "on")
+            name = f"unnamed button {side} {near.name}"
+        taken[name] = taken.get(name, 0) + 1
+        b.name = name if taken[name] == 1 else f"{name} ({taken[name]})"
 
 
 def column_after(col: str, n: int) -> str:

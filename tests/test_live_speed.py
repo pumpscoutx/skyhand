@@ -976,3 +976,34 @@ def test_every_message_carries_the_screen_as_it_is():
     asyncio.run(go())
     assert sent[0] == ("play this game", 1) and "parts" not in sent[1][0]
     assert sent[2][0]["parts"][0]["inlineData"]["mimeType"] == "image/jpeg"
+
+
+def test_a_button_that_is_only_a_picture_can_be_asked_for():
+    from skyhand.act.uia_win import Element, name_buttons
+
+    def e(role, name, x, y, w, h):
+        return Element(role, name, "", x, y, w, h, True, True, False)
+
+    els = [e("text", "All done", 100, 100, 200, 30), e("button", "", 330, 95, 30, 30), e("button", "Save", 100, 200, 80, 30), e("button", "", 110, 240, 30, 30)]
+    name_buttons(els)
+    assert [x.name for x in els if x.role == "button"] == ["unnamed button right of All done", "Save", "unnamed button below Save"]
+
+
+def test_a_date_without_a_year_is_the_next_one():
+    import datetime
+
+    past = datetime.date.today() - datetime.timedelta(days=30)
+    assert str(past.year + 1) in ag.next_year_note() and f"{past:%B}" in ag.next_year_note()
+
+
+def test_a_drawing_is_looked_at_before_it_is_done():
+    a, _ = session("draw a boat with a sail", LIST, LIST, Judge())
+    asked = []
+
+    async def reached(goal):
+        asked.append(goal)
+        return len(asked) > 1
+
+    a._reached, a.acted, a._redraws = reached, ["draw line 1 1 2 2 -> ok"], 0
+    assert "doesn't show all of it" in asyncio.run(a.tool_finish(summary="Drawn."))["why"] and "a boat with a sail" in asked[0]
+    assert "doesn't show all of it" not in asyncio.run(a.tool_finish(summary="Drawn."))["why"]
