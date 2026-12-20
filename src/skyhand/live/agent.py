@@ -206,6 +206,7 @@ AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
 FILL_LINE = re.compile(r'^\s*fill\s+@?"?([A-Z]{1,2})(\d{1,6})"?\s*[:\s]\s*(.+)$', re.I | re.S)  # a table, from this cell on
+CELL_LABEL = re.compile(r"^AXCell '[A-Z]{1,2}\d{1,6}'$")
 SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re.I)  # the table just filled in, by this column
 DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
@@ -303,6 +304,15 @@ def unsorted(els: list[dict]) -> str:
         return ""
     return ("no column of the spreadsheet is in order: the sorting didn't happen. For a table you filled in: "
             "sort @\"<column>1\" descending (or ascending)")
+
+
+# "I'll check the next one": the answer is still to come.
+GOING_ON = re.compile(r"\b(?:i'?ll|i will|i'?m|i am|let me|let'?s|next|now|still|first,|checking|looking|going to|need to|so far)\b|\?", re.I)
+
+
+ASKS_TO_WRITE = re.compile(r"\b(?:put|write|type|fill|enter|copy|paste|add|insert|list)\b.{0,120}?\b(?:in|into|in to|to|on)\b.{0,30}?"
+                           r"\b(?:spread ?sheet|sheet|table|document|doc|note|notes|file|form|cells?|columns?)\b", re.I | re.S)
+WROTE = re.compile(r"\s*(?:type|fill|sort|drag|press (?:ctrl|cmd)\+v)\b", re.I)
 
 
 def has_consequence(request: str) -> bool:
@@ -561,6 +571,7 @@ class LiveAgent:
     _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
     _nudged: frozenset | set = frozenset()  # addresses whose page was woken
+    _spoken = ""  # what the model said in its last turn, when it called nothing
     _filled: dict = {}  # what Skyhand typed into the cells of a spreadsheet
     _unread: list = []  # figures put into a table that stand in nothing that was read
     _rewrote = ""  # what a field made of the words typed into it
@@ -827,6 +838,7 @@ class LiveAgent:
                 ev.kind == "turn_complete" and self._last_event_t - self._owed_t > SAME_MESSAGE_S:
             self._owed_t = 0.0  # the model has answered the last result
         if ev.kind == "tool_call":
+            self._spoken = ""
             now = time.monotonic()
             running = any(not t.done() for t in self._calls)
             # Calls of one message arrive together; a later one was decided before the running one's result.
@@ -878,6 +890,7 @@ class LiveAgent:
             if self.agent_text.strip():
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
                 await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
+                self._spoken = self.agent_text
             self.agent_text = ""
         elif ev.kind == "usage" and ev.usage:
             self.metrics.usage.add(ev.usage)
@@ -1775,6 +1788,16 @@ class LiveAgent:
                 if picking and verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
                     continue  # "select all" means nothing in an open list
                 batch = [resolved]
+                if verb == "type" and field_at is not None and CELL_LABEL.match(field_at.label):
+                    # A cell of a spreadsheet is opened first (not all notice words typed on a closed one), and left
+                    # again, or the words are not in it yet.
+                    leaves = idx + 1 < len(lines) and re.match(r"\s*press\s+(?:tab|enter|return)\b", lines[idx + 1], re.I)
+                    batch = ["press delete", "press f2", resolved, *([] if leaves else ["press enter"])]
+                    text = re.search(r'"(.*)"', resolved, re.S)
+                    if text and not text.group(1).startswith("=") and len(re.sub(r"\D", "", text.group(1))) >= 3:
+                        known = "\n".join([request, self.seen_text])
+                        if any(not on_screen(v, known) for v in values(text.group(1))):
+                            self._unread = [*self._unread, text.group(1)]
                 if picking and verb == "type":
                     batch.append("press enter")
                 if verb == "type" and editing and not selected and not picking:
@@ -2825,6 +2848,7 @@ class LiveAgent:
         self._opened = {}
         self._stumbles = {}
         self._filled = {}
+        self._spoken = ""
         self._nudged = set()
         self._unread = []
         self.failures = policy.FailureLog()
@@ -2921,9 +2945,24 @@ class LiveAgent:
                 self.stop_driving("step or time budget used up")
                 await self.s.emit("note", text="Stopped: this request took too many steps. Tell me if I should go on.")
                 continue
+            if await self._spoken_answer():
+                continue
             self.drive_steps += 1
             self._turn_ended = False
             await self.backend.send_text(self.next_step_text())
+
+    async def _spoken_answer(self) -> bool:
+        """The model said the answer instead of calling finish: check that, rather than ask for it again."""
+        said, self._spoken = (self.agent_text or self._spoken).strip(), ""
+        if not self.acted or not ASKS_ANSWER.search(self.request) or not values(said) or not said.endswith((".", "!")) \
+                or GOING_ON.search(said) or self.finish_rejections:
+            return False
+        fin = await self.tool_finish(summary=said, answer=said)
+        if fin.get("status") == "confirmed":
+            self.stop_driving("finish: confirmed")
+            return True
+        self.finish_rejections, self.outcome = 0, None  # it never claimed to be done
+        return False
 
     def next_step_text(self) -> str:
         done = "; ".join(self.acted[-5:]) or "nothing yet"
@@ -2966,6 +3005,8 @@ class LiveAgent:
             problems.append(f"not seen in the screen's text: {', '.join(missing[:5])} (read() it, don't guess)")
         if self._unread and any(not on_screen(v, screen) for c in self._unread for v in values(c)):
             problems.append("figures in the table were not seen in anything read: " + ", ".join(self._unread[:6]))
+        if ASKS_TO_WRITE.search(request) and not any(WROTE.match(a) for a in self.acted):
+            problems.append("the user asked to have something written there, and nothing was typed")
         if ASKS_SORTED.search(request) and (why := unsorted(await self._read_elements(recent=True) or [])):
             problems.append(why)
         if DOWNLOAD.search(request) and getattr(self.s, "download_dirs", None):

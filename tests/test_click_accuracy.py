@@ -154,3 +154,36 @@ def test_a_control_that_moved_away_is_not_clicked_through_the_page_behind_it(mon
     assert r.landing(box, [(1035, 263)])[0] == 0  # the app only names the page, but the button is there
     monkeypatch.setattr(r, "_read", lambda h: [page, el("button", 1250, 330, 70, 26, True)], raising=False)
     assert r.landing(box, [(1035, 263)])[0] is None  # it moved
+
+
+def test_the_thing_near_another_is_not_the_other():
+    from skyhand.live.click_guard import match_ax_strict
+
+    def link(name, x, y, w):
+        return {"role": "AXLink", "title": name, "x": x, "y": y, "w": w, "h": 12, "enabled": True}
+
+    rows = []
+    for i, (head, n) in enumerate((("A garden in winter", 12), ("The lake is frozen", 40), ("Bread at home", 12))):
+        rows += [link(head, 60, 100 + 36 * i, 300), link("hide", 200, 113 + 36 * i, 30), link(f"{n} comments", 300, 113 + 36 * i, 80)]
+    pick = lambda t: match_ax_strict(t, rows)[0]  # noqa: E731
+    assert pick("40 comments near The lake is frozen") is rows[5]
+    assert pick("12 comments near Bread at home") is rows[8] and pick("12 comments near A garden in winter") is rows[2]
+    assert pick("hide near The lake is frozen") is rows[4]
+
+
+def test_a_wrapped_link_is_clicked_on_its_words():
+    from skyhand.act.uia_win import Element, surrounds
+
+    link = (100, 100, 400, 40)
+    paragraph = Element("text", "long text", "", 100, 98, 700, 44, True, False)
+    assert surrounds(link, paragraph)
+    assert not surrounds(link, Element("link", "the link", "", 100, 100, 400, 40, True, True))
+    assert not surrounds(link, Element("text", "part", "", 100, 100, 180, 20, True, False))
+
+
+def test_nothing_typed_is_not_written():
+    from skyhand.live import agent as ag
+
+    assert ag.ASKS_TO_WRITE.search("put the ten longest rivers into the spreadsheet") and ag.ASKS_TO_WRITE.search("write this in a note")
+    assert not ag.ASKS_TO_WRITE.search("put the kettle in the basket") and not ag.ASKS_TO_WRITE.search("open the note")
+    assert ag.WROTE.match('type "x" -> ok') and not ag.WROTE.match('click @"x" -> ok')

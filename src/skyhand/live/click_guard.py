@@ -58,6 +58,47 @@ def begins_with(target: str, candidates: list[dict]) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
+BESIDE = re.compile(r"\s+(?:near(?: to)?|next to|beside|under|below)\s+", re.I)
+
+
+def beside_it(target: str, candidates: list[dict]) -> dict | None:
+    """"12 comments near <headline>": of the things with the first name, the one closest to the second.
+    Never the second itself. None when the words don't split that way on this screen, or two are as close."""
+    from .click_target import BUTTON_ROLES
+    from .resolve import INTERACTIVE, once
+
+    parts = BESIDE.split(target, maxsplit=1)
+    what, by = (words(p) for p in parts) if len(parts) == 2 else ([], [])
+    if not what or not by:
+        return None
+    live = [(c, words(str(c.get("title") or c.get("label") or ""))) for c in candidates if c.get("w", 0) > 0 and c.get("h", 0) > 0]
+
+    def holds(n: list[str], said: list[str]) -> bool:
+        return any(n[i:i + len(said)] == said for i in range(len(n) - len(said) + 1))
+
+    can = [(c, n) for c, n in live if c.get("role") in BUTTON_ROLES | set(INTERACTIVE) and c.get("role") not in ("AXStaticText", "AXTab")]
+    things = [c for c, n in can if n == what] or [c for c, n in can if holds(n, what) and not holds(n, by)]
+    things = once(things)
+    anchors = [c for c, n in live if holds(n, by) and c.get("role") not in ("AXTab", "document")]
+    if not things or not anchors:
+        return None
+
+    def gap(c: dict) -> float:
+        (x, y), out = _centre(c), []
+        for a in anchors:
+            if a is c:
+                continue
+            dx = max(a["x"] - x, 0, x - a["x"] - a["w"])
+            dy = max(a["y"] - y, 0, y - a["y"] - a["h"])
+            out.append(dy + 0.25 * dx)
+        return min(out, default=float("inf"))
+
+    ranked = sorted(things, key=gap)
+    if gap(ranked[0]) == float("inf") or len(ranked) > 1 and gap(ranked[1]) - gap(ranked[0]) < 3:
+        return None
+    return ranked[0]
+
+
 def tab_called(target: str, candidates: list[dict]) -> dict | None:
     """The one tab whose name begins with what was asked: browsers add notes to it (what it plays or uses)."""
     said = words(target)
@@ -190,6 +231,9 @@ def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | No
             return pair, 1.2
         return None  # several controls with that very name: the model says which, Skyhand never guesses
     if not same:
+        placed = beside_it(target, pool)
+        if placed is not None:
+            return placed, 1.2
         begun = holds_it(target, pool) or begins_with(target, pool) or part_of_name(target, pool) \
             or tab_called(target, pool)
         if begun is not None:

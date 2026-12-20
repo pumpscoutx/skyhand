@@ -540,7 +540,7 @@ class _Reader:
 
         with self._lock:
             uia = self._uia()
-            covering = ""
+            covering, around = "", None  # around: the first point where only what surrounds the control answers
             for i, (px, py) in enumerate(points):
                 pt = wintypes.POINT(round(px), round(py))
                 top = self.user32.WindowFromPoint(pt)
@@ -551,10 +551,15 @@ class _Reader:
                     continue
                 hit = self._at(uia, pt)
                 if hit is None or lands(rect, hit):
-                    if hit is not None and only_holds(rect, hit) and not self._still_there(rect):
-                        return None, ""  # only the page behind it: the control has moved away
+                    if hit is not None and surrounds(rect, hit):
+                        # Some apps never report more than this; but a link wrapped over two lines has only
+                        # its paragraph at the centre: another point may be on the link itself.
+                        around = i if around is None else around
+                        continue
                     return i, ""
                 covering = covering or hit.name
+            if around is not None:
+                return (around, "") if self._still_there(rect) else (None, "")  # (gone: the control has moved away)
             return None, covering[:80]
 
     def _still_there(self, rect, slack: float = 5) -> bool:
@@ -898,6 +903,13 @@ def lands(rect, hit: Element, slack: float = 4) -> bool:
     ix = max(0.0, min(x + w, hx + hw) - max(x, hx))
     iy = max(0.0, min(y + h, hy + hh) - max(y, hy))
     return ix * iy > 0.5 * min(w * h, hw * hh) and not hit.actionable
+
+
+def surrounds(rect, hit: Element, slack: float = 4) -> bool:
+    """Is `hit` what is around the control (its paragraph, pane or page) rather than the control?"""
+    x, y, w, h = rect
+    return (hit.x <= x + slack and hit.y <= y + slack and hit.x + hit.w >= x + w - slack and hit.y + hit.h >= y + h - slack
+            and hit.w * hit.h > 1.3 * w * h)
 
 
 def only_holds(rect, hit: Element) -> bool:

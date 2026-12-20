@@ -675,3 +675,16 @@ def test_a_page_that_stays_blank_is_woken_once(monkeypatch):
     shown[:] = [bar]
     asyncio.run(a._page_in())
     assert woken == [1]
+
+
+def test_an_answer_that_was_only_said_is_checked_at_once():
+    a, _ = session("how many seats are left?", [item("AXStaticText", "Seats left: 34")], [], Judge())
+    a.acted, a._filled, a._unread, a.seen_text = ['click @"Seats" -> ok'], {}, [], "Seats left: 34"
+    stopped = []
+    a.stop_driving = stopped.append
+    a.agent_text = "I'll look at the 34 rows next."
+    assert not asyncio.run(a._spoken_answer())
+    a.agent_text = "There are 99 seats left."  # seen nowhere
+    assert not asyncio.run(a._spoken_answer()) and a.outcome is None and not stopped
+    a.agent_text = "There are 34 seats left."
+    assert asyncio.run(a._spoken_answer()) and stopped
