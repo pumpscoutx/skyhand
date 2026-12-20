@@ -46,6 +46,8 @@ Tools:
     goto "https://..." launch "App name"     drag @"item" @"place"    drag @"item 1" @"item 2" @"item 3" @"place" (moves them all at once)
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
     fill @"<first cell>" <cell> | <cell>\\n<cell> | <cell> (the whole real table into a spreadsheet at once, headings included, from that cell on: cells apart with |, rows with \\n; what is worked out goes in as a formula)
+    set @"<slider>" "<value>" (moves a slider to a number or time, step by step: set @"Earliest departure" "2:00 PM" is written like that)
+    press right 5 times (a key, that many times)
     sort @"C1" descending (puts the table you filled in into order by that column)
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
     read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
@@ -207,6 +209,7 @@ DRAG_WAIT_S = 4.0  # a file list is slow to show that something has left it
 AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
+SET_LINE = re.compile(r'^\s*set\s+@?"(.+?)"\s+(?:to\s+)?"?(.+?)"?\s*$', re.I)  # a slider, to this value
 FREEHAND = re.compile(r"\b(pen|pencil|brush|free ?hand|marker|crayon|draw)\b", re.I)  # tools that stay taken up
 RELOAD_KEY = re.compile(r"^\s*press\s+(?:f5|(?:ctrl|cmd)\+r)\s*$", re.I)
 NOTE_LINE = re.compile(r'^\s*note\s+"?(.+?)"?\s*$', re.I | re.S)  # take down these facts from the page in front
@@ -408,6 +411,22 @@ def _site(address: str) -> str:
     return re.sub(r"^\w+://", "", address.split(" = ", 1)[-1].strip("' ")).split("/", 1)[0]
 
 
+SLIDER_STEPS = 120
+
+
+def slider_value(text: str) -> float | None:
+    """A slider's value as a number: "2:00 PM" -> 840 (minutes), "45 %" -> 45."""
+    t = re.search(r"(\d{1,2})(?::(\d\d))?\s*([ap])\.?m\b", text or "", re.I)
+    if t:
+        h = int(t[1]) % 12 + (12 if t[3].lower() == "p" else 0)
+        return h * 60 + int(t[2] or 0)
+    t = re.search(r"(\d{1,2}):(\d\d)", text or "")
+    if t:
+        return int(t[1]) * 60 + int(t[2])
+    n = re.search(r"-?\d+(?:[.,]\d+)?", text or "")
+    return float(n.group(0).replace(",", ".")) if n else None
+
+
 def request_short(request: str) -> str:
     return " ".join((request or "").split())[:300]
 
@@ -443,6 +462,18 @@ def together(lines: list[str]) -> list[str]:
             out[-1] = "drag " + " ".join([*last[:-1], *refs])
         else:
             out.append(line)
+    return out
+
+
+REPEAT = re.compile(r"^\s*(press\s+.+?)\s+(\d{1,3})\s*(?:times|x)\s*$", re.I)
+
+
+def times(lines: list[str]) -> list[str]:
+    """"press right 12 times": the key, that many times (at most 60)."""
+    out = []
+    for line in lines:
+        m = REPEAT.match(line)
+        out += [m.group(1)] * min(int(m.group(2)), 60) if m else [line]
     return out
 
 
@@ -682,6 +713,7 @@ class LiveAgent:
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
     _pictured: int | None = None  # the last screen picture the model was given in a message
+    _tool_label = ""  # the button last clicked: the drawing tool in hand
     _looks = 0  # how often the screen did not show what was said to be done
     _beaten = False  # the answer was sent back once, as the page lists a better one
     _plan_said = 0  # how often a plan was sent back for what it lacks
@@ -1122,7 +1154,7 @@ class LiveAgent:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
         line = re.sub(r'^(\s*(?:click|double|move|scroll)\s+)(?=")', r"\1@", line, flags=re.I)  # click "Save": the @ forgotten
         if drawing.is_drawing(line):
-            stroke, why = drawing.to_screen(line, await self._drawing_square())
+            stroke, why = drawing.to_screen(line, await self._drawing_square(), self._tool_label)
             if stroke:
                 self._let_press(stroke)
             return stroke, why
@@ -1529,7 +1561,7 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         else:
             lines = list(lines or ())
-        lines = together([inner_quotes(l) for l in lines])
+        lines = together([inner_quotes(l) for l in times(lines)])
         if not lines:
             return {"ok": False, "error": "no lines"}
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
@@ -1841,6 +1873,37 @@ class LiveAgent:
         status = f"fill: {put} rows (ok)" + (f" (worked out: {shown[:600]})" if shown else "")
         return status, ("some cells took something else: " + "; ".join(wrong[:6])) if wrong else ""
 
+    async def _set(self, line: str) -> tuple[str, str]:
+        """Move a slider to a value, with its arrow keys, reading it after each step: (what was done, what went wrong)."""
+        name, want = SET_LINE.match(line).groups()
+        f = await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
+        if f is None or f.role != "AXSlider":
+            return "", f"there is no slider called {name!r} on screen"
+        goal = slider_value(want)
+        if goal is None:
+            return "", f"{want!r} isn't a value a slider can be set to (a number or a time)"
+
+        async def now() -> float | None:
+            for e in await self._read_elements(fresh=True) or []:
+                if e.get("role") == "AXSlider" and abs(e["x"] + e["w"] / 2 - f.x) < 400 and str(e.get("title")) == name.split(" near ")[0]:
+                    return slider_value(str(e.get("value") or ""))
+            return None
+
+        out = await self.s.live_act([f"click {f.x} {f.y}"])
+        if failed(out[-1]):
+            return "", out[-1]
+        last, key, steps = await now(), None, 0
+        while last is not None and steps < SLIDER_STEPS and abs(last - goal) > 1e-9:
+            key = key or ("right" if goal > last else "left")
+            await self.s.live_act([f"press {key}"])
+            steps, was, last = steps + 1, last, await now()
+            if last == was or last is None:
+                break  # at the end of its range
+            if (key == "right") == (last > goal) and last != goal:
+                break  # gone past it: the nearest step beyond is kept
+        self.last_act_t = self.s.clock.now()
+        return f"set {name} (now {last if last is not None else 'unknown'}, after {steps} steps)", "" if last is not None else "its value can't be read"
+
     async def _sort(self, line: str) -> tuple[str, str]:
         """Put the rows of the table Skyhand filled in into order by one column. Only that table: in one
         of the user's, what a cell shows may be a formula, which typing it again would destroy."""
@@ -1995,8 +2058,9 @@ class LiveAgent:
                     self._reads.append(await self._read_here(was))
                     done.append("read (ok)")
                     continue
-                if FILL_LINE.match(line) or SORT_LINE.match(line):
-                    status, err = await (self._fill(line) if FILL_LINE.match(line) else self._sort(line))
+                if FILL_LINE.match(line) or SORT_LINE.match(line) or SET_LINE.match(line):
+                    status, err = await (self._fill(line) if FILL_LINE.match(line) else self._sort(line) if SORT_LINE.match(line)
+                                         else self._set(line))
                     if status:
                         done.append(status)
                         self.acted.append(f"{line.strip()[:120]} -> {status}"[:300])
@@ -2170,6 +2234,8 @@ class LiveAgent:
                     selected = True
                 elif verb == "type":
                     editing = False
+                if verb == "click" and self._last_found is not None and self._last_found.role in ("AXButton", "AXRadioButton", "AXCheckBox"):
+                    self._tool_label = self._last_found.label
                 if verb == "click" and resolved:
                     tool = None if self._last_found is None or FREEHAND.search(self._last_found.label) else resolved
                 elif verb == "stroke":

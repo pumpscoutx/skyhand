@@ -1081,3 +1081,32 @@ def test_the_square_is_placed_in_the_picture():
     assert "from 200 200 to 600 1000" in a._square_note() and "(X - 200) / 0.400" in a._square_note()
     a._square = None
     assert a._square_note() == ""
+
+
+def test_a_shape_tool_draws_from_one_drag():
+    from skyhand.live import drawing
+
+    pen, _ = drawing.to_screen("draw oval 0 0 1000 1000", (0, 0, 100))
+    shaped, _ = drawing.to_screen("draw oval 0 0 1000 1000", (0, 0, 100), "AXRadioButton 'Ellipse'")
+    assert len(pen.split()) > 40 and shaped == "stroke 0 0 100 100"
+    box, _ = drawing.to_screen("draw rectangle 0 0 1000 500", (0, 0, 100))
+    assert box == "stroke 0 0 100 0 100 50 0 50 0 0"
+
+
+def test_a_key_can_be_pressed_many_times_and_a_slider_set():
+    assert ag.times(["press right 3 times", "wait 1"]) == ["press right"] * 3 + ["wait 1"] and len(ag.times(["press up 500 times"])) == 60
+    assert ag.slider_value("2:00 PM") == 840 and ag.slider_value("12:00 AM") == 0 and ag.slider_value("14:30") == 870 and ag.slider_value("45 %") == 45
+    slider = {"role": "AXSlider", "title": "Earliest", "value": "12:00 AM", "x": 100, "y": 100, "w": 20, "h": 20}
+    a, _ = session("leave after 2 pm", [slider], [slider], Judge())
+    presses = []
+
+    async def act(lines):
+        presses.extend(lines)
+        if lines[-1] == "press right":
+            slider["value"] = f"{(ag.slider_value(slider['value']) // 60 + 1) % 12 or 12}:00 {'PM' if len([p for p in presses if p == 'press right']) >= 12 else 'AM'}"
+        return ["ok"] * len(lines)
+
+    a.s.live_act = act
+    a.resolver.find = lambda *_, **__: asyncio.sleep(0, types.SimpleNamespace(x=110, y=110, role="AXSlider"))
+    status, err = asyncio.run(a._set('set @"Earliest" "2:00 PM"'))
+    assert not err and "now 840" in status and presses.count("press right") == 14

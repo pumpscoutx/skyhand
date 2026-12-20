@@ -25,16 +25,17 @@ def is_drawing(line: str) -> bool:
 
 def parse(line: str) -> tuple[str, list[tuple[float, float]]] | str:
     """(kind, points) of a draw line, or what is wrong with it."""
-    m = re.match(r"\s*(?:draw|stroke)\s*(line|curve|oval|ellipse|circle|polyline|path)?\b", line, re.I)
-    kind = {"ellipse": "oval", "circle": "oval", "path": "curve"}.get((m.group(1) or "line").lower(), (m.group(1) or "line").lower())
+    m = re.match(r"\s*(?:draw|stroke)\s*(line|curve|oval|ellipse|circle|polyline|path|rectangle|rect|box|square)?\b", line, re.I)
+    kind = {"ellipse": "oval", "circle": "oval", "path": "curve", "rectangle": "box", "rect": "box", "square": "box"}.get(
+        (m.group(1) or "line").lower(), (m.group(1) or "line").lower())
     n = [float(v) for v in NUMBER.findall(line[m.end():])]
     if len(n) < 4 or len(n) % 2:
         return "draw needs pairs of numbers: draw line X1 Y1 X2 Y2 ... (0 to 1000)"
     if not all(0 <= v <= 1000 for v in n):
         return "draw positions go from 0 to 1000"
     pts = list(zip(n[::2], n[1::2]))
-    if kind == "oval" and len(pts) != 2:
-        return "draw oval takes the two corners of the box around it: draw oval X1 Y1 X2 Y2"
+    if kind in ("oval", "box") and len(pts) != 2:
+        return f"draw {kind} takes the two corners of the box around it: draw {kind} X1 Y1 X2 Y2"
     if kind != "oval" and len(pts) > MAX_STROKE_POINTS:
         return f"at most {MAX_STROKE_POINTS} points in one stroke: split it"
     return kind, pts
@@ -42,6 +43,9 @@ def parse(line: str) -> tuple[str, list[tuple[float, float]]] | str:
 
 def outline(kind: str, pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """The points the pen goes through."""
+    if kind == "box":
+        (x1, y1), (x2, y2) = pts
+        return [(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]
     if kind == "oval":
         (x1, y1), (x2, y2) = pts
         cx, cy, rx, ry = (x1 + x2) / 2, (y1 + y2) / 2, abs(x2 - x1) / 2, abs(y2 - y1) / 2
@@ -104,13 +108,20 @@ def free_square(els: list[dict], width: int, height: int) -> tuple[float, float,
     return ax + (aw - side) / 2, ay + (ah - side) / 2, side
 
 
-def to_screen(line: str, square: tuple[float, float, float]) -> tuple[str | None, str | None]:
-    """A draw line as one press on screen (frame pixels), or (None, what is wrong)."""
+# A shape tool (a rectangle, an ellipse, a line) makes its shape from one drag, corner to corner: the pen's path
+# around an oval would only become a dot or a dash with it.
+SHAPE_TOOL = re.compile(r"\b(rectangle|rect|box|square|ellipse|oval|circle|line|arrow|diamond)\b", re.I)
+
+
+def to_screen(line: str, square: tuple[float, float, float], tool: str = "") -> tuple[str | None, str | None]:
+    """A draw line as one press on screen (frame pixels), or (None, what is wrong). tool: what is in hand."""
     got = parse(line)
     if isinstance(got, str):
         return None, got
     x, y, side = square
-    pts = [(round(x + px / 1000 * side), round(y + py / 1000 * side)) for px, py in outline(*got)]
+    kind, given = got
+    path = given if SHAPE_TOOL.search(tool or "") and len(given) == 2 else outline(kind, given)
+    pts = [(round(x + px / 1000 * side), round(y + py / 1000 * side)) for px, py in path]
     pts = [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
     if len(pts) == 1:
         pts.append((pts[0][0] + 1, pts[0][1]))  # a dot
