@@ -476,3 +476,23 @@ def test_a_selecting_click_is_let_through_only_because_ctrl_is_held():
 
     assert ask("held input: control", ["click 5 5"])
     assert not ask("risk 0.9", ["click 5 5"]) and not ask("held input: control", [])
+
+
+def test_cookies_are_declined_where_that_is_offered():
+    notice = [item("AXStaticText", "We use cookies and data", y=10), item("AXButton", "Accept all", y=90)]
+    both = [*notice, item("AXButton", "Reject all", y=40)]
+    for els, y in ((both, 40), (notice, 20)):  # (20: where this stand-in finds "Accept all")
+        a, _ = session("find a flight", els, els, Judge())
+        line, err = asyncio.run(a._resolve_line('click @"Accept all"'))
+        assert err is None and y <= int(line.split()[-1]) <= y + 30, (line, err)
+    assert not ag.COOKIE_ACCEPT.match("Accept invitation") and not ag.COOKIE_ACCEPT.match("Allow access")
+
+
+def test_the_same_address_is_not_opened_over_and_over():
+    a, _ = session("find a flight", LIST, LIST, Judge())
+    a._opened = {}
+    said = []
+    for _ in range(3):
+        a._last_batch = None
+        said.append(asyncio.run(a._act(['goto "https://shop.example/"'])))
+    assert "already" in str(said[-1].get("error")) and "opened this address" not in str(said[:2])

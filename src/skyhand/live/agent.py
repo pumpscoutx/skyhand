@@ -336,6 +336,9 @@ COOKIE_DECLINE = re.compile(r"^\s*((?:reject|decline|refuse|deny)\b.{0,60}\bcook
                             r"reject(?: all)?(?: cookies)?|decline(?: all)?(?: cookies)?|refuse(?: all)?|deny(?: all)?|"
                             r"(?:use |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|"
                             r"continue without accepting|do not consent|manage options? ?- ?reject)\s*$", re.I)
+COOKIE_ACCEPT = re.compile(r"^\s*(?:accept|agree|allow)\b(?: (?:to )?(?:all|the use of))?(?: cookies\b.{0,80})?\s*$|"
+                           r"^\s*(?:i (?:agree|accept)|accept (?:and|&) (?:continue|close))\s*$", re.I)
+MAX_STARTS_OVER = 2  # the same address opened this often in one request: once more brings the same page
 PROMPT_CONTEXT = re.compile(r"\b(newsletter|subscribe|sign ?up|notifications?|install|download (?:the|our) app|"
                             r"get the app|join|offer|discount)\b", re.I)
 PROMPT_DISMISS = re.compile(r"^\s*(no,? thanks?(?: you)?|not now|maybe later|skip(?: for now)?|no thank you|later)\s*$", re.I)
@@ -513,6 +516,7 @@ class LiveAgent:
     _looping = False  # inside "until": pressing the same again is the point
     _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
+    _opened: dict = {}  # addresses opened during this request, and how often
     _patience = 0.0  # extra time a target may take to appear, after an earlier line of the same batch
 
     def __init__(
@@ -961,6 +965,16 @@ class LiveAgent:
                     if there:
                         msg += f". What can be clicked now: {there}"
                     return None, msg
+                if strict and COOKIE_ACCEPT.match(desc):  # the same notice may offer to decline: that is what is pressed
+                    els = await self._read_elements(recent=True) or []
+                    no = blocker(els, " ".join(str(e.get("title") or "") for e in els), self.request or self.user_text)
+                    if no is not None and no["why"].startswith("cookie"):
+                        from .resolve import Found
+
+                        desc = str(no.get("title") or no.get("label"))
+                        f = Found(round(no["x"] + no["w"] / 2), round(no["y"] + no["h"] / 2),
+                                  f"{no['role']} {desc!r}", "ax", 0.0, role=no["role"],
+                                  box=(no["x"], no["y"], no["w"], no["h"]))
                 if strict:
                     from .click_guard import validate_resolved_click
 
@@ -1630,6 +1644,12 @@ class LiveAgent:
                     effect_wait_s = max(effect_wait_s, float(getattr(perf, "click_change_wait_s", 0.9)))
                 elif verb in ("type", "press"):
                     effect_wait_s = max(effect_wait_s, float(getattr(perf, "change_wait_s", 0.08)))
+                if verb == "goto":
+                    seen = self._opened[resolved] = self._opened.get(resolved, 0) + 1
+                    if seen > MAX_STARTS_OVER:
+                        return {"ok": False, "done": done, "error": "You have opened this address "
+                                f"{seen - 1} times already and it went the same way. Don't start over: try something "
+                                "different from where you are, or tell the user plainly what the page says."}
                 opener = getattr(self.s, "open_url", None) if verb == "goto" else None
                 out = [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
                 status = out[-1] if out else "no result"
@@ -2607,6 +2627,7 @@ class LiveAgent:
         self._nav_hint = None
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
         self._dismissed = set()
+        self._opened = {}
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
         self.driving, self.drive_steps, self.drive_stopped = bool(request.strip()), 0, ""
