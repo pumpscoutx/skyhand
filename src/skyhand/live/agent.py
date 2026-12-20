@@ -315,7 +315,7 @@ def unsorted(els: list[dict]) -> str:
 GOING_ON = re.compile(r"\b(?:i'?ll|i will|i'?m|i am|let me|let'?s|next|now|still|first,|checking|looking|going to|need to|so far)\b|\?", re.I)
 
 
-ASKS_TO_WRITE = re.compile(r"\b(?:put|write|type|fill|enter|copy|paste|add|insert|list)\b.{0,120}?\b(?:in|into|in to|to|on)\b.{0,30}?"
+ASKS_TO_WRITE = re.compile(r"\b(?:put|write|type|fill|enter|copy|paste|add|insert|list|correct|fix|change|update|edit|replace|rewrite)\b.{0,120}?\b(?:in|into|in to|to|on)\b.{0,30}?"
                            r"\b(?:spread ?sheet|sheet|table|document|doc|note|notes|file|form|cells?|columns?)\b", re.I | re.S)
 WROTE = re.compile(r"\s*(?:type|fill|sort|drag|press (?:ctrl|cmd)\+v)\b", re.I)
 

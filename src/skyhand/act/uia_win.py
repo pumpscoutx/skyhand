@@ -831,9 +831,10 @@ def read_below(max_chars: int = 6000) -> str:
     return r.below(max_chars) if r else ""
 
 
-def nudge_page(_=None) -> bool:
+def nudge_page(times: int | None = None) -> bool:
     """A browser tab shown for the first time may not hand out its page, however often its window is asked for it,
-    until something is asked about a point on it, as a screen reader following the mouse does. Nothing moves."""
+    until something is asked about a point on it, as a screen reader following the mouse does (nothing moves).
+    When that didn't help twice, its window is made a little shorter for a moment, then exactly as it was."""
     r = _the_reader()
     if not r:
         return False
@@ -842,7 +843,15 @@ def nudge_page(_=None) -> bool:
         return False
     r.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(box))
     with r._lock:
-        return r._at(r._uia(), wintypes.POINT((box.left + box.right) // 2, (box.top + box.bottom) // 2)) is not None
+        found = r._at(r._uia(), wintypes.POINT((box.left + box.right) // 2, (box.top + box.bottom) // 2)) is not None
+    w, h = box.right - box.left, box.bottom - box.top
+    if (times or 0) >= 2 and h >= 200 and not any(r.user32.GetAsyncKeyState(b) & 0x8000 for b in (1, 2, 4)):
+        keep = 0x0002 | 0x0004 | 0x0010 | 0x0200  # its place, its layer, the keyboard and the windows over it
+        r.user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h - (1 if times == 2 else 40), keep)
+        time.sleep(0.12 if times == 2 else 0.3)
+        r.user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h, keep)
+        found = True
+    return found
 
 
 def reveal(name: str) -> str:
