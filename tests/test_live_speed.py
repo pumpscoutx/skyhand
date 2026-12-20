@@ -805,3 +805,26 @@ def test_a_column_with_gaps_is_not_sorted():
     a._filled = {"A1": "Size", "A2": "5", "A3": "=B9", "A4": "7"}
     status, err = asyncio.run(a._sort('sort @"A1"'))
     assert not status and "A3" in err
+
+
+def test_a_note_takes_down_only_what_the_page_says():
+    from skyhand.live import notes
+
+    page = "Oakham\n12,500 (4,800)\nElmley\n9,100"
+
+    class Model:
+        async def stream(self, messages, **_):
+            assert "Oakham" in messages[0].content
+            yield "Town | People\nOakham | 12,500\n"
+            yield "Norton | 77,000\nElmley | 9100"
+
+    text, bad = asyncio.run(notes.take(Model(), "people of each town", page))
+    assert text == "Town | People\nOakham | 12,500\nElmley | 9100" and bad == ["Norton | 77,000"]
+
+    a, _ = session("put the towns in the sheet", LIST, LIST, Judge())
+    a._notes, a.seen_text = [], ""
+    a.s.read_below = lambda n: asyncio.sleep(0, page)
+    a.decider = types.SimpleNamespace(provider=Model())
+    res = asyncio.run(a._act(['note "people of each town"']))
+    assert res["ok"] and "Oakham | 12,500" in res["notes"] and "12,500" in a.seen_text
+    assert "Oakham" in asyncio.run(a._act(["wait 1"]))["notes"]  # they stay

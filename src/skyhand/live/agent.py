@@ -47,9 +47,10 @@ Tools:
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
     fill @"<first cell>" <cell> | <cell>\\n<cell> | <cell> (the whole real table into a spreadsheet at once, headings included, from that cell on: cells apart with |, rows with \\n; what is worked out goes in as a formula)
     sort @"C1" descending (puts the table you filled in into order by that column)
+    note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
     read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
-  Facts and figures come from the page you read, never from memory.
+  Facts and figures come from the page you read, never from memory. To use facts from a page somewhere else (a table, a form, a message, a comparison): open the page and note them, then the next page and note, then go back and write from your notes. Notes read the whole page at once, so never scroll for them; say exactly what you need (which items, which values).
   Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
   Send the whole plan, not one click: every call costs the user a second or two, a line costs almost nothing. Put every step you can foresee in one act(), up to 20 lines, also those on things that only appear after an earlier line (an option of the menu you open, a day in the calendar, its Done button, then Search): Skyhand waits for each to appear and checks it before it clicks. If a line can't be done, the rest is not run and you hear exactly where it stopped, so planning ahead is safe. Example, a new calendar entry: ['click @"New event"', 'type "Dentist"', 'click @"Start date"', 'click @"Next" until @"May 2027"', 'click @"4 May"', 'click @"Reminder"', 'click @"1 hour before"', 'click @"Save"'].
   until repeats a click or scroll until something shows: click @"Next" until @"May 2027", scroll @"the page" 0 5 until @"Reviews". Use it instead of pressing again and again yourself.
@@ -206,11 +207,13 @@ DRAG_WAIT_S = 4.0  # a file list is slow to show that something has left it
 AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
+NOTE_LINE = re.compile(r'^\s*note\s+"?(.+?)"?\s*$', re.I | re.S)  # take down these facts from the page in front
 FILL_LINE = re.compile(r'^\s*fill\s+@?"?([A-Z]{1,2})(\d{1,6})"?\s*[:\s]\s*(.+)$', re.I | re.S)  # a table, from this cell on
 CELL_LABEL = re.compile(r"^AXCell '[A-Z]{1,2}\d{1,6}'$")
 SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re.I)  # the table just filled in, by this column
 DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
+NOTES_CHARS = 5000
 READ_IN_ACT_CHARS = 2500  # of each page read on the way, at least
 ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
@@ -632,6 +635,7 @@ class LiveAgent:
     _scrolls = 0  # acts in a row that only scrolled
     _page_text: tuple | None = None
     _given: dict = {}  # page address -> (how far the model was given its text, that text)
+    _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
     _spoken = ""  # what the model said in its last turn, when it called nothing
     _wrote_at = ""  # the page whose spreadsheet Skyhand typed into
@@ -1636,9 +1640,14 @@ class LiveAgent:
         self._reads: list[str] = []
         self._read_most = max(READ_IN_ACT_CHARS, WHOLE_LIST_CHARS // max(1, sum(bool(READ_LINE.match(l)) for l in lines)))
         res = await self._act_lines(lines, before=before)
+        if self._notes:  # they stay in front of it until the task is done
+            res["notes"] = "\n\n".join(self._notes)[-NOTES_CHARS:]
+            if any(NOTE_LINE.match(l) for l in lines):
+                for big in ("further_down", "screen"):  # the note is what was wanted from this page
+                    res.pop(big, None)
         if self._reads:
             res["read"] = self._reads
-            if all(READ_LINE.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines):  # only looked: that nothing changed is no failure
+            if all(READ_LINE.match(l) or NOTE_LINE.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines):  # only looked: that nothing changed is no failure
                 res.pop("changed", None)
                 res.pop("no_progress", None)
         return res
@@ -1753,8 +1762,37 @@ class LiveAgent:
         status, err = await self._fill(f'fill @"{cols[0]}{rows[0]}" {table}')
         return status.replace("fill:", f"sorted by {by}:", 1), err
 
+    async def _note(self, what: str, was: set[str] | None) -> str:
+        """Take down these facts from the whole page in front, however long it is; why not, or ""."""
+        from . import notes
+
+        await self._arrived(was)
+        more, provider = getattr(self.s, "read_below", None), getattr(self.decider, "provider", None)
+        page = (await more(notes.PAGE_CHARS) if more is not None else "") or await self._screen_context(READ_MAX_CHARS)
+        if not page.strip():
+            return "there is no text on this screen to take notes from"
+        self.seen_text = (self.seen_text + "\n" + page)[-200_000:]
+        title = next((str(e.get("title")) for e in await self._read_elements(recent=True) or [] if e.get("role") == "document"
+                      and e.get("title")), "this screen")
+        try:
+            text, bad = await notes.take(provider, what, page) if provider is not None else ("", [])
+        except Exception as exc:
+            self.metrics.errors.append(f"note: {exc}"[:200])
+            text, bad = "", []
+        if not text:
+            return f"couldn't take that down from {title!r}: use read and pick it out yourself"
+        self._notes.append(f"[Noted from {title}: {what}]\n{text}" + (f"\n({len(bad)} lines left out: not on the page)" if bad else ""))
+        return ""
+
     async def _read_here(self, was: set[str] | None) -> str:
         """The text of the page or window the line before brought up (was: the screen before that line)."""
+        await self._arrived(was)
+        self._screen_text_cache = None
+        text = await self._rest_of_page("", give=True) or await self._screen_context(self._read_most)
+        return text if len(text) <= self._read_most else text[:self._read_most] + " (there is more)"
+
+    async def _arrived(self, was: set[str] | None) -> None:
+        """Wait until what the line before opened is there (was: the screen before that line)."""
         end = time.monotonic() + self.perf.click_change_wait_s
         while was is not None and time.monotonic() < end:
             now = await self._snapshot(fresh=True)
@@ -1762,9 +1800,6 @@ class LiveAgent:
                 break
             await asyncio.sleep(0.04)
         await self._page_in()
-        self._screen_text_cache = None
-        text = await self._rest_of_page("", give=True) or await self._screen_context(self._read_most)
-        return text if len(text) <= self._read_most else text[:self._read_most] + " (there is more)"
 
     async def _act_lines(self, lines: list[str], *, before: set[str] | None = None) -> dict:
         done: list[str] = []
@@ -1806,6 +1841,12 @@ class LiveAgent:
         async with self.act_lock:
             for idx, line in enumerate(lines):
                 self._last_found = None
+                if NOTE_LINE.match(line):
+                    err = await self._note(NOTE_LINE.match(line).group(1), was)
+                    if err:
+                        return {"ok": False, "done": done, "error": err}
+                    done.append("note (ok)")
+                    continue
                 if READ_LINE.match(line):
                     self._reads.append(await self._read_here(was))
                     done.append("read (ok)")
@@ -1820,7 +1861,8 @@ class LiveAgent:
                     if err:
                         return {"ok": False, "done": done, "error": err}
                     continue
-                was = await self._snapshot(recent=True) if idx + 1 < len(lines) and READ_LINE.match(lines[idx + 1]) else None
+                was = await self._snapshot(recent=True) if idx + 1 < len(lines) and (
+                    READ_LINE.match(lines[idx + 1]) or NOTE_LINE.match(lines[idx + 1])) else None
                 if page_moved and line.strip().lower().startswith("click"):
                     await asyncio.sleep(self.perf.scroll_settle_s)
                 # A line before this one may still be bringing up what this one needs (a list, a new folder).
@@ -3059,6 +3101,7 @@ class LiveAgent:
         self._spoken = ""
         self._nudged = {}
         self._mine = set()
+        self._notes = []
         self._unread = []
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
