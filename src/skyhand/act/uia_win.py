@@ -831,9 +831,10 @@ def read_below(max_chars: int = 6000) -> str:
     return r.below(max_chars) if r else ""
 
 
-def nudge_page(_=None) -> bool:
+def nudge_page(times: int | None = None) -> bool:
     """A browser tab shown for the first time may never hand out its page, however often it is asked, until its
-    window changes size: one pixel shorter for a moment, then exactly as it was. Only the browser in front."""
+    window changes size: one pixel shorter for a moment (more when that
+    was not enough), then exactly as it was. Only the browser in front."""
     r = _the_reader()
     if not r:
         return False
@@ -847,8 +848,8 @@ def nudge_page(_=None) -> bool:
     if h < 200:
         return False
     keep = 0x0002 | 0x0004 | 0x0010 | 0x0200  # its place, its layer, the keyboard and the windows over it
-    user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h - 1, keep)
-    time.sleep(0.05)
+    user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h - (40 if times else 1), keep)
+    time.sleep(0.3 if times else 0.12)  # (a shorter one may go unnoticed)
     user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h, keep)
     return True
 

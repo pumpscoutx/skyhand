@@ -585,12 +585,12 @@ def test_a_table_is_typed_in_one_step_and_checked():
         typed.append(lines)
         row = len(typed)
         for k, l in zip("AB", [l for l in lines if l.startswith("type")]):
-            cells[f"{k}{row}"]["value"] = l[6:-1]
+            cells[f"{k}{row}"]["value"] = "6" if l[6:-1] == "=2*3" else l[6:-1]
         return ["ok"] * len(lines)
 
     a.s.live_act = act
     status, err = asyncio.run(a._fill('fill @"A1" name | amount\\nFerns | =2*3'))
-    assert "2 rows (ok)" in status and not err and "B2 = =2*3" in status
+    assert "2 rows (ok)" in status and not err and "B2 = 6" in status
     assert typed[0] == ["click 50 30", "press f2", 'type "name"', "press tab", "press f2", 'type "amount"', "press enter"]
     assert asyncio.run(a._fill('fill @"K1" x'))[1].startswith("there is no cell K1")
 
@@ -681,14 +681,14 @@ def test_a_page_that_stays_blank_is_woken(monkeypatch):
     async def els(**_):
         return list(shown)
 
-    async def nudge():
+    async def nudge(times):
         woken.append(1)
         shown.extend([page, item("AXButton", "Play", y=200), item("AXLink", "Home", y=300)])
 
     a._read_elements, a.s.nudge_page = els, nudge
     assert any("Play" in l for l in asyncio.run(a._page_in())) and woken == [1]
     shown[:] = [bar]
-    a.s.nudge_page = lambda: asyncio.sleep(0, woken.append(1))
+    a.s.nudge_page = lambda times: asyncio.sleep(0, woken.append(1))
     asyncio.run(a._page_in())
     asyncio.run(a._page_in())
     assert 2 <= len(woken) <= ag.NUDGES  # again, but not for ever
@@ -860,3 +860,21 @@ def test_a_note_knows_what_was_noted_before():
 
     asyncio.run(notes.take(Model(), "their people", "Oakham 12", "towns by size", "Oakham\nElmley"))
     assert "towns by size" in asked[0] and "Elmley" in asked[0]
+
+
+def test_a_cell_that_lost_a_keystroke_is_typed_again():
+    cells = {k: {"role": "AXCell", "title": k, "value": "", "x": 100 * i, "y": 20, "w": 100, "h": 20} for i, k in enumerate(("A1", "B1"))}
+    a, _ = session("put this in the sheet", list(cells.values()), list(cells.values()), Judge())
+    a._filled, a._unread, typed = {}, [], []
+
+    async def act(lines):
+        typed.append(lines)
+        if len(typed) == 1:
+            cells["A1"]["value"], cells["B1"]["value"] = "2", "="
+        else:
+            cells["B1"]["value"] = "4"
+        return ["ok"] * len(lines)
+
+    a.s.live_act = act
+    status, err = asyncio.run(a._fill('fill @"A1" 2 | =A1*2'))
+    assert not err and len(typed) == 2 and 'type "=A1*2"' in typed[1] and "B1 = 4" in status

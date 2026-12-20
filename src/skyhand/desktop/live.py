@@ -183,9 +183,9 @@ class WindowsLiveHost:
         """A control that has this name or shows these words: brought into view, and what it is called."""
         return str(await self._on_screen_thread("reveal", name, default="") or "")
 
-    async def nudge_page(self) -> bool:
+    async def nudge_page(self, times: int = 0) -> bool:
         """Wake a page that shows nothing to read although its tab is in front."""
-        return bool(await self._on_screen_thread("nudge_page", None, default=False))
+        return bool(await self._on_screen_thread("nudge_page", times, default=False))
 
     async def read_below(self, max_chars: int = 6000) -> str:
         """The text scrolled out of view in the window in front."""

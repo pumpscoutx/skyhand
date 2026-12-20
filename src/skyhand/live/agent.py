@@ -1060,6 +1060,9 @@ class LiveAgent:
                 # "scroll the page": nothing to look for, the middle of the screen scrolls it
                 return line[: m.start()] + f"{frame.width // 2} {frame.height // 2}" + line[m.end():], None
             if desc:
+                named = re.fullmatch(r"(?:cell\s+)?([A-Z]{1,2})\s?(\d{1,6})(?:\s+cell)?", desc.strip())
+                if named and "cell" in desc.lower() or named and " " in desc.strip():
+                    desc = named.group(1) + named.group(2)  # "cell A1", "A 1"
                 from .click_guard import forbid_click
 
                 why_click = forbid_click(desc, self.request or self.user_text)
@@ -1722,8 +1725,20 @@ class LiveAgent:
         await asyncio.sleep(self.perf.dismiss_settle_s)
         now = cells(await self._read_elements(fresh=True))
         plain = lambda t: re.sub(r"[\s,.']", "", str(t)).casefold()  # noqa: E731  (12,500 and 12500 are the same)
-        wrong = [f"{k} holds {str(now[k].get('value') or '')!r}, not {v!r}" for k, v in want.items()
-                 if k in now and not v.startswith("=") and plain(now[k].get("value") or "") != plain(v)]
+
+        def not_taken() -> list[str]:
+            """Cells that hold something else; a formula that shows as (part of) itself was not worked out."""
+            held = {k: str(now[k].get("value") or "") for k in want if k in now}
+            return [k for k, v in held.items() if (v.startswith("=") or not v if want[k].startswith("=") else plain(v) != plain(want[k]))]
+
+        for k in not_taken()[:12]:  # a keystroke got lost: that cell once more
+            c = now[k]
+            await self.s.live_act([f"click {round(c['x'] + c['w'] / 2)} {round(c['y'] + c['h'] / 2)}", "press delete", "press f2", "wait 60",
+                                   'type "' + want[k].replace("\\", "\\\\").replace('"', '\\"') + '"', "wait 60", "press enter"])
+        if not_taken():
+            await asyncio.sleep(self.perf.dismiss_settle_s)
+            now = cells(await self._read_elements(fresh=True))
+        wrong = [f"{k} holds {str(now[k].get('value') or '')!r}, not {want[k]!r}" for k in not_taken()]
         shown = "; ".join(f"{k} = {now[k].get('value') or ''}" for k, v in want.items() if k in now and v.startswith("="))
         status = f"fill: {put} rows (ok)" + (f" (worked out: {shown[:600]})" if shown else "")
         return status, ("some cells took something else: " + "; ".join(wrong[:6])) if wrong else ""
@@ -1805,6 +1820,9 @@ class LiveAgent:
         await self._arrived(was)
         self._screen_text_cache = None
         text = await self._rest_of_page("", give=True) or await self._screen_context(self._read_most)
+        if any(CELL_LABEL.match(f"AXCell {str(e.get('title'))!r}") for e in await self._read_elements(recent=True) or []
+               if e.get("role") == "AXCell"):
+            text = "(This is a spreadsheet: its cells are called A1, B1, A2... Use fill to write into it.)\n" + text
         return text if len(text) <= self._read_most else text[:self._read_most] + " (there is more)"
 
     async def _arrived(self, was: set[str] | None) -> None:
@@ -1987,7 +2005,8 @@ class LiveAgent:
                 if picking and verb == "press" and resolved.lower().split()[-1] in ("ctrl+a", "cmd+a"):
                     continue  # "select all" means nothing in an open list
                 wipes = verb == "press" and resolved.lower().split()[-1] in ("delete", "backspace")
-                if wipes and selected and not ASKS_TO_DELETE.search(request) and (
+                own_cell = field_at is not None and (m_c := re.search(r"'([A-Z]{1,2}\d+)'", field_at.label)) and m_c.group(1) in self._filled
+                if wipes and selected and not own_cell and not ASKS_TO_DELETE.search(request) and (
                         field_at is None or field_at.role not in TEXT_ROLES):
                     return {"ok": False, "done": done, "error": "that would delete everything that is selected, which the user did "
                             "not ask for. Nothing was deleted: write into empty cells, or beside what is there."}
@@ -2344,7 +2363,7 @@ class LiveAgent:
             if nudge is not None and (known_empty or time.monotonic() - start > NUDGE_AFTER_S) \
                     and times < NUDGES and time.monotonic() - last > NUDGE_AFTER_S:
                 self._nudged[_address(now)] = (times + 1, time.monotonic())
-                await nudge()
+                await nudge(times)
                 await asyncio.sleep(0.25)
                 els = await self._read_elements(fresh=True) or els
                 continue
