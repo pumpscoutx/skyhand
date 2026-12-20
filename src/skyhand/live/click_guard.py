@@ -58,6 +58,14 @@ def begins_with(target: str, candidates: list[dict]) -> dict | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def tab_called(target: str, candidates: list[dict]) -> dict | None:
+    """The one tab whose name begins with what was asked: browsers add notes to it (what it plays or uses)."""
+    said = words(target)
+    hits = [c for c in candidates if c.get("role") == "AXTab" and c.get("w", 0) > 0
+            and said and words(str(c.get("title") or ""))[:len(said)] == said]
+    return hits[0] if len(hits) == 1 else None
+
+
 def part_of_name(target: str, candidates: list[dict]) -> dict | None:
     """The one control whose name is the first part of what was asked ("Friday, March 12, 2027" for that and
     "departure date"), or holds all of it, word for word ("March 12"). None when several do."""
@@ -102,7 +110,7 @@ def holds_it(target: str, candidates: list[dict]) -> dict | None:
     from .resolve import TEXT_ROLES, once
 
     said = words(target)
-    live = [c for c in candidates if c.get("role") in TEXT_ROLES | {"AXPopUpButton", "AXMenuButton", "AXComboBox"}
+    live = [c for c in candidates if c.get("role") in {"AXCell"} | TEXT_ROLES | {"AXPopUpButton", "AXMenuButton", "AXComboBox"}
             and c.get("value") and c.get("w", 0) > 0 and c.get("h", 0) > 0]
     for shown in (lambda c: words(f"{c.get('title') or ''} {c['value']}"), lambda c: words(str(c["value"]))):
         hits = once([c for c in live if said and shown(c) == said])
@@ -182,7 +190,8 @@ def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | No
             return pair, 1.2
         return None  # several controls with that very name: the model says which, Skyhand never guesses
     if not same:
-        begun = holds_it(target, pool) or begins_with(target, pool) or part_of_name(target, pool)
+        begun = holds_it(target, pool) or begins_with(target, pool) or part_of_name(target, pool) \
+            or tab_called(target, pool)
         if begun is not None:
             return begun, 1.2
     m = pick_for_click(target, candidates, strict=True)
@@ -304,6 +313,9 @@ def validate_resolved_click(
         return why
     at = element_at_point(candidates, found.x, found.y) if candidates else None
     el = at
+    if closes_the_window(el, candidates) and not ASKS_TO_CLOSE.search(request or ""):
+        return ("that would close the window or tab itself, which the user did not ask for. To get back to another "
+                "tab, click that tab; a pop-up has its own close button: name it by the text beside it.")
     if el is not None and click_blocked_for_target(desc, el, request=request):
         name = candidate_text(el)
         return (
@@ -382,6 +394,22 @@ def hit_at_point(candidates: list[dict], x: int, y: int, label: str) -> bool:
 def _inside_hit(c: dict, x: int, y: int) -> bool:
     bx, by = c.get("x", 0), c.get("y", 0)
     return bx <= x <= bx + c.get("w", 0) and by <= y <= by + c.get("h", 0)
+
+
+ASKS_TO_CLOSE = re.compile(r"\b(clos\w*|quit|exit|shut|chiud\w*|ferme\w*|cerrar|schlie\S*)\b", re.I)
+CAPTION = {"minimise", "minimize", "maximise", "maximize", "restore"}
+
+
+def closes_the_window(el: dict | None, candidates: list[dict]) -> bool:
+    """The x of a window or of a browser's tab (not of something inside the page or app)."""
+    name = words(str((el or {}).get("title") or ""))
+    if not name or el.get("role") != "AXButton" or not set(name[:1]) & CLOSES:
+        return False
+    cy, (bar, page) = _centre(el)[1], page_of(candidates)
+    if bar is not None and page is not None and cy < bar.get("y", 0):
+        return True
+    return any(set(words(str(e.get("title") or ""))[:1]) & CAPTION and e.get("role") == "AXButton"
+               and abs(_centre(e)[1] - cy) <= 12 for e in candidates)
 
 
 def forbid_click(desc: str, request: str) -> str:

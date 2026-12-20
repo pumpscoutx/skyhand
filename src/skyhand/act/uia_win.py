@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import sys
 import threading
 import time
@@ -635,8 +636,9 @@ class _Reader:
             for o in (arr, req, cond, root):
                 _release(o)
         if cls.value.startswith("Chrome_WidgetWin"):
-            (self._answered.add if any(e.role == "document" for e in out) else self._answered.discard)(hwnd)
+            (self._answered.add if page_has_content(out) else self._answered.discard)(hwnd)
         name_fields(out)
+        name_cells(out)
         if desktop:
             kinds = desktop_kinds()
             for e in out:
@@ -693,6 +695,56 @@ class _Reader:
         return Element(role, name[:200], value[:200], r.left, r.top, w, h,
                        bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE,
                        self._flag(el, P_HAS_KEYBOARD_FOCUS))
+
+
+def page_has_content(els: list) -> bool:
+    """A page is there and has something in it (its frame alone comes first, and may stay empty until asked again)."""
+    page = max((e for e in els if e.role == "document"), key=lambda e: e.w * e.h, default=None)
+    return page is not None and any(
+        e is not page and e.name and page.x <= e.x + e.w / 2 <= page.x + page.w and page.y <= e.y + e.h / 2 <= page.y + page.h
+        for e in els)
+
+
+def column_after(col: str, n: int) -> str:
+    """The spreadsheet column n after this one: A, 2 -> C; Z, 1 -> AA."""
+    k = 0
+    for ch in col:
+        k = k * 26 + ord(ch) - 64
+    k, out = k + n, ""
+    while k:
+        k, r = divmod(k - 1, 26)
+        out = chr(65 + r) + out
+    return out
+
+
+def name_cells(els: list) -> None:
+    """In a grid with columns A, B, C... and rows 1, 2, 3..., the cells are called A1, B3 and so on (an empty
+    one has no name of its own), and what is in them is their value."""
+    cells = [e for e in els if e.role in ("dataitem", "headeritem", "header") and e.w > 0 and e.h > 0]
+    heads = [e for e in cells if re.fullmatch(r"[A-Z]{1,2}", e.name or "")]
+    tops = {}
+    for e in heads:
+        tops.setdefault(e.y, []).append(e)
+    cols = max(tops.values(), key=len, default=[])
+    if len(cols) < 3:
+        return
+    cols.sort(key=lambda e: e.x)
+    lefts = {}
+    for e in cells:
+        if re.fullmatch(r"\d{1,6}", e.name or "") and e.x + e.w <= cols[0].x + 3 and e.y > cols[0].y:
+            lefts.setdefault(e.x, []).append(e)
+    rows = max(lefts.values(), key=len, default=[])
+    if len(rows) < 3:
+        return
+    taken = {id(e) for e in cols} | {id(e) for e in rows}
+    for e in cells:
+        if id(e) in taken:
+            continue
+        cx, cy = e.x + e.w / 2, e.y + e.h / 2
+        col = next((c for c in cols if c.x <= cx < c.x + c.w), None)
+        row = next((r for r in rows if r.y <= cy < r.y + r.h), None)
+        if col is not None and row is not None and e.w <= 1.5 * col.w and e.h <= 1.5 * row.h:
+            e.value, e.name = e.value or e.name, f"{col.name}{row.name}"
 
 
 def name_fields(els: list[Element]) -> None:
@@ -772,6 +824,28 @@ def read_below(max_chars: int = 6000) -> str:
     """The text that is there but scrolled out of view ("" when none, or off Windows)."""
     r = _the_reader()
     return r.below(max_chars) if r else ""
+
+
+def nudge_page(_=None) -> bool:
+    """A browser tab shown for the first time may never hand out its page, however often it is asked, until its
+    window changes size: one pixel shorter for a moment, then exactly as it was. Only the browser in front."""
+    r = _the_reader()
+    if not r:
+        return False
+    user32, box = r.user32, wintypes.RECT()
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd or not r._class(hwnd).startswith("Chrome_WidgetWin") or any(
+            user32.GetAsyncKeyState(b) & 0x8000 for b in (1, 2, 4)):  # (not while a mouse button is held)
+        return False
+    user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(box))
+    w, h = box.right - box.left, box.bottom - box.top
+    if h < 200:
+        return False
+    keep = 0x0002 | 0x0004 | 0x0010 | 0x0200  # its place, its layer, the keyboard and the windows over it
+    user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h - 1, keep)
+    time.sleep(0.05)
+    user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h, keep)
+    return True
 
 
 def reveal(name: str) -> str:

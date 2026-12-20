@@ -550,3 +550,128 @@ def test_a_field_that_moved_and_rewrote_the_words_took_them():
     b, _ = session("find a flight", new, new, Judge())
     took, _ = asyncio.run(b._typed_took(found, "03/12/2027", ag.LiveAgent._snap_of(new), None))
     assert not took  # it held that before
+
+
+def _grid():
+    from skyhand.act.uia_win import Element
+
+    def e(name, x, y, role="dataitem"):
+        return Element(role, name, "", x, y, 100, 20, True, True, False)
+
+    heads = [e(c, 40 + 100 * i, 0) for i, c in enumerate("ABC")]
+    rows = [Element("dataitem", str(n), "", 0, 20 * n, 40, 20, True, True, False) for n in (1, 2, 3)]
+    inside = [e("", 40 + 100 * i, 20 * n) for n in (1, 2, 3) for i in range(3)]
+    inside[4].name = "Ferns"
+    return heads + rows + inside, inside
+
+
+def test_cells_of_a_spreadsheet_have_their_usual_names():
+    from skyhand.act.uia_win import column_after, name_cells
+
+    els, inside = _grid()
+    name_cells(els)
+    assert [c.name for c in inside] == ["A1", "B1", "C1", "A2", "B2", "C2", "A3", "B3", "C3"]
+    assert inside[4].value == "Ferns" and els[0].name == "A" and els[3].name == "1"
+    assert (column_after("A", 2), column_after("Z", 1), column_after("AZ", 1)) == ("C", "AA", "BA")
+
+
+def test_a_table_is_typed_in_one_step_and_checked():
+    cells = {f"{c}{r}": {"role": "AXCell", "title": f"{c}{r}", "value": "", "x": 100 * i, "y": 20 * r, "w": 100, "h": 20}
+             for r in (1, 2) for i, c in enumerate("AB")}
+    a, _ = session("put this in the sheet", list(cells.values()), list(cells.values()), Judge())
+    typed = []
+
+    async def act(lines):
+        typed.append(lines)
+        row = len(typed)
+        for k, l in zip("AB", [l for l in lines if l.startswith("type")]):
+            cells[f"{k}{row}"]["value"] = l[6:-1]
+        return ["ok"] * len(lines)
+
+    a.s.live_act = act
+    status, err = asyncio.run(a._fill('fill @"A1" name | amount\\nFerns | =2*3'))
+    assert "2 rows (ok)" in status and not err and "B2 = =2*3" in status
+    assert typed[0] == ["click 50 30", "press delete", "press f2", 'type "name"', "press tab",
+                        "press delete", "press f2", 'type "amount"', "press enter"]
+    assert asyncio.run(a._fill('fill @"K1" x'))[1].startswith("there is no cell K1")
+
+
+def test_a_window_is_not_closed_unasked():
+    from skyhand.live.click_guard import closes_the_window
+
+    caption = [item("AXButton", "Minimise", y=0), item("AXButton", "Close", y=0)]
+    inside = item("AXButton", "Close", y=300)
+    assert closes_the_window(caption[1], [*caption, inside]) and not closes_the_window(inside, [*caption, inside])
+
+
+def test_a_tab_is_found_although_the_browser_added_to_its_name():
+    from skyhand.live.click_guard import tab_called
+
+    tabs = [item("AXTab", "Budget - Memory usage - 87.3 MB"), item("AXTab", "Garden Wiki")]
+    assert tab_called("Budget", tabs) is tabs[0] and tab_called("Wiki", tabs) is None
+    assert tab_called("Budget", [*tabs, item("AXTab", "Budget 2025")]) is None
+
+
+def test_figures_that_were_never_read_are_not_put_in_a_table():
+    a, _ = session("put the towns in the sheet", LIST, LIST, Judge())
+    a.seen_text, a._unread = "Oakham 12,500", []
+    line = 'fill @"A1" Oakham | 12500\\nElmley | 98700'
+    _, why = asyncio.run(a._fill(line))
+    assert "98700" in why and "12500" not in why and "nothing was typed" in why
+    assert "98700" in str(a._unread)  # and finish will say so if it is typed all the same
+
+
+def test_sorted_is_checked_where_it_can_be():
+    cell = lambda n, v: {"role": "AXCell", "title": n, "value": v}  # noqa: E731
+    mixed = [cell("B1", "Size"), cell("B2", "5"), cell("B3", "9"), cell("B4", "7")]
+    assert ag.unsorted(mixed) and not ag.unsorted(mixed[:3]) and not ag.unsorted([])
+    assert not ag.unsorted([*mixed, cell("C2", "1.5"), cell("C3", "20"), cell("C4", "1,000")])
+
+
+def test_a_page_frame_without_content_has_not_answered():
+    from skyhand.act.uia_win import Element, page_has_content
+
+    page = Element("document", "Page", "", 0, 100, 800, 600, True, False, False)
+    tab = Element("tabitem", "Page", "", 0, 0, 80, 20, True, True, False)
+    text = Element("text", "Hello", "", 10, 200, 80, 20, True, False, False)
+    assert not page_has_content([tab, page]) and page_has_content([tab, page, text]) and not page_has_content([tab])
+
+
+def test_a_filled_table_is_sorted_with_its_formulas():
+    els = [{"role": "AXCell", "title": k, "value": v} for k, v in
+           {"A1": "Town", "B1": "Size", "C1": "Twice", "A2": "Oakham", "B2": "5", "C2": "10", "A3": "Elmley", "B3": "9", "C3": "18"}.items()]
+    a, _ = session("sort the towns by size", els, els, Judge())
+    a._filled = {"A1": "Town", "B1": "Size", "C1": "Twice", "A2": "Oakham", "B2": "5", "C2": "=B2*2", "A3": "Elmley", "B3": "9", "C3": "=B3*2"}
+    lines = []
+
+    async def fill(line):
+        lines.append(line)
+        return "fill: 2 rows (ok)", ""
+
+    a._fill = fill
+    status, err = asyncio.run(a._sort('sort @"C1" descending'))
+    assert lines == ['fill @"A2" Elmley | 9 | =B2*2\nOakham | 5 | =B3*2'] and not err and "sorted by C" in status
+    a._filled = {}
+    assert "its Data menu" in asyncio.run(a._sort('sort @"C1"'))[1]
+
+
+def test_a_page_that_stays_blank_is_woken_once(monkeypatch):
+    bar = {"role": "AXTextField", "title": "Address and search bar", "value": "a.example", "x": 100, "y": 40, "w": 600, "h": 30}
+    page = {"role": "document", "title": "", "x": 0, "y": 80, "w": 1200, "h": 600}
+    monkeypatch.setattr(ag, "NUDGE_AFTER_S", 0.05)
+    monkeypatch.setattr(ag, "OPENING_WAIT_S", 0.5)
+    a, _ = session("read this", [bar], [bar], Judge())
+    a._nudged, shown, woken = set(), [bar], []
+
+    async def els(**_):
+        return list(shown)
+
+    async def nudge():
+        woken.append(1)
+        shown.extend([page, item("AXButton", "Play", y=200), item("AXLink", "Home", y=300)])
+
+    a._read_elements, a.s.nudge_page = els, nudge
+    assert any("Play" in l for l in asyncio.run(a._page_in())) and woken == [1]
+    shown[:] = [bar]
+    asyncio.run(a._page_in())
+    assert woken == [1]

@@ -45,8 +45,11 @@ Tools:
     type "text"        press enter         press cmd+a       wait 300
     goto "https://..." launch "App name"     drag @"item" @"place"    drag @"item 1" @"item 2" @"item 3" @"place" (moves them all at once)
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
+    fill @"<first cell>" <cell> | <cell>\\n<cell> | <cell> (the whole real table into a spreadsheet at once, headings included, from that cell on: cells apart with |, rows with \\n; what is worked out goes in as a formula)
+    sort @"C1" descending (puts the table you filled in into order by that column)
     read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
+  Facts and figures come from the page you read, never from memory.
   Drawing: each draw line is one pen stroke (press, follow the points, let go). Its numbers go from 0 to 1000 in a square Skyhand fits into the free part of the canvas (0 0 is its top left corner), so proportions stay right; only draw takes numbers. To draw a picture: click the pencil or freehand tool once, then send the whole picture in one act(), 8 to 30 draw lines: fill the square (about 100 to 900), each part once, parts touching where they join, a circle as wide as it is high; big outlines first, then every part that makes it recognisable (for an animal: head, ears, eyes, nose, body, legs, tail). With a shape tool (rectangle, ellipse, line, arrow), one shape is one draw line with exactly two points, a corner and the opposite corner (never trace its outline); choose the tool again before each shape. Never scroll, click or move to draw.
   Send the whole plan, not one click: every call costs the user a second or two, a line costs almost nothing. Put every step you can foresee in one act(), up to 20 lines, also those on things that only appear after an earlier line (an option of the menu you open, a day in the calendar, its Done button, then Search): Skyhand waits for each to appear and checks it before it clicks. If a line can't be done, the rest is not run and you hear exactly where it stopped, so planning ahead is safe. Example, a new calendar entry: ['click @"New event"', 'type "Dentist"', 'click @"Start date"', 'click @"Next" until @"May 2027"', 'click @"4 May"', 'click @"Reminder"', 'click @"1 hour before"', 'click @"Save"'].
   until repeats a click or scroll until something shows: click @"Next" until @"May 2027", scroll @"the page" 0 5 until @"Reviews". Use it instead of pressing again and again yourself.
@@ -175,6 +178,7 @@ LOADING = re.compile(r"\b(loading|please wait|fetching|verifying|searching|caric
 STEPPER = re.compile(r'^\s*click\s+@?"?(?:next|previous|prev|forward|back|more|(?:load|show|see) more|increase|decrease|'
                      r"plus|minus|add one|up|down|zoom (?:in|out)|[+\-<>‹›«»])(?:\s+(?:month|page|week|day|year|slide|photo|button))?"
                      r'"?\s*$', re.I)
+SCROLL_LINE = re.compile(r"^\s*(?:scroll\b|press\s+page ?(?:down|up)\b)", re.I)  # further down is not the same again
 SEEN_FIRST_S = 0.35  # a call this soon after a result was made before the result was read
 REPEAT_GUARD_S = 10.0  # the same action batch again this soon after it worked: refused
 MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d+ (?:of|copies|times|items|pages?)|"
@@ -201,11 +205,15 @@ DRAG_WAIT_S = 4.0  # a file list is slow to show that something has left it
 AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
+FILL_LINE = re.compile(r'^\s*fill\s+@?"?([A-Z]{1,2})(\d{1,6})"?\s*[:\s]\s*(.+)$', re.I | re.S)  # a table, from this cell on
+SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re.I)  # the table just filled in, by this column
+DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
-READ_IN_ACT_CHARS = 2500  # of each page read on the way
+READ_IN_ACT_CHARS = 2500  # of each page read on the way, at least
 ENTER_WAIT_S = 1.5  # after Enter, for more than the typed words to show
 EXPECT_WAIT_S = 1.5  # how long the words that show it worked may take to appear
 PAGE_WAIT_S = 1.5
+NUDGE_AFTER_S = 0.9  # a page still blank after this long is woken, once
 OPENING_WAIT_S = 4.0  # a page that shows nothing at all yet
 JUDGE_WAIT_S = 3.0
 # The user wants to be told something: done only once there is an answer.
@@ -277,6 +285,24 @@ def shows_words(goal: str, els: list[dict]) -> bool:
         if said and any(n[i:i + len(said)] == said for i in range(len(n) - len(said) + 1)):
             return True
     return False
+
+
+ASKS_SORTED = re.compile(r"\b(?:sort(?:ed)?|order(?:ed)? by|rank(?:ed)?|ascending|descending)\b", re.I)
+
+
+def unsorted(els: list[dict]) -> str:
+    """In a spreadsheet on screen, is one column of figures in order, as was asked? Why not, or ""."""
+    cols: dict[str, list[tuple[int, float]]] = {}
+    for e in els:
+        m = re.fullmatch(r"([A-Z]{1,2})(\d+)", str(e.get("title") or "")) if e.get("role") == "AXCell" else None
+        v = re.sub(r"[\s,]", "", str(e.get("value") or "")) if m else ""
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", v):
+            cols.setdefault(m.group(1), []).append((int(m.group(2)), float(v)))
+    cols = {k: [v for _, v in sorted(c)] for k, c in cols.items() if len(c) >= 3}
+    if not cols or any(c in (sorted(c), sorted(c, reverse=True)) for c in cols.values()):
+        return ""
+    return ("no column of the spreadsheet is in order: the sorting didn't happen. For a table you filled in: "
+            "sort @\"<column>1\" descending (or ascending)")
 
 
 def has_consequence(request: str) -> bool:
@@ -534,6 +560,9 @@ class LiveAgent:
     _looping = False  # inside "until": pressing the same again is the point
     _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
+    _nudged: frozenset | set = frozenset()  # addresses whose page was woken
+    _filled: dict = {}  # what Skyhand typed into the cells of a spreadsheet
+    _unread: list = []  # figures put into a table that stand in nothing that was read
     _rewrote = ""  # what a field made of the words typed into it
     _stumbles: dict = {}  # pages that said their site failed, and how often
     _opened: dict = {}  # addresses opened during this request, and how often
@@ -1489,10 +1518,98 @@ class LiveAgent:
     async def _act(self, lines: list[str], *, before: set[str] | None = None) -> dict:
         """Carry out the lines; what a "read" among them saw comes back with the result, even of a failed one."""
         self._reads: list[str] = []
+        self._read_most = max(READ_IN_ACT_CHARS, WHOLE_LIST_CHARS // max(1, sum(bool(READ_LINE.match(l)) for l in lines)))
         res = await self._act_lines(lines, before=before)
         if self._reads:
             res["read"] = self._reads
+            if all(READ_LINE.match(l) for l in lines):  # only looked: that nothing changed is no failure
+                res.pop("changed", None)
+                res.pop("no_progress", None)
         return res
+
+    async def _fill(self, line: str) -> tuple[str, str]:
+        """Type a table into a grid whose cells are called A1, B3...: (what was done, what went wrong)."""
+        from ..act.uia_win import column_after
+
+        first, top, body = FILL_LINE.match(line).groups()
+        body = body.strip().strip('"').replace("\\n", "\n")
+        rows = [[c.strip() for c in row.strip().strip("|").split("|")] for row in body.split("\n") if row.strip()]
+        want = {f"{column_after(first.upper(), j)}{int(top) + i}": cell
+                for i, row in enumerate(rows) for j, cell in enumerate(row)}
+
+        def cells(els) -> dict[str, dict]:
+            return {e["title"]: e for e in els or [] if e.get("role") == "AXCell" and e.get("title") in want}
+
+        known = "\n".join([self.request, self.user_text, self.seen_text])
+        unread = [c for row in rows for c in row if not c.startswith("=") and len(re.sub(r"\D", "", c)) >= 3
+                  and any(not on_screen(v, known) for v in values(c))]
+        if unread and unread != self._unread:  # said once; sent again unchanged, it is typed, and the user hears of it
+            self._unread = unread
+            return "", ("nothing was typed: these figures are in nothing you have read: " + ", ".join(unread[:12])
+                        + ". Open and read the page that has them, and copy them exactly. What can be worked out goes in as a formula.")
+        there, end = cells(await self._read_elements(fresh=True)), time.monotonic() + AFTER_LINE_WAIT_S
+        while not there and time.monotonic() < end:  # the sheet has only just come to the front
+            await asyncio.sleep(0.1)
+            there = cells(await self._read_elements(fresh=True))
+        if not there:
+            return "", f"there is no cell {first.upper()}{top} on screen: is the spreadsheet in front?"
+        put = 0
+        for i, row in enumerate(rows):
+            cell = there.get(f"{first.upper()}{int(top) + i}")
+            if cell is None:
+                return f"fill: {put} rows (ok)", f"row {int(top) + i} isn't on screen: scroll down and fill the rest from there"
+            lines = [f"click {round(cell['x'] + cell['w'] / 2)} {round(cell['y'] + cell['h'] / 2)}"]
+            for j, text in enumerate(row):
+                # (Opened with F2, as every spreadsheet does: not all of them notice words typed on a closed cell.)
+                if text:
+                    lines += ["press delete", "press f2"]
+                    lines.append('type "' + text.replace("\\", "\\\\").replace('"', '\\"') + '"')
+                lines.append("press tab" if j + 1 < len(row) else "press enter")
+            bad = next((o for o in await self.s.live_act(lines) if failed(o)), "")
+            if bad:
+                return f"fill: {put} rows (ok)", f"row {int(top) + i}: {bad}"
+            put += 1
+        self._filled = {**self._filled, **want}
+        await asyncio.sleep(self.perf.dismiss_settle_s)
+        now = cells(await self._read_elements(fresh=True))
+        plain = lambda t: re.sub(r"[\s,.']", "", str(t)).casefold()  # noqa: E731  (12,500 and 12500 are the same)
+        wrong = [f"{k} holds {str(now[k].get('value') or '')!r}, not {v!r}" for k, v in want.items()
+                 if k in now and not v.startswith("=") and plain(now[k].get("value") or "") != plain(v)]
+        shown = "; ".join(f"{k} = {now[k].get('value') or ''}" for k, v in want.items() if k in now and v.startswith("="))
+        status = f"fill: {put} rows (ok)" + (f" (worked out: {shown[:600]})" if shown else "")
+        return status, ("some cells took something else: " + "; ".join(wrong[:6])) if wrong else ""
+
+    async def _sort(self, line: str) -> tuple[str, str]:
+        """Put the rows of the table Skyhand filled in into order by one column. Only that table: in one
+        of the user's, what a cell shows may be a formula, which typing it again would destroy."""
+        by, how = SORT_LINE.match(line).groups()
+        split = {k: re.fullmatch(r"([A-Z]+)(\d+)", k).groups() for k in self._filled}
+        cols = sorted({c for c, _ in split.values()}, key=lambda c: (len(c), c))
+        rows = sorted({int(r) for _, r in split.values()})
+        by = by.upper()
+        if by not in cols or len(rows) < 2:
+            return "", ("sort works on a table you filled in during this request, by one of its columns. For another table use "
+                        "the app's own sorting (its Data menu, or a right click on the column)")
+        shown = {e["title"]: str(e.get("value") or "") for e in await self._read_elements(fresh=True) or []
+                 if e.get("role") == "AXCell" and e.get("title") in self._filled}
+
+        def figure(r: int) -> float | None:
+            text = re.sub(r"[\s,]", "", shown.get(f"{by}{r}", ""))
+            return float(text) if re.fullmatch(r"-?\d+(?:\.\d+)?", text) else None
+
+        if figure(rows[0]) is None and any(figure(r) is not None for r in rows[1:]):
+            rows = rows[1:]  # the first row is the headings
+        numbers = all(figure(r) is not None for r in rows)
+        order = sorted(rows, key=figure if numbers else lambda r: shown.get(f"{by}{r}", "").casefold(),
+                       reverse=bool(DOWNWARDS.search(how or "")))
+
+        def moved(text: str, old: int, new: int) -> str:  # its own row's cells go along with it
+            return re.sub(rf"\b([A-Z]{{1,2}}){old}\b", rf"\g<1>{new}", text) if text.startswith("=") else text
+
+        table = "\n".join(" | ".join(moved(self._filled.get(f"{c}{old}", ""), old, new) for c in cols)
+                          for new, old in zip(rows, order))
+        status, err = await self._fill(f'fill @"{cols[0]}{rows[0]}" {table}')
+        return status.replace("fill:", f"sorted by {by}:", 1), err
 
     async def _read_here(self, was: set[str] | None) -> str:
         """The text of the page or window the line before brought up (was: the screen before that line)."""
@@ -1504,8 +1621,8 @@ class LiveAgent:
             await asyncio.sleep(0.04)
         await self._page_in()
         self._screen_text_cache = None
-        text = await self._rest_of_page("") or await self._screen_context(READ_IN_ACT_CHARS)
-        return text if len(text) <= READ_IN_ACT_CHARS else text[:READ_IN_ACT_CHARS] + " (there is more)"
+        text = await self._rest_of_page("") or await self._screen_context(self._read_most)
+        return text if len(text) <= self._read_most else text[:self._read_most] + " (there is more)"
 
     async def _act_lines(self, lines: list[str], *, before: set[str] | None = None) -> dict:
         done: list[str] = []
@@ -1523,7 +1640,7 @@ class LiveAgent:
             last[0] == lines or policy.batch_key(last[0]) == policy.batch_key(lines)
         )
         if (same_batch and not self._looping and now - last[1] < REPEAT_GUARD_S
-                and not (last[2] and all(STEPPER.match(l) for l in lines) and CALLED_AT.get() - last[1] > SEEN_FIRST_S)
+                and not (last[2] and all(STEPPER.match(l) or SCROLL_LINE.match(l) for l in lines) and CALLED_AT.get() - last[1] > SEEN_FIRST_S)
                 and not MORE_THAN_ONCE.search(self.request or self.user_text)):
             previous_worked = bool(last[2])
             same_screen = (getattr(self, "_last_batch_screen", None) is None
@@ -1549,6 +1666,16 @@ class LiveAgent:
                 if READ_LINE.match(line):
                     self._reads.append(await self._read_here(was))
                     done.append("read (ok)")
+                    continue
+                if FILL_LINE.match(line) or SORT_LINE.match(line):
+                    status, err = await (self._fill(line) if FILL_LINE.match(line) else self._sort(line))
+                    if status:
+                        done.append(status)
+                        self.acted.append(f"{line.strip()[:120]} -> {status}"[:300])
+                        self.last_act_t = self.s.clock.now()
+                        self.unsaved = False
+                    if err:
+                        return {"ok": False, "done": done, "error": err}
                     continue
                 was = await self._snapshot(recent=True) if idx + 1 < len(lines) and READ_LINE.match(lines[idx + 1]) else None
                 if page_moved and line.strip().lower().startswith("click"):
@@ -1851,7 +1978,8 @@ class LiveAgent:
             screen_body = await self._screen_context(SCREEN_IN_RESULT)
             if screen_body:
                 res["screen"] = screen_body
-                if ASKS_ANSWER.search(self.request or self.user_text) and _address(after or set()):
+                if (ASKS_ANSWER.search(self.request or self.user_text) or CHOOSING.search(self.request or self.user_text)) \
+                        and _address(after or set()):
                     # A question, on a web page: all of it at once, rather than a turn spent on read().
                     rest = await self._rest_of_page(screen_body)
                     if rest:
@@ -1952,9 +2080,13 @@ class LiveAgent:
 
         if els is None:
             els = await self._read_elements(recent=True)
-        end = time.monotonic() + OPENING_WAIT_S
+        start, nudge = time.monotonic(), getattr(getattr(self, "s", None), "nudge_page", None)
+        end = start + OPENING_WAIT_S
         while els and not page_is_in(els):
             now = self._snap_of(els)
+            if nudge is not None and time.monotonic() - start > NUDGE_AFTER_S and _address(now) not in self._nudged:
+                self._nudged = {*self._nudged, _address(now)}
+                await nudge()
             if _address(now) and _address(now) == getattr(self, "_empty_page", None):
                 break
             if time.monotonic() >= end:
@@ -2692,6 +2824,9 @@ class LiveAgent:
         self._dismissed = set()
         self._opened = {}
         self._stumbles = {}
+        self._filled = {}
+        self._nudged = set()
+        self._unread = []
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
         self.driving, self.drive_steps, self.drive_stopped = bool(request.strip()), 0, ""
@@ -2829,6 +2964,10 @@ class LiveAgent:
             answer = summary
         if missing:
             problems.append(f"not seen in the screen's text: {', '.join(missing[:5])} (read() it, don't guess)")
+        if self._unread and any(not on_screen(v, screen) for c in self._unread for v in values(c)):
+            problems.append("figures in the table were not seen in anything read: " + ", ".join(self._unread[:6]))
+        if ASKS_SORTED.search(request) and (why := unsorted(await self._read_elements(recent=True) or [])):
+            problems.append(why)
         if DOWNLOAD.search(request) and getattr(self.s, "download_dirs", None):
             def arrived() -> tuple[list[str], list[str]]:
                 fresh_files = [f for d, before in self._downloads_before.items() for f in _listing(d) - before]
