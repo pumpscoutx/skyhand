@@ -619,6 +619,11 @@ def test_figures_that_were_never_read_are_not_put_in_a_table():
     _, why = asyncio.run(a._fill(line))
     assert "98700" in why and "12500" not in why and "nothing was typed" in why
     assert "98700" in str(a._unread)  # and finish will say so if it is typed all the same
+    a.s.live_act = lambda lines: asyncio.sleep(0, ["ok"] * len(lines))
+    cell = {"role": "AXCell", "title": "A1", "value": "Oakham", "x": 0, "y": 0, "w": 50, "h": 20}
+    a._read_elements = lambda **_: asyncio.sleep(0, [cell])
+    asyncio.run(a._fill('fill @"A1" Oakham | 12500'))
+    assert not a._unread  # put right
 
 
 def test_sorted_is_checked_where_it_can_be():
@@ -688,3 +693,21 @@ def test_an_answer_that_was_only_said_is_checked_at_once():
     assert not asyncio.run(a._spoken_answer()) and a.outcome is None and not stopped
     a.agent_text = "There are 34 seats left."
     assert asyncio.run(a._spoken_answer()) and stopped
+
+
+def test_a_page_is_given_once_part_by_part():
+    a, _ = session("which is the largest?", LIST, LIST, Judge())
+    a._given = {}
+    text = "".join(f"row {n}\n1\n" for n in range(20))
+    first = a._next_part(text, "a.example", 60)
+    assert first.startswith("row 0\n1\nrow 1\n1\n") and "read gives the next part" in first
+    got = first.split("(there")[0]
+    while len(got) < len(text):
+        got += a._next_part(text, "a.example", 60).split("(there")[0]
+    assert got == text and a._next_part(text, "a.example", 60) == ag.ALL_GIVEN
+    assert a._next_part("another page", "a.example", 60) == "another page"
+
+
+def test_files_that_were_not_moved_are_not_sorted():
+    assert ag.ASKS_TO_FILE.search("sort the files into two folders by type") and not ag.ASKS_TO_FILE.search("open the folder")
+    assert ag.MOVED.match('drag @"a" @"b" (ok)') and not ag.MOVED.match('click @"New" -> ok')

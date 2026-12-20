@@ -179,6 +179,7 @@ STEPPER = re.compile(r'^\s*click\s+@?"?(?:next|previous|prev|forward|back|more|(
                      r"plus|minus|add one|up|down|zoom (?:in|out)|[+\-<>‹›«»])(?:\s+(?:month|page|week|day|year|slide|photo|button))?"
                      r'"?\s*$', re.I)
 SCROLL_LINE = re.compile(r"^\s*(?:scroll\b|press\s+page ?(?:down|up)\b)", re.I)  # further down is not the same again
+ALL_GIVEN = "(nothing new: you were given the whole text of this page before. Work with it.)"
 SEEN_FIRST_S = 0.35  # a call this soon after a result was made before the result was read
 REPEAT_GUARD_S = 10.0  # the same action batch again this soon after it worked: refused
 MORE_THAN_ONCE = re.compile(r"\b(twice|two|three|several|again|each|every|all|\d+ (?:of|copies|times|items|pages?)|"
@@ -313,6 +314,14 @@ GOING_ON = re.compile(r"\b(?:i'?ll|i will|i'?m|i am|let me|let'?s|next|now|still
 ASKS_TO_WRITE = re.compile(r"\b(?:put|write|type|fill|enter|copy|paste|add|insert|list)\b.{0,120}?\b(?:in|into|in to|to|on)\b.{0,30}?"
                            r"\b(?:spread ?sheet|sheet|table|document|doc|note|notes|file|form|cells?|columns?)\b", re.I | re.S)
 WROTE = re.compile(r"\s*(?:type|fill|sort|drag|press (?:ctrl|cmd)\+v)\b", re.I)
+
+
+ASKS_TO_FILE = re.compile(r"\b(?:move|sort|drag|organi[sz]e|tidy|put|file)\b.{0,120}?\b(?:in|into|to|by)\b.{0,60}?\bfolders?\b", re.I | re.S)
+MOVED = re.compile(r"\s*(?:drag\b|press (?:ctrl|cmd)\+[xv]\b|click .*(?:move|cut|paste))", re.I)
+
+
+def request_short(request: str) -> str:
+    return " ".join((request or "").split())[:300]
 
 
 def has_consequence(request: str) -> bool:
@@ -571,6 +580,9 @@ class LiveAgent:
     _running: str | None = None  # first line of the act() being carried out
     _titles: frozenset = frozenset()  # links clicked by a long title: "Don't pay for ..." is an article, not a Pay button
     _nudged: frozenset | set = frozenset()  # addresses whose page was woken
+    _scrolls = 0  # acts in a row that only scrolled
+    _page_text: tuple | None = None
+    _given: dict = {}  # page address -> (how far the model was given its text, that text)
     _spoken = ""  # what the model said in its last turn, when it called nothing
     _filled: dict = {}  # what Skyhand typed into the cells of a spreadsheet
     _unread: list = []  # figures put into a table that stand in nothing that was read
@@ -1374,6 +1386,14 @@ class LiveAgent:
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
             return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most {MAX_LINES}. "
                                           "Nothing was done: split it into smaller batches."}
+        if all(SCROLL_LINE.match(l) for l in lines) and not any(UNTIL.match(l) for l in lines):
+            self._scrolls += 1
+            end, text = self._given.get(_address(await self._snapshot(recent=True) or set()), (0, ""))
+            if self._scrolls > 2 and text and self._page_text and end >= len(self._page_text[1]):
+                return {"ok": False, "error": "Scrolling shows nothing you don't have: you were given the whole text of this page. "
+                        f"Take what is needed from it and do the next step. The request is: {request_short(self.request)}"}
+        else:
+            self._scrolls = 0
         loop = next((i for i, l in enumerate(lines) if UNTIL.match(l)), None)
         if loop is not None:
             return await self._until(lines, loop)
@@ -1535,7 +1555,7 @@ class LiveAgent:
         res = await self._act_lines(lines, before=before)
         if self._reads:
             res["read"] = self._reads
-            if all(READ_LINE.match(l) for l in lines):  # only looked: that nothing changed is no failure
+            if all(READ_LINE.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines):  # only looked: that nothing changed is no failure
                 res.pop("changed", None)
                 res.pop("no_progress", None)
         return res
@@ -1560,6 +1580,8 @@ class LiveAgent:
             self._unread = unread
             return "", ("nothing was typed: these figures are in nothing you have read: " + ", ".join(unread[:12])
                         + ". Open and read the page that has them, and copy them exactly. What can be worked out goes in as a formula.")
+        if not unread:
+            self._unread = []  # what was refused before has been put right
         there, end = cells(await self._read_elements(fresh=True)), time.monotonic() + AFTER_LINE_WAIT_S
         while not there and time.monotonic() < end:  # the sheet has only just come to the front
             await asyncio.sleep(0.1)
@@ -1634,7 +1656,7 @@ class LiveAgent:
             await asyncio.sleep(0.04)
         await self._page_in()
         self._screen_text_cache = None
-        text = await self._rest_of_page("") or await self._screen_context(self._read_most)
+        text = await self._rest_of_page("", give=True) or await self._screen_context(self._read_most)
         return text if len(text) <= self._read_most else text[:self._read_most] + " (there is more)"
 
     async def _act_lines(self, lines: list[str], *, before: set[str] | None = None) -> dict:
@@ -1861,6 +1883,22 @@ class LiveAgent:
                             out = await self.s.live_act([again])
                             status = out[-1] if out else status
                             took = not failed(status) and await self._drag_took()
+                    things = REF.findall(line)
+                    if not took and len(things) > 2:  # several at once didn't go: one after the other
+                        refs = [m.group(0) for m in REF.finditer(line)]
+                        self._dragged_too = []
+                        for ref in refs[:-1]:
+                            one, err3 = await self._resolve_drag(f"drag {ref} {refs[-1]}")
+                            if err3 and "could not find" in err3:
+                                continue  # that one has gone already
+                            took = bool(one) and not err3 and not failed((await self.s.live_act([one]) or ["no result"])[-1]) \
+                                and await self._drag_took()
+                            if not took:
+                                break
+                        else:
+                            took = True
+                    if took:
+                        status = f"{line.strip()} (ok)"  # by name: what has moved isn't looked for again
                     if not took:
                         done.append(status)
                         return {"ok": False, "done": done, "error": f"{self._dragged[0]!r} is still where it was: the drag "
@@ -2004,9 +2042,11 @@ class LiveAgent:
                 if (ASKS_ANSWER.search(self.request or self.user_text) or CHOOSING.search(self.request or self.user_text)) \
                         and _address(after or set()):
                     # A question, on a web page: all of it at once, rather than a turn spent on read().
-                    rest = await self._rest_of_page(screen_body)
+                    rest = await self._rest_of_page(screen_body, give=True)
                     if rest:
                         res["further_down"] = rest
+                if len(self.acted) > 4 and request_short(self.request):  # (long results push it out of sight)
+                    res["remember"] = f"The request is: {request_short(self.request)}"
                 stumbled = self._site_stumbled(screen_body + "\n" + res.get("further_down", ""), _address(after or set()))
                 if stumbled:
                     res["next"] = stumbled
@@ -2249,13 +2289,28 @@ class LiveAgent:
         self._screen_text_cache = (now, out)
         res = {"ok": True, "text": out[:max_chars], "truncated": len(out) > max_chars}
         if below:
-            text = await self._rest_of_page(out)
+            text = await self._rest_of_page(out, give=max_chars == READ_MAX_CHARS)  # (finish reads for itself)
             if text:
                 res["further_down"] = text
             stumbled = self._site_stumbled(out + "\n" + text, _address(self._snap_of(els) or set()))
             if stumbled:
                 res["next"] = stumbled
         return res
+
+    def _next_part(self, text: str, address: str, most: int) -> str:
+        """The part of a page's text the model hasn't been given. All of it again with every step would cost
+        time and bury the request; whole lines left out would shift the cells of a table."""
+        end, before = self._given.get(address, (0, ""))
+        if not text.startswith(before):
+            end = 0  # the page is another one by now
+        part = text[end:end + most]
+        if end + most < len(text) and "\n" in part:
+            part = part[:part.rindex("\n") + 1]
+        end += len(part)
+        self._given[address] = (end, text[:end])
+        if not part.strip():
+            return ALL_GIVEN
+        return part + ("(there is more of this page: read gives the next part, scrolling is not needed)" if end < len(text) else "")
 
     def _site_stumbled(self, text: str, address: str) -> str:
         """The page says its own site failed: what to do about it (a reload, at most twice for one page)."""
@@ -2264,8 +2319,8 @@ class LiveAgent:
         self._stumbles[address] = self._stumbles.get(address, 0) + 1
         return policy.RELOAD_HINT if self._stumbles[address] <= 2 else ""
 
-    async def _rest_of_page(self, shown: str) -> str:
-        """The page's text beyond what `shown` says already."""
+    async def _rest_of_page(self, shown: str, give: bool = False) -> str:
+        """The page's text, unless `shown` has it all. give: it goes to the model, so only what it wasn't given yet."""
         more = getattr(getattr(self, "s", None), "read_below", None)
         text = await more(BELOW_MAX_CHARS) if more is not None else ""
         now = _address(await self._snapshot(recent=True) or set()) if text else ""
@@ -2281,9 +2336,15 @@ class LiveAgent:
         ranked = ranking(text, request)
         most = WHOLE_LIST_CHARS if CHOOSING.search(request) else BELOW_MAX_CHARS
         have = set(shown.splitlines())
-        rest = "\n".join(l for l in text.splitlines() if l not in have)
-        if len(rest) > most:
-            rest = rest[:most] + "\n(the page goes on: scroll down for the rest)"
+        if not give and all(l in have for l in text.splitlines()):
+            return ""
+        if give:
+            first = now not in self._given
+            rest = self._next_part(text, now, most)
+            if first and all(l in have for l in text.splitlines()):
+                return ""  # a page that is in view as a whole
+            return (f"[Compared by Skyhand] {ranked}\n" if ranked and first else "") + rest
+        rest = text if len(text) <= most else text[:most] + "\n(the page goes on)"
         return (f"[Compared by Skyhand] {ranked}\n" if ranked else "") + rest
 
     async def _preview_pointer(self, found: Found) -> float:
@@ -2847,6 +2908,7 @@ class LiveAgent:
         self._dismissed = set()
         self._opened = {}
         self._stumbles = {}
+        self._given = {}
         self._filled = {}
         self._spoken = ""
         self._nudged = set()
@@ -3007,6 +3069,8 @@ class LiveAgent:
             problems.append("figures in the table were not seen in anything read: " + ", ".join(self._unread[:6]))
         if ASKS_TO_WRITE.search(request) and not any(WROTE.match(a) for a in self.acted):
             problems.append("the user asked to have something written there, and nothing was typed")
+        if ASKS_TO_FILE.search(request) and not any(MOVED.match(a) for a in self.acted):
+            problems.append("the user asked to have things moved into folders, and nothing was moved")
         if ASKS_SORTED.search(request) and (why := unsorted(await self._read_elements(recent=True) or [])):
             problems.append(why)
         if DOWNLOAD.search(request) and getattr(self.s, "download_dirs", None):
