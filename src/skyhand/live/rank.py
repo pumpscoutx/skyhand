@@ -55,3 +55,21 @@ def ranking(text: str, request: str) -> str:
                     + "; ".join(f"{shown} (in: {about})" for _, _, shown, about in found[:SHOWN])
                     + ". Other conditions in the request still have to be checked.")
     return ""
+
+
+def better_than(text: str, request: str, answer: str) -> str:
+    """The cheapest (or dearest) was asked for: the prices on this page that beat the answer's, with the lines
+    they stand in; "" when none does."""
+    low, high = LOW.search(request), HIGH.search(request)
+    said = [n for m in MONEY.finditer(answer or "") if (n := amount(next(g for g in m.groups() if g))) is not None]
+    if not PRICE.search(request) or bool(low) == bool(high) or not said:
+        return ""
+    best, found, lines = (min(said) if low else max(said)), {}, [l.strip() for l in (text or "").splitlines() if l.strip()]
+    for i, line in enumerate(lines):
+        for m in MONEY.finditer(line):
+            n = amount(next(g for g in m.groups() if g))
+            if n and (n < best if low else n > best):
+                about = line if len(line) > 40 else " / ".join(lines[max(0, i - 6): i + 1])
+                if len(about) > len(found.get(n, "")):
+                    found[n] = about[:260]
+    return "; ".join(f"{n:g} (in: {found[n]})" for n in sorted(found, reverse=bool(high))[:3])

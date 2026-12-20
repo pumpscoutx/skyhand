@@ -24,3 +24,13 @@ def test_nothing_to_compare():
 def test_amounts():
     assert [amount(t) for t in ("1,204", "1.204", "12.5k", "44.50", "1.049,00", "3M", "7")] == \
         [1204, 1204, 12500, 44.5, 1049, 3e6, 7]
+
+
+def test_a_better_price_on_the_page_is_pointed_out():
+    from skyhand.live.rank import better_than
+
+    page = "From 44 euros. Direct with Blue, leaves at 4:45 PM today\nFrom 40 euros. Direct with Blue, leaves at 6:50 PM today\nBags from 52 euros"
+    ask = "the cheapest direct one after 2 pm and its price"
+    assert better_than(page, ask, "Blue, 4:45 PM, €44").startswith("40 (in: From 40 euros. Direct with Blue, leaves at 6:50")
+    assert not better_than(page, ask, "Blue, 6:50 PM, €40") and not better_than(page, "what does it cost?", "€44")
+    assert better_than(page, "the most expensive price", "€44").startswith("52")

@@ -667,6 +667,7 @@ class LiveAgent:
     _given: dict = {}  # page address -> (how far the model was given its text, that text)
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
+    _beaten = False  # the answer was sent back once, as the page lists a better one
     _plan_said = 0  # how often a plan was sent back for what it lacks
     _spoken = ""  # what the model said in its last turn, when it called nothing
     _wrote_at = ""  # the page whose spreadsheet Skyhand typed into
@@ -3176,6 +3177,7 @@ class LiveAgent:
         self._mine = set()
         self._notes = []
         self._plan_said = 0
+        self._beaten = False
         self._unread = []
         self.failures = policy.FailureLog()
         self.unsaved = False  # text typed and not yet submitted: don't leave or discard it
@@ -3334,6 +3336,17 @@ class LiveAgent:
             return {"ok": True, "status": "not_done", "why": lacks, "next": f"Not finished: {lacks}. Do that now, then call finish."}
         if lacks:  # asked for often enough: not passed off as done
             problems.append(lacks)
+        more = getattr(self.s, "read_below", None)
+        if CHOOSING.search(request) and not self._beaten and more is not None:
+            from .rank import better_than
+
+            beats = better_than(await more(BELOW_MAX_CHARS) or "", request, f"{answer} {summary}")
+            if beats:  # said once: another condition of the request may rule them out
+                self._beaten = True
+                why = f"the page lists better ones than your answer: {beats}"
+                self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
+                return {"ok": True, "status": "not_done", "why": why, "next": f"Wait: {why}. Check each against all conditions "
+                        "of the request. If one fits, that is the answer; if none does, call finish again as before."}
         goal = ASKS_UNTIL.search(request)
         if goal and not await self._reached(goal.group(1).strip()):
             why = f"not reached yet: the screen doesn't show \"{goal.group(1).strip()}\""
