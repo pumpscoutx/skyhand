@@ -1726,6 +1726,8 @@ class LiveAgent:
                 res["changed"] = (f"Nothing moved: {', '.join(sorted(keys))} do nothing in this position. Don't start over: look at the "
                                   f"newest frame and press another one ({others}), then go on.")
             res.pop("no_progress", None)
+        if any(drawing.is_drawing(l) for l in lines) and (where := self._square_note()):
+            res["square"] = where
         if self._notes:  # they stay in front of it until the task is done
             res["notes"] = "\n\n".join(self._notes)[-NOTES_CHARS:]
             if any(NOTE_LINE.match(l) for l in lines):
@@ -3415,12 +3417,12 @@ class LiveAgent:
                         "of the request. If one fits, that is the answer; if none does, call finish again as before."}
         goal = ASKS_UNTIL.search(request)
         drawn = DRAWS.search(request) if any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted) else None
-        if drawn and self._redraws < 3 and not await self._reached(f"the drawing shows {drawn.group(1).strip()}, with every part that is named"):
+        if drawn and self._redraws < 1 and not await self._reached(f"the drawing shows {drawn.group(1).strip()}, with every part that is named"):
             self._redraws += 1
             why = f"the drawing doesn't show all of it yet: {drawn.group(1).strip()}"
             self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
             return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the picture that comes with "
-                    "this, see which parts are missing or in the wrong place, and draw those."}
+                    "this, see which parts are missing, and draw only those. {self._square_note()}"}
         if goal and not await self._reached(goal.group(1).strip()):
             why = f"not reached yet: the screen doesn't show \"{goal.group(1).strip()}\""
             self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
@@ -3534,6 +3536,19 @@ class LiveAgent:
                            "tell the user plainly what is still not done or not confirmed." if status == "not_done" else
                            "Skyhand could not confirm it: tell the user it may be done but is unconfirmed.")
         return res
+
+    def _square_note(self) -> str:
+        """Where the square that draw's numbers count in lies in the picture of the screen: without it, what is
+        seen there can't be matched with what is drawn."""
+        ring = getattr(self.s, "ring", None)
+        frame = ring.newest() if ring is not None else None
+        if frame is None or not getattr(self, "_square", None):
+            return ""
+        x, y, size = self._square
+        at = [round(1000 * v) for v in (x / frame.width, y / frame.height, (x + size) / frame.width, (y + size) / frame.height)]
+        return (f"Draw's square (0 0 to 1000 1000) lies in the picture from {at[0]} {at[1]} to {at[2]} {at[3]} (thousandths of its width "
+                "and height): a place seen at X Y of the picture is "
+                f"((X - {at[0]}) / {max(1, at[2] - at[0]) / 1000:.3f}, (Y - {at[1]}) / {max(1, at[3] - at[1]) / 1000:.3f}) for draw.")
 
     async def _reached(self, goal: str) -> bool:
         """Does the picture of the screen show what was to be reached (a game's board is drawn, not written)?

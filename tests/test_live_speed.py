@@ -1007,3 +1007,12 @@ def test_a_drawing_is_looked_at_before_it_is_done():
     a._reached, a.acted, a._redraws = reached, ["draw line 1 1 2 2 -> ok"], 0
     assert "doesn't show all of it" in asyncio.run(a.tool_finish(summary="Drawn."))["why"] and "a boat with a sail" in asked[0]
     assert "doesn't show all of it" not in asyncio.run(a.tool_finish(summary="Drawn."))["why"]
+
+
+def test_the_square_is_placed_in_the_picture():
+    a, _ = session("draw a boat", LIST, LIST, Judge())
+    a.s.ring = types.SimpleNamespace(newest=lambda: types.SimpleNamespace(width=1000, height=500))
+    a._square = (200, 100, 400)
+    assert "from 200 200 to 600 1000" in a._square_note() and "(X - 200) / 0.400" in a._square_note()
+    a._square = None
+    assert a._square_note() == ""
