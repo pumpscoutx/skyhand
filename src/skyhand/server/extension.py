@@ -219,7 +219,7 @@ async def read_page(timeout: float = 0.6) -> dict | None:
     return None
 
 
-PAGE_QUIET_S = 5.0
+PAGE_QUIET_S = 1.0  # (a page in the middle of loading can be slow once; Windows' list stands meanwhile)
 
 
 class ExtensionLink:
@@ -289,6 +289,7 @@ class ExtensionLink:
         listener = self.emit_raw
         models_api.listeners.add(listener)
         _links.append(self)
+        warm = asyncio.ensure_future(self.ask_page(3.0))  # Chrome's first script run is slow: not on a real read
         try:
             async for raw in self.ws:
                 if not isinstance(raw, str):
@@ -298,6 +299,7 @@ class ExtensionLink:
                 except (ValueError, KeyError, TypeError) as exc:
                     await self.send(type="error", message=f"bad message: {exc}")
         finally:
+            warm.cancel()
             models_api.listeners.discard(listener)
             if self in _links:
                 _links.remove(self)

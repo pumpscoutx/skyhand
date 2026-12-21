@@ -88,7 +88,10 @@ def test_only_the_paired_extension_gets_in(home, monkeypatch):
                 await ws.send(json.dumps({"type": "hello", "token": token}))
                 assert json.loads(await ws.recv())["type"] == "hello.ok"
                 await ws.send(json.dumps({"type": "ping"}))
-                assert json.loads(await ws.recv())["type"] == "pong"
+                got = json.loads(await ws.recv())
+                if got["type"] == "page.read":  # (the warm-up read the app asks for once linked)
+                    got = json.loads(await ws.recv())
+                assert got["type"] == "pong"
 
     asyncio.run(run())
 

@@ -224,13 +224,37 @@ function friendlyReason(reason) {
 // ------------------------------------------------------------- page reading
 // The front tab of the focused window, listed by the page itself (page_read.js): the app reads web pages this way
 // at once, instead of waiting for Chrome to hand them to Windows. Read-only; no debugger.
+// The front tab, kept from Chrome's own events: asking Chrome for it on every read could stall for seconds.
+let front = { tabId: null, focused: true };
+
+async function findFront() {
+  try {
+    const win = await chrome.windows.getLastFocused({ populate: true, windowTypes: ["normal"] });
+    const tab = win && win.tabs && win.tabs.find((t) => t.active);
+    if (tab) front = { tabId: tab.id, focused: !!win.focused };
+  } catch {
+    // (no normal window yet)
+  }
+}
+
+chrome.tabs.onActivated.addListener(({ tabId }) => { front = { ...front, tabId }; });
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) { front = { ...front, focused: false }; return; }
+  front = { ...front, focused: true };
+  chrome.tabs.query({ active: true, windowId }).then(([t]) => { if (t) front = { ...front, tabId: t.id }; }).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((tabId) => { if (front.tabId === tabId) front = { ...front, tabId: null }; });
+findFront();
+
 async function answerPageRead(id) {
   try {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (!tab || !/^(https?|file):/.test(tab.url || "")) throw new Error("no readable page in front");
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPage });
-    const win = await chrome.windows.get(tab.windowId);
-    send({ type: "page.result", id, result: { ...(res && res.result), tabTitle: tab.title || "", focused: !!win.focused } });
+    if (front.tabId == null) await findFront();
+    if (front.tabId == null) throw new Error("no page in front");
+    // At once, not when the page has finished loading: reading a page early is the point
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: front.tabId }, func: readPage, injectImmediately: true });
+    const got = res && res.result;
+    if (!got) throw new Error("the page gave nothing");
+    send({ type: "page.result", id, result: { ...got, tabTitle: got.title || "", focused: front.focused } });
   } catch (e) {
     send({ type: "page.result", id, error: String((e && e.message) || e) });
   }
