@@ -79,7 +79,7 @@ def frames(page: dict, viewport: tuple[int, int, int, int]) -> list[tuple[int, i
 
 
 def merged(windows: list[Element], page: list[Element], viewport: tuple[int, int, int, int],
-           holes: list[tuple[int, int, int, int]] = ()) -> list[Element]:
+           holes: list[tuple[int, int, int, int]] = (), title: str = "") -> list[Element]:
     """Windows' list for what is outside the page (the browser's own bar) and inside its embedded frames (holes),
     the page's own list for the rest; the page's whole area (document) is kept, since other checks go by it."""
     def within(e, box):
@@ -87,4 +87,7 @@ def merged(windows: list[Element], page: list[Element], viewport: tuple[int, int
         return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
 
     keep = [e for e in windows if e.role == "document" or not within(e, viewport) or any(within(e, h) for h in holes)]
+    if not any(e.role == "document" and e.w * e.h >= 0.5 * viewport[2] * viewport[3] for e in keep):
+        # Windows doesn't know the page yet: its area, as the page gives it (the browser's own bar lies outside)
+        keep.append(Element("document", title, "", viewport[0], viewport[1], viewport[2], viewport[3], True, False))
     return keep + page

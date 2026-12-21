@@ -356,7 +356,7 @@ class WindowsLiveHost:
         self.page_stats["used"] += 1
         self.page_stats["items"], self.page_stats["full"] = len(got.get("items") or []), got.get("full")
         self._page_items = (time.monotonic(), viewport, items)
-        return merged(els, items, viewport, frames(got, viewport))
+        return merged(els, items, viewport, frames(got, viewport), tab)
 
     def _same_screen(self) -> bool:
         """Has nothing on screen changed, to the pixel, since the last list was read? Then reading it again gives the

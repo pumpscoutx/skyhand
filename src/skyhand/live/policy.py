@@ -63,6 +63,13 @@ def leaves_task(line: str, target_label: str, unsaved: bool, request: str) -> st
 # The site itself stumbled: loading the page once more usually helps, filling it in again does not.
 WENT_WRONG = re.compile(r"\b(?:something went wrong|went wrong on our (?:end|side)|(?:couldn'?t|could not|failed to) (?:load|be loaded)|"
                         r"(?:an )?(?:unexpected|internal|server) error)\b", re.I)
+def site_of(address: str) -> str:
+    """The site (host) in an address-bar line, so one site's failures add up across its pages."""
+    value = address.split(" = ", 1)[-1].strip().strip("'\"")
+    m = re.match(r"(?:[a-z][a-z0-9+.-]*://)?([^/?#\s]+)", value, re.I)
+    return (m.group(1).lower() if m else value)[:100]
+
+
 RELOAD_HINT = "The site itself stumbled. Press f5 once to load this page again; don't start over or fill it in again."
 
 

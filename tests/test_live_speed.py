@@ -524,7 +524,17 @@ def test_a_site_that_stumbled_is_reloaded_not_filled_in_again():
     a._stumbles = {}
     say = lambda t: a._site_stumbled(t, "https://x.example/")  # noqa: E731
     assert "f5" in say("Results\nOops, something went wrong.") and not say("All good")
-    assert say("Something went wrong") and not say("Something went wrong")  # twice is enough
+    again = say("Something went wrong")
+    assert "Go back once" in again and "Don't start the whole task over" in again  # then the request, from where it was made
+    assert "Stop: tell the user" in say("Something went wrong")  # then it says so, rather than going round
+    assert a._site_stumbled("ok", "https://other.example/") == ""
+
+
+def test_a_failure_page_is_noticed_even_when_the_result_had_no_screen_text():
+    from skyhand.live.policy import site_of
+
+    assert site_of("AXTextField 'Address and search bar' = 'google.com/travel/flights?x=1'") == "google.com"
+    assert site_of("AXTextField 'Address' = 'https://www.example.org/a'") == "www.example.org"
 
 
 def test_the_date_is_told():

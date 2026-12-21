@@ -2927,9 +2927,6 @@ class LiveAgent:
                         res["further_down"] = rest
                 if len(self.acted) > 4 and request_short(self.request):  # (long results push it out of sight)
                     res["remember"] = f"The request is: {request_short(self.request)} (answer in the language of these words)"
-                stumbled = self._site_stumbled(screen_body + "\n" + res.get("further_down", ""), _address(after or set()))
-                if stumbled:
-                    res["next"] = stumbled
                 request = self.request or self.user_text
                 if (request and not self.failures.counts and not DOWNLOAD.search(request)
                         and not ASKS_ANSWER.search(request)
@@ -2938,6 +2935,13 @@ class LiveAgent:
                     fin = await self.tool_finish(summary="confirmed after the last action")
                     if fin.get("status") == "confirmed":
                         res["finished"] = "Done and checked: the page confirms it. Say nothing more."
+        if res.get("ok") and after:
+            # The site's own failure page, whether or not the screen changed (a reload that failed again doesn't).
+            stumbled = self._site_stumbled("\n".join(after) + "\n" + res.get("screen", "") + "\n" + res.get("further_down", ""),
+                                           _address(after))
+            if stumbled:
+                res["next"] = stumbled
+                res.pop("finished", None)
         no_progress = bool(res.get("ok") and readable and not worked)
         res["no_progress"] = no_progress
         if res.get("ok"):
@@ -3208,11 +3212,22 @@ class LiveAgent:
                 + ("(there is more of this page: read gives the next part, scrolling is not needed)" if end < len(text) else ""))
 
     def _site_stumbled(self, text: str, address: str) -> str:
-        """The page says its own site failed: what to do about it (a reload, at most twice for one page)."""
-        if not address or not any(len(l) <= 120 and policy.WENT_WRONG.search(l) for l in text.splitlines()):
+        """The page says its own site failed: what to do about it. Steps already done still count: first load the
+        page again, then go back to where the request was made and make it once more, then stop and say so."""
+        said = next((l for l in text.splitlines() if len(l) <= 160 and policy.WENT_WRONG.search(l)), "")
+        if not address or not said:
             return ""
-        self._stumbles[address] = self._stumbles.get(address, 0) + 1
-        return policy.RELOAD_HINT if self._stumbles[address] <= 2 else ""
+        site = policy.site_of(address)
+        self._stumbles[site] = n = self._stumbles.get(site, 0) + 1
+        quote = policy.WENT_WRONG.search(said).group(0)
+        if n == 1:
+            return policy.RELOAD_HINT
+        if n == 2:
+            return (f"The site still says {quote!r}. Go back once (alt+left) to the page where you made the request: "
+                    "what you filled in is usually still there, so check it and press its button once more. Don't start "
+                    "the whole task over.")
+        return (f"The site keeps failing ({quote!r}, {n} times). Stop: tell the user in one sentence that the site "
+                "itself isn't working right now, and what you had done so far.")
 
     async def _rest_of_page(self, shown: str, give: bool = False) -> str:
         """The page's text, unless `shown` has it all. give: it goes to the model, so only what it wasn't given yet."""

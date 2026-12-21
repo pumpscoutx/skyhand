@@ -93,3 +93,16 @@ def test_a_silent_extension_is_left_alone_for_a_moment():
             ext._links.remove(link)
 
     assert asyncio.run(main()) == (None, None) and Link.calls == 1
+
+
+def test_the_page_area_is_known_before_windows_knows_the_page():
+    from skyhand.live.popups import meant
+
+    vp = (0, 100, 2000, 1000)
+    win = [Element("button", "Tab search", "", 5, 5, 24, 24, True, True)]  # the browser's own bar
+    out = merged(win, to_elements(PAGE, vp), vp, title="Flights")
+    doc = [e for e in out if e.role == "document"]
+    assert len(doc) == 1 and (doc[0].x, doc[0].y, doc[0].w, doc[0].h) == vp and doc[0].name == "Flights"
+    rows = [{"role": {"button": "AXButton", "document": "document"}.get(e.role, e.role), "title": e.name,
+             "x": e.x, "y": e.y, "w": e.w, "h": e.h} for e in out]
+    assert not meant("search", rows)  # a guess never lands on the browser's bar
