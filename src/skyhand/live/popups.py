@@ -59,10 +59,15 @@ def meant(desc: str, elements: list[dict]) -> list[dict]:
     want = set(_key(desc))
     if not want:
         return []
+    from .resolve import _inside, _page_box
+
+    page = _page_box(elements)  # in a browser: its own bar (Back, Forward, Reload) is only taken by its exact name
     hits = []
     for e in elements:
         name = _name(e)
         if e.get("role") not in CLICKABLE or not name or e.get("w", 0) <= 0 or e.get("h", 0) <= 0:
+            continue
+        if page is not None and not _inside(e, page):
             continue
         have = _key(name)
         if want <= set(have):

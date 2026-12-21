@@ -454,8 +454,8 @@ def validate_resolved_click(
     if act and el is not None and is_toolbar_control(el):
         if score_action_button(act, el) < 0.85:
             return (
-                f"that control looks like {candidate_text(el)!r}, not {act}. "
-                "Add post context: click @\"Reply under this post\" or @\"Reply near [unique words]\"."
+                f"that control is {candidate_text(el)!r}, not {act}. Name the one you mean by its exact on-screen "
+                "words (add \"near …\" when there are several)."
             )
     if found.via.startswith("grounder"):
         if found.score < GROUNDER_MIN_SCORE:
@@ -473,7 +473,9 @@ def validate_resolved_click(
                 c.get("role") in ("AXCell", "AXRow") and _inside_hit(c, found.x, found.y) and toks & set(words(str(c.get("title") or "")))
                 for c in candidates)
             if toks and name and not row and not (toks & name) and not any(t in candidate_text(el).casefold() for t in toks if len(t) > 3):
-                return f"resolved to {candidate_text(el)!r}, which does not match {desc!r}; use the exact name from read()."
+                return (f"{desc!r} isn't on screen now (the closest thing is {candidate_text(el)!r}, a different "
+                        "control). If it went away by itself (a picker closes once both dates are picked), check the "
+                        "screen and go on; otherwise use the exact name from read().")
     return ""
 
 

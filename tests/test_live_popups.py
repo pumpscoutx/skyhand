@@ -92,3 +92,12 @@ def test_a_near_name_on_the_page_beats_the_browsers_own_button():
            {"role": "AXButton", "title": "Search flights", "x": 600, "y": 500, "w": 90, "h": 36}]
     c, _ = match_ax("Search", els)
     assert c["title"] == "Search flights"
+
+
+def test_next_means_the_pages_arrow_not_the_browsers_forward():
+    from skyhand.live.popups import meant
+
+    els = [{"role": "AXButton", "title": "Forward", "x": 53, "y": 58, "w": 43, "h": 43},
+           {"role": "document", "title": "Hotels", "x": 0, "y": 109, "w": 1920, "h": 900},
+           {"role": "AXButton", "title": "Forward", "x": 900, "y": 300, "w": 30, "h": 30}]
+    assert [e["y"] for e in meant("Next", els)] == [300]
