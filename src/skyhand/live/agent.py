@@ -502,6 +502,18 @@ def picked_together(lines: list[str]) -> list[str]:
     return out
 
 
+INTO = re.compile(r'^\s*type\s+(".*")\s+(?:in|into|in the|into the)\s+(@?"[^"]+"|@?t\d+)\s*$', re.I)
+
+
+def typed_into(lines: list[str]) -> list[str]:
+    """type "Varga" into @"Last Name": that field first, then the words."""
+    out = []
+    for line in lines:
+        m = INTO.match(line)
+        out += [f"click {m.group(2) if m.group(2).startswith('@') else '@' + m.group(2)}", f"type {m.group(1)}"] if m else [line]
+    return out
+
+
 def times(lines: list[str]) -> list[str]:
     """"press right 12 times": the key, that many times (at most 60)."""
     out = []
@@ -1189,6 +1201,7 @@ class LiveAgent:
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
         line = re.sub(r'^(\s*(?:click|double|move|scroll)\s+)(?=")', r"\1@", line, flags=re.I)  # click "Save": the @ forgotten
+        line = re.sub(r'^(\s*(?:click|double|move)\s+)(t\d+)\s*$', r"\1@\2", line, flags=re.I)  # click t24: a ref without its @
         if drawing.is_drawing(line):
             stroke, why = drawing.to_screen(line, await self._drawing_square(), self._tool_label)
             if stroke:
@@ -1629,7 +1642,7 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         else:
             lines = list(lines or ())
-        lines = together(picked_together([inner_quotes(l) for l in times(lines)]))
+        lines = together(picked_together([inner_quotes(l) for l in typed_into(times(lines))]))
         if not lines:
             return {"ok": False, "error": "no lines"}
         if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
@@ -3356,7 +3369,32 @@ class LiveAgent:
             after = self._snap_of(els)
             if before is not None and after is not None and after != before:
                 return ""
+        if found.role in ("AXRadioButton", "AXCheckBox") and await self._click_its_label(found, before):
+            return ""
+        from .click_target import BUTTON_ROLES, _inside_element, candidate_text, detect_foreground_modal
+
+        modal = detect_foreground_modal(els or [])
+        if modal is not None and not _inside_element({"x": found.x, "y": found.y, "w": 1, "h": 1}, modal):
+            names = ", ".join(dict.fromkeys(f'"{candidate_text(b)}"' for b in els if b.get("role") in BUTTON_ROLES
+                                            and candidate_text(b) and _inside_element(b, modal)))[:300]
+            return (f"click missed {found.label!r}: a window or notice is in front of the page and takes the clicks. Deal with it "
+                    f"first (its buttons: {names}).")
         return (f"click missed {found.label!r}: read() and try click @\"…\" with the exact on-screen name.")
+
+    async def _click_its_label(self, found, before) -> bool:
+        """A round or square choice that is hidden behind its own label (many pages draw their own): the label takes
+        the click. True when that changed something."""
+        name = re.sub(r"^\S+ '|'$", "", found.label)
+        els = await self._read_elements(recent=True) or []
+        label = min((e for e in els if e.get("role") == "AXStaticText" and str(e.get("title")) == name
+                     and abs(e["x"] - found.x) < 300 and abs(e["y"] + e["h"] / 2 - found.y) < 30),
+                    key=lambda e: abs(e["x"] - found.x), default=None)
+        if label is None:
+            return False
+        await self.s.live_act([f"click {round(label['x'] + label['w'] / 2)} {round(label['y'] + label['h'] / 2)}"])
+        await asyncio.sleep(self.perf.change_poll_s * 4)
+        after = await self._snapshot(fresh=True)
+        return before is not None and after is not None and after != before
 
     async def _prefetch_screen(self, *, fresh: bool = False) -> list:
         els = await self._read_elements(fresh=fresh)

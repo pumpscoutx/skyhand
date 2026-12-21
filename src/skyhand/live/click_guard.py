@@ -38,8 +38,29 @@ def only_mentions(target: str, c: dict) -> bool:
 def match_ax_strict(target: str, candidates: list[dict], wants_field: bool | None = None) -> tuple[dict, float] | None:
     """Like match_ax, but refuse weak or ambiguous matches (two good targets)."""
     m = _match_ax_strict(target, candidates, wants_field)
+    if m and wants_field and m[0].get("role") == "AXStaticText" and (box := field_by_label(m[0], candidates)) is not None:
+        m = (box, m[1])  # "Mobile": the label was found, and words go into the box beside it
     return None if m and (only_mentions(target, m[0]) or closes_it(target, m[0])
                           or browsers_own(target, m[0], candidates)) else m
+
+
+def field_by_label(label: dict, candidates: list[dict]) -> dict | None:
+    """The text box a label stands for: right of it on its line, or just below it."""
+    from .resolve import TEXT_ROLES
+
+    lx, ly, lw, lh = label["x"], label["y"], label["w"], label["h"]
+    best = None
+    for c in candidates:
+        if c.get("role") not in TEXT_ROLES or c.get("w", 0) <= 0:
+            continue
+        cy = c["y"] + c["h"] / 2
+        right = abs(cy - (ly + lh / 2)) <= max(lh, c["h"]) and 0 <= c["x"] - (lx + lw) <= 400
+        below = 0 <= c["y"] - (ly + lh) <= 60 and abs(c["x"] - lx) <= 60
+        if right or below:
+            gap = (c["x"] - lx - lw) if right else 100 + c["y"] - ly - lh
+            if best is None or gap < best[0]:
+                best = (gap, c)
+    return best[1] if best else None
 
 
 def begins_with(target: str, candidates: list[dict]) -> dict | None:

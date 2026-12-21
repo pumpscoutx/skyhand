@@ -1164,3 +1164,18 @@ def test_going_in_circles_is_stopped():
     a._batches, a._last_batch = [policy.batch_key(['click @"Ferns"'])] * (ag.ROUNDS - 1), None
     assert "going in circles" not in str(asyncio.run(a._do_act(['click @"Ferns"'])))
 
+
+
+def test_words_typed_into_a_named_field():
+    assert ag.typed_into(['type "Varga" into @"Last Name"', 'type "x"']) == ['click @"Last Name"', 'type "Varga"', 'type "x"']
+    assert ag.typed_into(['type "a" in "Email"']) == ['click @"Email"', 'type "a"']
+
+
+def test_the_box_beside_a_label_takes_the_words():
+    from skyhand.live.click_guard import match_ax_strict
+
+    label = {"role": "AXStaticText", "title": "Mobile", "x": 100, "y": 100, "w": 60, "h": 20}
+    box = {"role": "AXTextField", "title": "unnamed field 3", "x": 250, "y": 98, "w": 300, "h": 24}
+    other = {"role": "AXTextField", "title": "Email", "x": 250, "y": 300, "w": 300, "h": 24}
+    assert match_ax_strict("Mobile", [label, box, other], wants_field=True)[0] is box
+    assert match_ax_strict("Mobile", [label, box, other])[0] is label
