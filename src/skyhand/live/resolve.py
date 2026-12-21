@@ -521,8 +521,13 @@ class Resolver:
                 return None
             # Retry passes must bypass the host's short frame-mark cache, or an element that
             # appears during the wait is invisible and we fall through to the slow grounder.
+            q0 = time.perf_counter()
             cands = await self._ax(fresh=strict or ax_pass > 0, max_age=0.0 if ax_pass else RECENT_S)
             ax_pass += 1
+            trace = self.stats.setdefault("passes", [])
+            trace.append((target[:40], ax_pass, round(time.perf_counter() - q0, 3), len(cands or ()),
+                          len(exact_matches(target, cands or []))))
+            del trace[:-200]
             if cands is not None:
                 cands = enrich_candidates(cands)
             if cands is None:  # client cannot answer AX queries
