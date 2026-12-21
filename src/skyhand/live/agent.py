@@ -746,6 +746,7 @@ class LiveAgent:
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
     _pictured: int | None = None  # the last screen picture the model was given in a message
+    _act_found: dict = {}  # name -> where it was found, during one act
     _tool_label = ""  # the button last clicked: the drawing tool in hand
     _looks = 0  # how often the screen did not show what was said to be done
     _beaten = False  # the answer was sent back once, as the page lists a better one
@@ -1211,11 +1212,15 @@ class LiveAgent:
                     return None, why_click
                 verb0 = line.lstrip().lower().split(" ", 1)[0]
                 strict = verb0 in ("click", "double", "move")
-                f = await self.resolver.find(
+                f = await self._found_before(desc) if strict else None
+                f = f or await self.resolver.find(
                     desc,
                     wait_s=max(self._patience, self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s),
                     strict=strict,
                 )
+                if f is None and strict and (day := self._day_meant(desc)):
+                    f = await self.resolver.find(day, wait_s=0.0, strict=True)
+                    desc = day if f is not None else desc
                 if f is None and (called := await self._reveal(desc)):
                     desc = called
                     f = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
@@ -1248,6 +1253,8 @@ class LiveAgent:
                         f = Found(round(no["x"] + no["w"] / 2), round(no["y"] + no["h"] / 2),
                                   f"{no['role']} {desc!r}", "ax", 0.0, role=no["role"],
                                   box=(no["x"], no["y"], no["w"], no["h"]))
+                if strict and f is not None:
+                    self._act_found[desc] = f
                 if strict:
                     from .click_guard import validate_resolved_click
 
@@ -1319,6 +1326,32 @@ class LiveAgent:
             if not near:
                 return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
+
+    def _day_meant(self, desc: str) -> str:
+        """"12", "March 12", "12 March": a calendar names its days in full ("Friday, March 12, 2027"); the one meant is
+        the request's own day with that number."""
+        from .dates import named_days
+
+        m = re.fullmatch(r"(?:([A-Za-z]+)\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s+([A-Za-z]+))?", desc.strip())
+        if not m:
+            return ""
+        for day in re.findall(r"= (\w+, \w+ \d+, \d{4})", named_days(self.request)):
+            if re.search(rf"\b{int(m.group(2))}\b,", day) and all(w is None or w.lower()[:3] in day.lower() for w in (m.group(1), m.group(3))):
+                return day
+        return ""
+
+    async def _found_before(self, desc: str):
+        """The same name clicked earlier in this act (a drawing tool taken up again): where it was, if it is still
+        there, the same size, in the newest list. Searching afresh each time costs a second."""
+        f = self._act_found.get(desc)
+        if f is None or not f.box:
+            return None
+        x, y, w, h = f.box
+        for e in await self._read_elements(recent=True) or []:
+            if f.label.endswith(f"'{e.get('title')}'") and abs(e.get("x", 0) - x) <= 2 and abs(e.get("y", 0) - y) <= 2 \
+                    and abs(e.get("w", 0) - w) <= 2 and abs(e.get("h", 0) - h) <= 2:
+                return f
+        return None
 
     async def _reveal(self, desc: str) -> str:
         """Nothing in view has that name: if the window holds something further down that has it, or a control
@@ -1783,6 +1816,7 @@ class LiveAgent:
     async def _act(self, lines: list[str], *, before: set[str] | None = None) -> dict:
         """Carry out the lines; what a "read" among them saw comes back with the result, even of a failed one."""
         self._reads: list[str] = []
+        self._act_found = {}
         self._read_most = max(READ_IN_ACT_CHARS, WHOLE_LIST_CHARS // max(1, sum(bool(READ_LINE.match(l)) for l in lines)))
         res = await self._act_lines(lines, before=before)
         keys = {m.group(1).lower() for l in lines if (m := PLAY_KEY.match(l))}
@@ -3542,27 +3576,28 @@ class LiveAgent:
                 return {"ok": True, "status": "not_done", "why": why, "next": f"Wait: {why}. Check each against all conditions "
                         "of the request. If one fits, that is the answer; if none does, call finish again as before."}
         goal = ASKS_UNTIL.search(request)
+        if goal and (lacking := await self._missing(goal.group(1).strip())):
+            why = f"not reached yet: {lacking}"
+            self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
+            return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the newest frame and go on."}
         # An action was asked for (no question to answer): look whether the screen shows its result.
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
                 and not any(re.match(r"\s*(?:drag|fill|sort)\b", a) for a in self.acted):  # (those were checked as they were done)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
-            if not await self._reached(f"this was done, as far as a screen can show it: {request_short(request)}"
-                                       + (" (every part that is named can be recognised in the drawing)" if drew else
-                                          " (what a screen can't show, like the inside of a closed folder, counts as done)")):
+            lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
+                                          + (" (every part that is named can be recognised in the drawing)" if drew else
+                                             " (what a screen can't show, like the inside of a closed folder, counts as done)"))
+            if lacking:
                 self._looks += 1
-                why = "the picture of the screen doesn't show that it was done"
+                why = f"the picture of the screen doesn't show all of it yet: missing {lacking}"
                 if self._looks > 1:  # looked at again and again: the user hears that it isn't sure
                     problems.append(why)
                 else:
                     self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
-                    return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the picture that comes "
-                            "with this and compare it with the request: what is missing or wrong? Put that right, then finish. "
+                    return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Add only that, "
+                            "nothing that is there already, then finish. "
                             + (self._square_note() if drew else "")}
-        if goal and not await self._reached(goal.group(1).strip()):
-            why = f"not reached yet: the screen doesn't show \"{goal.group(1).strip()}\""
-            self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
-            return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the newest frame and go on."}
         if ASKS_PLAN.search(request):  # the times of a plan are worked out, they stand on no page
             missing = [v for v in missing if not CLOCK.search(f"{answer} {summary}"[max(0, f"{answer} {summary}".find(v) - 1):][:len(v) + 5])]
         if ASKS_ANSWER.search(request) and not answer.strip():
@@ -3687,26 +3722,38 @@ class LiveAgent:
                 f"((X - {at[0]}) / {max(1, at[2] - at[0]) / 1000:.3f}, (Y - {at[1]}) / {max(1, at[3] - at[1]) / 1000:.3f}) for draw.")
 
     async def _reached(self, goal: str) -> bool:
-        """Does the picture of the screen show what was to be reached (a game's board is drawn, not written)?
-        True when nobody can say."""
-        from ..decide.base import Question
+        """Does the picture of the screen show what was to be reached? True when nobody can say."""
+        return not await self._missing(goal)
 
-        if self.decider is None or not hasattr(self.s, "ring"):
-            return True
+    async def _missing(self, goal: str) -> str:
+        """What the picture of the screen doesn't show yet of this, in a few words; "" when it shows all of it, or
+        when nobody can say. (Which part is missing is what the next step needs: "no" alone made it add things
+        that were there already.)"""
+        provider = getattr(self.decider, "provider", None)
+        if provider is None or not hasattr(self.s, "ring"):
+            return ""
         if self.last_act_t is not None:
             await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
         frame = self.s.ring.newest()
         if frame is None:
-            return True
-        q = Question(name="reached", kind="predicate", instructions=f"Look at the screenshot only. Does it show that this is true "
-                     f"right now: {goal!r}? A score, a counter, a title or a best result is not the thing itself. If you can't see it, say no.")
+            return ""
+        from ..types import Message
+
+        ask = (f"Look at the screenshot. Is this true on it right now: {goal}?\n"
+               "Answer DONE when it is, counting what is clearly there even if drawn or shown simply. Otherwise answer "
+               "MISSING: and, in a few words, only what isn't there or is wrong. A score, a counter, a title or a best "
+               "result is not the thing itself.")
+
+        async def look() -> str:
+            return "".join([d async for d in provider.stream([Message("user", ask)], images=[frame], max_tokens=60)])
+
         try:
-            answers = await asyncio.wait_for(self.decider.decide([q], text="", images=[frame]), JUDGE_WAIT_S)
+            said = (await asyncio.wait_for(look(), JUDGE_WAIT_S + 1)).strip()
         except Exception:
-            return True
-        p = answers[0].probability if answers else None
-        self.trace.append({"t": round(self.s.clock.now(), 3), "reached": p})
-        return p is None or p >= 0.6
+            return ""
+        self.trace.append({"t": round(self.s.clock.now(), 3), "looked": said[:160]})
+        m = re.search(r"missing\s*:\s*(.+)", said, re.I | re.S)
+        return " ".join(m.group(1).split())[:200] if m and not re.match(r"\W*done\b", said, re.I) else ""
 
     def _seen_to_work(self, request: str, answer: str) -> bool:
         """Skyhand's own evidence is enough: the last step ran and changed the screen, or the answer

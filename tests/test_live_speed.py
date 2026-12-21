@@ -899,10 +899,10 @@ def test_until_is_reached_only_when_the_picture_shows_it():
     assert not ag.ASKS_UNTIL.search("book a table until 10 pm") and not ag.ASKS_UNTIL.search("wait until tomorrow")
     a, _ = session("press next until the lake shows", LIST, LIST, Judge())
 
-    async def reached(goal):
-        return goal != "the lake shows"
+    async def missing(goal):
+        return "the lake isn't there" if goal == "the lake shows" else ""
 
-    a._reached, a.acted = reached, ['click @"Next" -> ok']
+    a._missing, a.acted = missing, ['click @"Next" -> ok']
     res = asyncio.run(a.tool_finish(summary="The lake shows."))
     assert res["status"] == "not_done" and "not reached yet" in res["why"] and not a.finish_rejections
 
@@ -1050,14 +1050,40 @@ def test_the_screen_is_looked_at_before_it_is_done():
     a.backend = types.SimpleNamespace(pictures_in_messages=True)
     asked = []
 
-    async def reached(goal):
+    async def missing(goal):
         asked.append(goal)
-        return len(asked) > 1
+        return "the sail" if len(asked) == 1 else ""
 
-    a._reached, a.acted, a._looks = reached, ["draw line 1 1 2 2 -> ok"], 0
+    a._missing, a.acted, a._looks = missing, ["draw line 1 1 2 2 -> ok"], 0
     first = asyncio.run(a.tool_finish(summary="Drawn."))
-    assert first["status"] == "not_done" and "doesn't show" in first["why"] and "a boat with a sail" in asked[0]
-    assert "doesn't show" not in asyncio.run(a.tool_finish(summary="Drawn."))["why"]
+    assert first["status"] == "not_done" and "missing the sail" in first["why"] and "a boat with a sail" in asked[0]
+    assert "missing" not in asyncio.run(a.tool_finish(summary="Drawn."))["why"]
+
+
+def test_the_look_says_what_is_missing():
+    a, _ = session("draw a boat", LIST, LIST, Judge())
+    frames = [types.SimpleNamespace(t=5.0)]
+    a.s.ring = types.SimpleNamespace(newest=lambda: frames[0], wait_for=lambda *_, **__: asyncio.sleep(0))
+    a.last_act_t = None
+
+    def model(said):
+        class M:
+            async def stream(self, messages, images=(), **_):
+                assert images
+                yield said
+        return types.SimpleNamespace(provider=M())
+
+    a.decider = model("MISSING: the sail and the sun")
+    assert asyncio.run(a._missing("a boat with a sail")) == "the sail and the sun"
+    a.decider = model("DONE")
+    assert asyncio.run(a._missing("a boat")) == ""
+
+
+def test_a_bare_day_is_the_day_meant():
+    a, _ = session("fly to Oakham on March 12", LIST, LIST, Judge())
+    assert ag.re.match(r"\w+, March 12, 20\d\d$", a._day_meant("12")) and a._day_meant("March 12") == a._day_meant("12")
+    assert a._day_meant("13") == "" and a._day_meant("April 12") == "" and a._day_meant("Search") == ""
+
 
 
 def test_a_name_is_typed_once_its_box_is_there(monkeypatch):
