@@ -1218,3 +1218,13 @@ def test_a_square_of_a_drawn_board_is_found_by_its_labels():
     flipped = [board, *[{**e, "title": c} for e, c in zip(letters, "hgfedcba")], *[{**e, "title": str(9 - int(e["title"]))} for e in numbers]]
     assert grid_cell("e2", flipped)[:2] == (450, 250)  # seen from the other side
     assert grid_cell("e2", [board]) is None and grid_cell("Search", els) is None
+
+
+def test_a_board_square_is_clicked_and_dragged_by_name():
+    board = {"role": "AXImage", "title": None, "x": 100, "y": 100, "w": 800, "h": 800}
+    letters = [{"role": "AXStaticText", "title": c, "x": 105 + 100 * i, "y": 880, "w": 9, "h": 18} for i, c in enumerate("abcdefgh")]
+    numbers = [{"role": "AXStaticText", "title": str(8 - i), "x": 888, "y": 102 + 100 * i, "w": 9, "h": 18} for i in range(8)]
+    els = [board, *letters, *numbers]
+    a, _ = session("play a game against the computer", els, els, Judge())
+    assert asyncio.run(a._resolve_line('click @"the pawn on e2"')) == ("click 550 750", None)
+    assert asyncio.run(a._resolve_line('drag @"e2" @"e4"')) == ("drag 550 750 550 550", None)

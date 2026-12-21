@@ -52,6 +52,9 @@ def grid_cell(name: str, els: list[dict]) -> tuple[int, int, tuple] | None:
     from statistics import median
 
     m = _re.fullmatch(r"\s*([A-Za-z])\s?(\d{1,2})\s*", name or "")
+    if not m and len((name or "").split()) <= 6:  # "e7 pawn", "the pawn on e7", "square e5"
+        found = _re.findall(r"(?<![\w])([a-z])(\d{1,2})(?![\w])", (name or "").lower())
+        m = _re.match(r"([a-z])(\d{1,2})", "".join(found[0])) if len(found) == 1 else None
     if not m:
         return None
     col, row = m.group(1).lower(), int(m.group(2))

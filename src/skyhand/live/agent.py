@@ -439,6 +439,12 @@ def has_consequence(request: str) -> bool:
     return bool((ORDERED if ASKS_ANSWER.search(request) else CONSEQUENCE).search(request))
 
 
+def _square(desc: str, cell: tuple):
+    from .resolve import Found as Square
+
+    return Square(cell[0], cell[1], f"square {desc}", "grid", 0.0, 1.0, role="square", box=tuple(round(v) for v in cell[2]))
+
+
 def _days(request: str) -> str:
     from .dates import named_days
 
@@ -1228,14 +1234,13 @@ class LiveAgent:
                     return None, why_click
                 verb0 = line.lstrip().lower().split(" ", 1)[0]
                 strict = verb0 in ("click", "double", "move")
-                f = await self._found_before(desc) if strict else None
+                cell = grid_cell(desc, await self._read_elements(recent=True) or [])  # a square of a drawn board, by its labels
+                f = _square(desc, cell) if cell else await self._found_before(desc) if strict else None
                 f = f or await self.resolver.find(
                     desc,
                     wait_s=max(self._patience, self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s),
                     strict=strict,
                 )
-                if f is None and (cell := grid_cell(desc, await self._read_elements(recent=True) or [])):
-                    f = Found(cell[0], cell[1], f"square {desc}", "grid", 0.0, 1.0, role="square", box=tuple(round(v) for v in cell[2]))
                 if f is None and strict and (day := self._day_meant(desc)):
                     f = await self.resolver.find(day, wait_s=0.0, strict=True)
                     desc = day if f is not None else desc
@@ -1273,7 +1278,7 @@ class LiveAgent:
                                   box=(no["x"], no["y"], no["w"], no["h"]))
                 if strict and f is not None:
                     self._act_found[desc] = f
-                if strict:
+                if strict and f.role != "square":  # (a square of a drawn board: its picture is over it, and it is meant)
                     from .click_guard import validate_resolved_click
 
                     cache = getattr(self, "_screen_cache", None)
@@ -1292,7 +1297,7 @@ class LiveAgent:
                             f, why_v = again, ""
                     if why_v:
                         return None, why_v
-                if verb0 in ("click", "double"):
+                if verb0 in ("click", "double") and f.role != "square":
                     spot = await self._land(f.box, (f.x, f.y))
                     if isinstance(spot, str):  # it moved, or something opened over it: look once more
                         again = await self.resolver.find(desc, wait_s=self.perf.click_wait_strict_s, strict=True)
@@ -1404,13 +1409,14 @@ class LiveAgent:
         for m in REF.finditer(line):
             desc = m.group(1) or m.group(2)
             cell = grid_cell(desc, await self._read_elements(recent=True) or []) if desc else None
-            f = Found(cell[0], cell[1], f"square {desc}", "grid", 0.0, 1.0, role="square", box=tuple(round(v) for v in cell[2])) \
-                if cell else self.refs.get(m.group(3)) if not desc else await self.resolver.find(
+            f = _square(desc, cell) if cell else self.refs.get(m.group(3)) if not desc else await self.resolver.find(
                 desc, wait_s=max(self._patience, self.perf.click_wait_strict_s), strict=True)
             if f is None:
                 near = self._names_like(desc or "") or self._controls()
                 return None, f"could not find {desc or m.group(3)!r} on screen" + (f". On screen now: {near}" if near else "")
-            if not ends:
+            if not ends and f.role == "square":
+                self._dragged = None  # (a square of a drawn board lies under its picture: nothing to check by name)
+            elif not ends:
                 spot = await self._land(f.box, (f.x, f.y))
                 if isinstance(spot, str):
                     return None, f"can't take hold of {desc or m.group(3)!r}: {spot}"
@@ -2412,7 +2418,7 @@ class LiveAgent:
                     if left:
                         done.append(status)
                         return {"ok": False, "done": done, "error": f"the others moved, but these are still there: {left}"}
-                if verb == "click" and click_found is not None and status_ok and deep_verify:
+                if verb == "click" and click_found is not None and status_ok and deep_verify and click_found.role != "square":
                     miss = await self._verify_click(click_found, click_before if click_before is not None else before)
                     if miss:
                         # Retry only a harmless, non-submitting click, and only that click (never
