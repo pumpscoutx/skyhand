@@ -243,6 +243,9 @@ class LiveEngine:
         hold["killswitch"] = host.killswitch
         self._hold = hold
         self.busy = True
+        from ..act.awake import keep_awake
+
+        keep_awake(True)  # (with the screen off, pages stop drawing: a task left running would stall)
         agent.resumes = 0
         self._rest(False)
         agent.agent_text = ""  # what the model was still saying about the last request
@@ -452,6 +455,7 @@ class LiveEngine:
             _debug(request=text, ms=round((time.monotonic() - started) * 1000),
                    run_ms=round((time.monotonic() - _t_run) * 1000))
             self.busy = False
+            keep_awake(False)
             self._rest(True)
             hold.pop("typed", None)
             self._used = time.monotonic()

@@ -397,3 +397,19 @@ def test_live_debug_writes_json_lines(tmp_path, monkeypatch):
     lines = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines()]
     assert lines[0]["heard"] == "open youtube"
     assert lines[1]["request"] == "open youtube" and lines[1]["ms"] == 42
+
+
+def test_the_screen_is_kept_on_only_during_a_task(monkeypatch):
+    import sys
+
+    from skyhand.act import awake
+
+    if sys.platform != "win32":
+        assert awake.keep_awake(True) is False
+        return
+    calls = []
+    import ctypes
+
+    monkeypatch.setattr(ctypes.windll.kernel32, "SetThreadExecutionState", lambda f: calls.append(f) or 1)
+    assert awake.keep_awake(True) and awake.keep_awake(False)
+    assert calls == [awake.ES_CONTINUOUS | awake.ES_SYSTEM_REQUIRED | awake.ES_DISPLAY_REQUIRED, awake.ES_CONTINUOUS]
