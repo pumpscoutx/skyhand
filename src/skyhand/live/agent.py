@@ -1729,6 +1729,10 @@ class LiveAgent:
             await self._abort_live(str(res.get("error") or "action failed"))
         if res.get("ok") and not no_progress:
             failures.worked()
+        elif res.get("ok") and self._last_found is not None and self._last_found.role == "square":
+            # A move on a drawn board that didn't happen: in a game that is a wrong move, not a stuck screen.
+            res["changed"] = ("That move didn't happen: the piece isn't on that square, or the move isn't allowed. Look at the "
+                              "board in the picture again (and the moves listed beside it), then make another move.")
         elif res.get("ok"):
             # Keep the first "nothing changed" as a normal result (the page may still be drawing),
             # but learn from it: a repeated or different no-op batch must not loop forever.
