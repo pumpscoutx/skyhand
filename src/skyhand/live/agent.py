@@ -1362,11 +1362,14 @@ class LiveAgent:
         the request's own day with that number."""
         from .dates import named_days
 
-        m = re.fullmatch(r"(?:([A-Za-z]+)\s+)?(\d{1,2})(?:st|nd|rd|th)?(?:\s+([A-Za-z]+))?", desc.strip())
+        # (also "12 March 2027", "Friday, March 12, 2027", "Fri 12 Mar": a weekday and a year may come with it)
+        m = re.fullmatch(r"(?:[A-Za-z]+,\s*(?=[A-Za-z]+\s+\d))?(?:([A-Za-z]+)\.?\s+)?(\d{1,2})(?:st|nd|rd|th)?"
+                         r"(?:\s+([A-Za-z]+)\.?)?(?:,?\s+(\d{4}))?", desc.strip().rstrip("."))
         if not m:
             return ""
         for day in re.findall(r"= (\w+, \w+ \d+, \d{4})", named_days(self.request)):
-            if re.search(rf"\b{int(m.group(2))}\b,", day) and all(w is None or w.lower()[:3] in day.lower() for w in (m.group(1), m.group(3))):
+            if re.search(rf"\b{int(m.group(2))}\b,", day) and all(w is None or w.lower()[:3] in day.lower() for w in (m.group(1), m.group(3))) \
+                    and (m.group(4) is None or day.endswith(m.group(4))):
                 return day
         return ""
 

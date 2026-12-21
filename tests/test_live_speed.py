@@ -1259,3 +1259,11 @@ def test_loose_words_after_a_name_are_dropped():
     assert inner_quotes('click @"near Eiffel Tower" in the dropdown') == 'click @"near Eiffel Tower"'
     assert inner_quotes('click @"Friday, March 12" until it is selected') == 'click @"Friday, March 12"'
     assert inner_quotes('click @"Next" until @"March 2027"') == 'click @"Next" until @"March 2027"'
+
+
+def test_a_day_with_its_year_or_weekday_is_the_requests_day():
+    a, _ = session("a hotel from Friday March 12 to Sunday March 14", [], [], Judge())
+    a.request = "a hotel from Friday March 12 to Sunday March 14"
+    for d in ("12 March 2027", "March 12, 2027", "Fri 12 Mar", "12", "March 12", "Friday, March 12, 2027"):
+        assert a._day_meant(d).startswith("Friday, March 12"), d
+    assert a._day_meant("12 March 2031") == ""
