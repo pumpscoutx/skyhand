@@ -1277,3 +1277,18 @@ def test_a_point_on_something_unnamed_is_clicked_by_its_place():
     assert asyncio.run(a._resolve_line("click 300 300")) == ("click 300 300", None)
     line, why = asyncio.run(a._resolve_line("click 820 610"))
     assert line is None and 'click @"OK"' in why
+
+
+def test_a_dotted_menu_command_is_not_taken_for_a_lookalike():
+    fill = {"role": "AXTextField", "title": "Fill", "x": 900, "y": 340, "w": 40, "h": 20}
+    menu = {"role": "AXButton", "title": "Edit", "x": 40, "y": 80, "w": 30, "h": 20}
+    els = [fill, menu]
+    a, _ = session("fill the picture with blue", els, els, Judge())
+
+    async def nothing(*_a):
+        return None
+    a.resolver._seen_only = nothing
+    line, why = asyncio.run(a._resolve_line('click @"Fill..."'))
+    assert line is None and "open the menu" in why
+    els.append({"role": "AXMenuItem", "title": "Fill...", "x": 60, "y": 200, "w": 80, "h": 20})
+    assert asyncio.run(a._resolve_line('click @"Fill..."'))[0] is not None  # listed with its dots: found as usual

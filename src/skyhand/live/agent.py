@@ -1243,6 +1243,11 @@ class LiveAgent:
                 strict = verb0 in ("click", "double", "move")
                 cell = grid_cell(desc, await self._read_elements(recent=True) or [])  # a square of a drawn board, by its labels
                 f = _square(desc, cell) if cell else await self._found_before(desc) if strict else None
+                if f is None and strict and re.search(r"(?:\.\.\.|…)\s*$", desc):
+                    f = await self._menu_command(desc)  # "Fill...": a command of an opened menu the list may not show
+                    if f is False:
+                        return None, (f"can't see {desc!r}: open the menu that holds it first (in the same act: "
+                                      f"click @\"<menu>\", then click @\"{desc}\")")
                 f = f or await self.resolver.find(
                     desc,
                     wait_s=max(self._patience, self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s),
@@ -1369,6 +1374,21 @@ class LiveAgent:
                     # (nothing listed there at all, not even a surface: a guess at a place)
                     return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
+
+    async def _menu_command(self, desc: str):
+        """A name ending in "..." is a menu command that opens a dialog ("New...", "Fill..."). When no listed control
+        carries it with its dots, the menu is drawn by the page itself: find it in the picture, and never take a
+        lookalike from the list ("Fill" the field, "File" the menu)."""
+        els = await self._read_elements(recent=True) or []
+        bare = re.sub(r"(?:\.\.\.|…)\s*$", "", desc).strip().lower()
+        if any(re.sub(r"\s+", " ", str(e.get("title") or "")).strip().lower().replace("…", "...").startswith(bare + "...")
+               for e in els):
+            return None  # listed with its dots: the usual finding takes it
+        frame = self.s.ring.newest()
+        find = getattr(self.resolver, "_seen_only", None)
+        if frame is None or find is None:
+            return False
+        return await find(desc, frame, els, time.perf_counter()) or False  # (False: not there; no lookalike)
 
     def _day_meant(self, desc: str) -> str:
         """"12", "March 12", "12 March": a calendar names its days in full ("Friday, March 12, 2027"); the one meant is
