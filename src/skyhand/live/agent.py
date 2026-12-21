@@ -2280,7 +2280,7 @@ class LiveAgent:
     async def _set_date(self, name: str, day) -> tuple[str, str]:
         """Open a date field and pick the day in its calendar, turning months with its own arrow."""
         from .popups import meant
-        from .setters import day_control, day_under_heading, months_shown
+        from .setters import day_control, day_under_heading, months_shown, side_arrows
 
         f = await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
         if f is None:
@@ -2290,8 +2290,13 @@ class LiveAgent:
             return "", out[-1]
         await asyncio.sleep(0.3)  # the calendar opens
         target = datetime.date(day.year, day.month, 1)
+        waited = 0
         for turn in range(25):
             els = await self._read_elements(fresh=True) or []
+            while not months_shown(els) and day_control(els, day) is None and waited < 6:  # still opening
+                waited += 1
+                await asyncio.sleep(0.25)
+                els = await self._read_elements(fresh=True) or []
             cell = day_control(els, day) or day_under_heading(els, day)
             if cell is not None:
                 out = await self.s.live_act([f"click {round(cell['x'] + cell['w'] / 2)} {round(cell['y'] + cell['h'] / 2)}"])
@@ -2305,7 +2310,7 @@ class LiveAgent:
                 return "", (f"no calendar with month names opened from {name!r}: type the date into it, or click its "
                             "calendar's days by name")
             later = target > shown[-1][0]
-            arrows = meant("next" if later else "previous", els)
+            arrows = meant("next" if later else "previous", els) or side_arrows(els, [e for _, e in shown], later)
             if not arrows:
                 return "", f"the calendar shows {shown[0][0]:%B %Y} and has no arrow to turn to {day:%B %Y}"
             head = shown[-1][1] if later else shown[0][1]

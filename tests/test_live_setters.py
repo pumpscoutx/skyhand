@@ -100,3 +100,13 @@ def test_a_day_named_only_by_its_number_is_taken_under_its_month():
            e("AXButton", "12", x=110, y=200), e("AXButton", "12", x=520, y=200), e("AXStaticText", "12", x=900, y=50)]
     assert day_under_heading(els, datetime.date(2027, 3, 12))["x"] == 520
     assert day_under_heading(els, datetime.date(2027, 5, 12)) is None
+
+
+def test_unnamed_arrows_beside_the_month_names_are_found():
+    from skyhand.live.setters import side_arrows
+
+    heads = [e("AXStaticText", "January 2027", x=300, y=200, w=120), e("AXStaticText", "February 2027", x=700, y=200, w=120)]
+    els = heads + [e("AXButton", "", x=900, y=195, w=30, h=30), e("AXButton", "", x=250, y=195, w=30, h=30),
+                   e("AXButton", "Done", x=900, y=600, w=60, h=30)]
+    assert side_arrows(els, heads, True)[0]["x"] == 900
+    assert side_arrows(els, heads, False)[0]["x"] == 250

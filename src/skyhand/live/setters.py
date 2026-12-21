@@ -121,3 +121,20 @@ def day_under_heading(elements: list[dict], day: datetime.date) -> dict | None:
     fits = [e for e in elements if e.get("role") in DAY_ROLES - {"AXStaticText"} and _text(e) == str(day.day)
             and e.get("w") and e.get("h") and column(e) is head]
     return min(fits, key=lambda e: (e["y"], abs(e["x"] - hx))) if fits else None
+
+
+ARROWISH = re.compile(r"^(?:|[<>‹›«»←→]|chevron.*|arrow.*|.*\b(?:next|previous|prev|forward|back)\b.*)$", re.I)
+
+
+def side_arrows(elements: list[dict], heads: list[dict], later: bool) -> list[dict]:
+    """A calendar's arrows when they have no useful name: small buttons on the headings' row, the one past the last
+    heading for later months, before the first for earlier ones."""
+    if not heads:
+        return []
+    top = min(h["y"] for h in heads) - 60
+    bottom = max(h["y"] + h["h"] for h in heads) + 60
+    left, right = min(h["x"] for h in heads), max(h["x"] + h["w"] for h in heads)
+    out = [e for e in elements if e.get("role") in ("AXButton", "AXLink", "AXImage") and 0 < e.get("w", 0) <= 80
+           and 0 < e.get("h", 0) <= 80 and top <= e["y"] <= bottom and ARROWISH.match(_text(e))
+           and (e["x"] >= right - 10 if later else e["x"] + e["w"] <= left + 10)]
+    return sorted(out, key=lambda e: e["x"], reverse=later)

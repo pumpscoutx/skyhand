@@ -451,7 +451,7 @@ def validate_resolved_click(
                 '(e.g. click @"message field"), not a menu or button.'
             )
     act = primary_action(desc)
-    if act and el is not None and is_toolbar_control(el):
+    if act and el is not None and candidate_text(el).strip() and is_toolbar_control(el):  # (an unnamed icon: no say)
         if score_action_button(act, el) < 0.85:
             return (
                 f"that control is {candidate_text(el)!r}, not {act}. Name the one you mean by its exact on-screen "
