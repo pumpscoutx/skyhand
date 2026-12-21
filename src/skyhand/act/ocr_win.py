@@ -226,8 +226,9 @@ def _key(text: str) -> list[str]:
 
 
 def find(target: str, seen: list[dict]) -> tuple[dict, float] | None:
-    """The one place where these words are drawn: (box of just those words, score). None when they aren't, or when
-    they are drawn in several places alike (the caller says so rather than guess)."""
+    """The one place where these words are drawn as a phrase of their own, the way a button's label stands:
+    (its box, score). Words inside a longer line ("Scroll down to search.") are text, not a control. None when
+    they aren't drawn so, or when they are in several places alike (the caller says so rather than guess)."""
     want = _key(target)
     if not want:
         return None
@@ -236,14 +237,11 @@ def find(target: str, seen: list[dict]) -> tuple[dict, float] | None:
         have = [(_key(t), (t, x, y, w, h)) for t, x, y, w, h in p["words"]]
         flat = [(k, box) for ks, box in have for k in ks]
         names = [k for k, _ in flat]
-        for i in range(len(names) - len(want) + 1):
-            if names[i:i + len(want)] == want:
-                boxes = [b for _, b in flat[i:i + len(want)]]
-                x0, y0 = min(b[1] for b in boxes), min(b[2] for b in boxes)
-                x1, y1 = max(b[1] + b[3] for b in boxes), max(b[2] + b[4] for b in boxes)
-                score = 1.0 if len(names) == len(want) else 0.9 - 0.02 * min(len(names) - len(want), 10)
-                best.append((score, {"text": " ".join(want), "x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}))
-                break
+        if names == want:
+            boxes = [b for _, b in flat]
+            x0, y0 = min(b[1] for b in boxes), min(b[2] for b in boxes)
+            x1, y1 = max(b[1] + b[3] for b in boxes), max(b[2] + b[4] for b in boxes)
+            best.append((1.0, {"text": " ".join(want), "x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}))
     if not best:
         return None
     best.sort(key=lambda t: -t[0])

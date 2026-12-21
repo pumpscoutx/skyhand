@@ -20,8 +20,13 @@ def test_the_words_are_found_once_or_not_at_all():
     assert (box["x"], box["y"], score) == (10, 120, 1.0)
     box, _ = find("play computer", seen)
     assert (box["x"], box["w"]) == (10, 116)
-    assert find("Play", seen) is None  # drawn twice alike: the caller says so rather than guess
+    assert find("Play", seen) is None  # only inside longer labels: not a control of its own
     assert find("Offer draw", seen) is None
+    line = phrases([(10, 10, 50, 16, 1, "Scroll"), (64, 10, 40, 16, 1, "down"), (108, 10, 20, 16, 1, "to"),
+                    (132, 10, 50, 16, 1, "search.")])
+    assert find("Search", line) is None  # a word in a sentence is text, not the Search button
+    twice = phrases([(10, 10, 50, 16, 1, "Resign"), (10, 300, 50, 16, 2, "Resign")])
+    assert find("Resign", twice) is None  # drawn twice alike: the caller says so rather than guess
 
 
 def test_the_resolver_clicks_drawn_words_only_where_nothing_listed_is_called_otherwise():
