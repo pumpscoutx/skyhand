@@ -22,6 +22,11 @@ SAME_MEANING = [
 # What a made-up name says about the thing, not which thing ("the Plus button", "Add icon").
 FILLER = {"the", "a", "an", "button", "btn", "icon", "link", "control", "arrow", "sign", "symbol", "tab", "of", "on",
           "in", "for", "to", "aria", "label", "labelled", "named", "called"}
+# Extra words that make a guessed name a different, consequential thing: "Close" is never "Close account", "Plus"
+# never "Add to cart". Such a control is clicked only when asked for by its own words.
+CONSEQUENTIAL = re.compile(r"^(account|profile|subscription|membership|plan|order|orders|payment|purchase|card|cart|"
+                           r"basket|checkout|delete|remove|erase|unsubscribe|cancel|sign|log|out|all|everything|data|"
+                           r"history|password|friend|follow|block|report|send|post|share|buy|pay|book)$", re.I)
 CLICKABLE = {"AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXTab", "AXPopUpButton",
              "AXComboBox", "AXMenuButton", "AXTextField", "AXSearchField", "AXCell", "AXIncrementor"}
 
@@ -70,6 +75,8 @@ def meant(desc: str, elements: list[dict]) -> list[dict]:
         if page is not None and not _inside(e, page):
             continue
         have = _key(name)
+        if any(CONSEQUENTIAL.match(w) for w in set(have) - want):
+            continue  # "Close" alone: not "Close account"
         if want <= set(have):
             hits.append((len(have) - len(want), len(name), e))  # the fewest extra words first
     hits.sort(key=lambda t: t[:2])

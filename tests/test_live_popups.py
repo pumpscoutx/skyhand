@@ -114,3 +114,13 @@ def test_done_near_something_behind_a_dialog_is_the_dialogs_done():
            {"role": "AXButton", "title": "Done", "x": 900, "y": 550, "w": 60, "h": 30}]
     c, _ = match_ax("Done near Stops", els)
     assert c["x"] == 900
+
+
+def test_a_bare_close_never_means_close_account():
+    from skyhand.live.popups import meant
+
+    els = [{"role": "AXButton", "title": "Close account", "x": 10, "y": 10, "w": 90, "h": 30},
+           {"role": "AXButton", "title": "Close dialog", "x": 300, "y": 10, "w": 30, "h": 30}]
+    assert [e["title"] for e in meant("Close", els)] == ["Close dialog"]
+    assert meant("Close", els[:1]) == []
+    assert [e["title"] for e in meant("plus adults", [{"role": "AXButton", "title": "Increase number of adults", "x": 1, "y": 1, "w": 9, "h": 9}])]
