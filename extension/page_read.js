@@ -3,7 +3,6 @@
 // pixels. Runs inside the tab (chrome.scripting.executeScript), so it needs no debugger and sees the page the
 // moment it is drawn. Self-contained: it is also sent as text.
 export function readPage() {
-  const t0 = performance.now();
   const MAX = 1600, MAX_TEXT = 500;  // controls first: a pop-up or calendar is often last in the page
   let texts = 0;
   const vw = innerWidth, vh = innerHeight;
@@ -69,8 +68,12 @@ export function readPage() {
   }
 
   // Reacts to clicks though it is no control: a handler on it, or the hand pointer where its parent has none.
+  const CONTROLS = "a[href],button,input,select,textarea,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],"
+    + "[role=menuitem],[role=option],[role=combobox],[role=textbox],[role=switch],[role=gridcell],[contenteditable=true]";
   function pressable(el, cs) {
-    if (el.onclick || el.hasAttribute("onclick") || el.hasAttribute("jsaction") || el.hasAttribute("ng-click")
+    // (a wrapper around real controls is not one: they are the targets)
+    if (el.querySelector(CONTROLS)) return false;
+    if (el.onclick || el.hasAttribute("onclick") || el.hasAttribute("ng-click")
         || el.hasAttribute("@click") || el.hasAttribute("v-on:click")) return true;
     if (el.tabIndex >= 0 && el.hasAttribute("tabindex")) return true;
     if (cs.cursor === "pointer") {
@@ -85,6 +88,12 @@ export function readPage() {
     const hit = document.elementFromPoint(x, y);
     if (!hit) return false;
     if (hit === el || el.contains(hit) || hit.contains(el)) return true;
+    // A label or decoration drawn over its own control (a field's floating label): the same small group, and
+    // nothing that is itself a control.
+    if (!hit.matches(CONTROLS)) {
+      let a = el.parentElement;
+      for (let i = 0; a && i < 3; i++, a = a.parentElement) if (a.contains(hit)) return true;
+    }
     const lab = hit.closest && hit.closest("label");
     return !!(lab && el.labels && [...el.labels].includes(lab));
   }
@@ -108,7 +117,7 @@ export function readPage() {
     if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) continue;
     if (!role && !inside && pressable(el, cs) && el.tagName !== "BODY" && el.tagName !== "HTML") role = "button";
     if (role && role !== "heading" && role !== "dialog" && role !== "image") {
-      if (inside && !/textfield|checkbox|radiobutton|link|button|menuitem|listitem|dataitem|tabitem/.test(role)) continue;
+      if (inside && !/textfield|combobox|dropdown|slider|spinner|checkbox|radiobutton|link|button|menuitem|listitem|dataitem|tabitem/.test(role)) continue;
       const name = nameOf(el, role);
       const item = { role, name, value: valueOf(el, role), x: r.left, y: r.top, w: r.width, h: r.height,
         enabled: !(el.disabled || el.getAttribute("aria-disabled") === "true"), top: onTop(el, r), clickable: true };
@@ -128,5 +137,5 @@ export function readPage() {
     if (role === "dialog") items.push({ role: "dialog", name: clean("dialog " + (el.getAttribute("aria-label") || "")).slice(0, 120), value: "", x: r.left, y: r.top,
       w: r.width, h: r.height, enabled: true, top: true, clickable: false });
   }
-  return { ms: Math.round(performance.now() - t0), title: document.title, url: location.href, vw, vh, dpr: devicePixelRatio, items, full: items.length < MAX };
+  return { title: document.title, url: location.href, vw, vh, dpr: devicePixelRatio, items, full: items.length < MAX };
 }
