@@ -188,3 +188,31 @@ def unfilled(request: str, source: str, elements: list[dict]) -> list[str]:
         if field is not None and not str(field.get("value") or "").strip():
             out.append(f"{label} (the source says {value.strip()[:40]!r})")
     return out
+
+
+def agreeing(facts: Facts, elements: list[dict]) -> list[str]:
+    """The request's facts a control on screen already shows right, as short ticks ("adults 2 ✓")."""
+    if not facts:
+        return []
+    ok: list[str] = []
+    for e in elements:
+        if e.get("role") not in CONTROL_ROLES or not e.get("w") or not e.get("h"):
+            continue
+        text = _text(e)
+        if not text or len(text) > 200:
+            continue
+        for key, n in _shown_people(text):
+            if facts.people.get(key) == n:
+                ok.append(f"{key} {n} ✓")
+        if facts.size:
+            for which, want in (("width", facts.size[0]), ("height", facts.size[1])):
+                m = re.search(rf"\b{which}\b\D{{0,4}}(\d{{2,5}})\b", text, re.I)
+                if m and int(m.group(1)) == want:
+                    ok.append(f"{which} {want} ✓")
+        if facts.days and DATE_FIELD.search(text):
+            for m in DATE_ON_SCREEN.finditer(text):
+                month = (m.group(1) or m.group(4)).lower()[:3]
+                day = int(m.group(2) or m.group(3))
+                if (MONTHS.index(month) + 1, day) in facts.days:
+                    ok.append(f"{month.title()} {day} ✓")
+    return list(dict.fromkeys(ok))

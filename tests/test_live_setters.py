@@ -1,0 +1,93 @@
+import asyncio
+import datetime
+
+from skyhand.live.setters import count_shown, day_control, months_shown, wanted_date
+from test_live_finish import Judge, session
+
+TODAY = datetime.date(2026, 12, 21)
+
+
+def e(role, title, x=10, y=10, w=40, h=20, value=""):
+    return {"role": role, "title": title, "value": value, "x": x, "y": y, "w": w, "h": h}
+
+
+def test_dates_are_read_in_the_usual_ways():
+    assert wanted_date("2027-03-12") == datetime.date(2027, 3, 12)
+    assert wanted_date("March 12", TODAY) == datetime.date(2027, 3, 12)
+    assert wanted_date("12 March 2027") == datetime.date(2027, 3, 12)
+    assert wanted_date("25/12/2026") == datetime.date(2026, 12, 25)
+    assert wanted_date("2") is None
+
+
+def test_the_calendars_day_is_found_not_the_field():
+    day = datetime.date(2027, 3, 12)
+    els = [e("AXButton", "Friday, March 12, 2027, departure date."), e("AXButton", "Friday, March 12, 2027", y=300),
+           e("AXButton", "Friday, March 12, 2026", y=200)]
+    assert day_control(els, day)["y"] == 300
+    heads = months_shown([e("AXStaticText", "April 2027", x=600), e("AXStaticText", "March 2027", x=200)])
+    assert [d.month for d, _ in heads] == [3, 4]
+
+
+def test_the_count_between_minus_and_plus_is_read():
+    minus, plus = e("AXButton", "Remove adult", x=100), e("AXButton", "Add adult", x=200)
+    assert count_shown([minus, e("AXStaticText", "1", x=160), plus], plus, minus, "Adults") == 1
+    assert count_shown([e("AXButton", "2 adults", x=0, y=12), plus], plus, None, "Adults") == 2
+
+
+def test_set_a_count_presses_until_it_shows():
+    state = {"n": 1}
+
+    def screen():
+        return [e("AXButton", "Remove adult", x=100), e("AXStaticText", str(state["n"]), x=160), e("AXButton", "Add adult", x=200)]
+
+    a, st = session("2 adults", screen(), screen(), Judge())
+
+    async def act(lines):
+        for l in lines:
+            if l.startswith("click 220"):
+                state["n"] += 1
+            if l.startswith("click 120"):
+                state["n"] -= 1
+        st["els"] = screen()
+        return [f"{l} (ok)" for l in lines]
+    a.s.live_act = act
+
+    async def read(**k):
+        return screen()
+    a._read_elements = read
+    assert asyncio.run(a._set_count("Adults", 3)) == ("set Adults to 3 (2 presses)", "")
+    assert state["n"] == 3
+
+
+def test_set_a_date_turns_the_calendar_and_picks_the_day():
+    state = {"month": 1, "picked": None}
+    far_next = e("AXButton", "Next", x=1100, y=40)  # another "Next", far from the calendar
+
+    def screen():
+        m = state["month"]
+        days = [e("AXButton", f"{datetime.date(2027, m, d):%A, %B} {d}, 2027", x=200 + d * 10, y=200) for d in (1, 12, 14)]
+        return [e("AXButton", "Check-in", y=10), far_next, e("AXStaticText", f"{datetime.date(2027, m, 1):%B} 2027", x=200, y=100),
+                e("AXButton", "Next month", x=420, y=100), *days]
+
+    a, st = session("check in on March 12", screen(), screen(), Judge())
+
+    async def act(lines):
+        for l in lines:
+            if l == "click 440 110":
+                state["month"] += 1
+            elif l.startswith("click 3") and l.endswith(" 210"):
+                state["picked"] = (state["month"], l)
+        return [f"{l} (ok)" for l in lines]
+    a.s.live_act = act
+
+    async def read(**k):
+        return screen()
+    a._read_elements = read
+
+    async def find(desc, wait_s=1.5, strict=False):
+        from skyhand.live.resolve import Found
+
+        return Found(30, 20, "AXButton 'Check-in'", "ax", 1.0, 1.2, role="AXButton", box=(10, 10, 40, 20))
+    a.resolver.find = find
+    done, why = asyncio.run(a._set_date("Check-in", datetime.date(2027, 3, 12)))
+    assert why == "" and state["picked"] == (3, "click 340 210"), (done, why, state)

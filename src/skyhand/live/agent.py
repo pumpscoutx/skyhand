@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import datetime
 import re
 import time
 from dataclasses import dataclass, field
@@ -48,6 +49,8 @@ Tools:
     draw line X Y X Y ...    draw curve X Y X Y ...    draw oval X1 Y1 X2 Y2
     fill @"<first cell>" <cell> | <cell>\\n<cell> | <cell> (the whole real table into a spreadsheet at once, headings included, from that cell on: cells apart with |, rows with \\n; what is worked out goes in as a formula)
     set @"<slider>" "<value>" (moves a slider to a number or time, step by step: set @"Earliest departure" "2:00 PM" is written like that)
+    set @"<count>" N (presses its + or − until it shows N: set @"Adults" 2; open the passengers/guests box first)
+    set @"<date field>" "YYYY-MM-DD" (opens its calendar, turns to the month and picks the day: set @"Check-in" "2027-03-12")
     press right 5 times (a key, that many times)
     sort @"C1" descending (puts the table you filled in into order by that column)
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
@@ -1451,6 +1454,19 @@ class LiveAgent:
                     return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
 
+    async def _task_status(self, wrong: list[str]) -> str:
+        """The request, the facts the screen shows right or wrong, and what was noted: short, built by code."""
+        from .facts import agreeing
+
+        request = request_short(self.request or self.user_text or "")
+        if not request:
+            return ""
+        parts = [f"Request: {request}"]
+        right = agreeing(self._facts, await self._read_elements(recent=True) or []) if getattr(self, "_facts", None) else []
+        if right or wrong:
+            parts.append("Screen vs request: " + "; ".join([*right, *(f"✗ {w}" for w in wrong)])[:400])
+        return ". ".join(parts)[:900]
+
     async def _facts_wrong(self) -> list[str]:
         """Controls on screen whose value disagrees with the request (counts, days, sizes): plain code, milliseconds."""
         from .facts import contradictions, wanted
@@ -1738,6 +1754,10 @@ class LiveAgent:
             from .facts import leftovers
 
             wrong += leftovers(typed, await self._read_elements(recent=True) or [], self.request or self.user_text or "")
+        task = await self._task_status(wrong)
+        if task and isinstance(res, dict):  # first in the result: where the task stands, in a few words
+            res.pop("remember", None)
+            res = {"task": task, **res}
         new = [w for w in wrong if w not in self._facts_said]
         if new:  # said once each, the moment it shows: one fix, not a new start
             self._facts_said |= set(new)
@@ -2152,6 +2172,14 @@ class LiveAgent:
     async def _set(self, line: str) -> tuple[str, str]:
         """Move a slider to a value, with its arrow keys, reading it after each step: (what was done, what went wrong)."""
         name, want = SET_LINE.match(line).groups()
+        from .setters import wanted_date
+
+        if re.fullmatch(r"\d{1,2}", want.strip()):  # a count behind +/− buttons ("Adults" 2), unless it is a slider
+            f0 = await self.resolver.find(name, wait_s=0.0, strict=True)
+            if f0 is None or f0.role != "AXSlider":
+                return await self._set_count(name, int(want))
+        if (day := wanted_date(want)) is not None:
+            return await self._set_date(name, day)
         f = await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
         if f is None or f.role != "AXSlider":
             return "", f"there is no slider called {name!r} on screen"
@@ -2179,6 +2207,83 @@ class LiveAgent:
                 break  # gone past it: the nearest step beyond is kept
         self.last_act_t = self.s.clock.now()
         return f"set {name} (now {last if last is not None else 'unknown'}, after {steps} steps)", "" if last is not None else "its value can't be read"
+
+    async def _set_count(self, name: str, want: int) -> tuple[str, str]:
+        """Press a count's + or − until it shows the number, reading it after each press."""
+        from .popups import meant
+        from .setters import count_shown
+
+        async def controls():
+            els = await self._read_elements(fresh=True) or []
+            plus = next(iter(meant(f"add {name}", els)), None)
+            minus = next(iter(meant(f"remove {name}", els)), None)
+            return els, plus, minus
+
+        els, plus, minus = await controls()
+        if plus is None:
+            return "", (f"no + button for {name!r} on screen: open what shows the count first (often a button with the "
+                        f"current number, like \"1 passenger\"), then set @\"{name}\" {want} again")
+        now, presses = count_shown(els, plus, minus, name), 0
+        if now is None:
+            return "", f"the number for {name!r} can't be read on screen; use its + and − buttons by name"
+        while now != want and presses < 15:
+            button = plus if now < want else minus
+            if button is None:
+                return "", f"{name!r} shows {now} and has no − button to lower it"
+            out = await self.s.live_act([f"click {round(button['x'] + button['w'] / 2)} {round(button['y'] + button['h'] / 2)}"])
+            if failed(out[-1]):
+                return "", out[-1]
+            presses += 1
+            await asyncio.sleep(0.08)
+            was = now
+            els, plus2, minus2 = await controls()
+            plus, minus = plus2 or plus, minus2 or minus
+            now = count_shown(els, plus, minus, name)
+            if now is None or now == was:
+                return "", f"{name!r} stayed at {was} after a press: it may be at its limit"
+        self.last_act_t = self.s.clock.now()
+        if now != want:
+            return "", f"{name!r} shows {now}, not {want}"
+        return f"set {name} to {want} ({presses} presses)", ""
+
+    async def _set_date(self, name: str, day) -> tuple[str, str]:
+        """Open a date field and pick the day in its calendar, turning months with its own arrow."""
+        from .popups import meant
+        from .setters import day_control, months_shown
+
+        f = await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
+        if f is None:
+            return "", f"could not find {name!r} on screen"
+        out = await self.s.live_act([f"click {f.x} {f.y}"])
+        if failed(out[-1]):
+            return "", out[-1]
+        await asyncio.sleep(0.3)  # the calendar opens
+        target = datetime.date(day.year, day.month, 1)
+        for turn in range(25):
+            els = await self._read_elements(fresh=True) or []
+            cell = day_control(els, day)
+            if cell is not None:
+                out = await self.s.live_act([f"click {round(cell['x'] + cell['w'] / 2)} {round(cell['y'] + cell['h'] / 2)}"])
+                if failed(out[-1]):
+                    return "", out[-1]
+                self.last_act_t = self.s.clock.now()
+                return (f"set {name} to {day:%A, %B} {day.day}, {day.year} (in its calendar; if the calendar is still open, "
+                        "set the other date or click its Done)"), ""
+            shown = months_shown(els)
+            if not shown:
+                return "", (f"no calendar with month names opened from {name!r}: type the date into it, or click its "
+                            "calendar's days by name")
+            later = target > shown[-1][0]
+            arrows = meant("next" if later else "previous", els)
+            if not arrows:
+                return "", f"the calendar shows {shown[0][0]:%B %Y} and has no arrow to turn to {day:%B %Y}"
+            head = shown[-1][1] if later else shown[0][1]
+            arrow = min(arrows, key=lambda e: abs(e["x"] - head["x"]) + abs(e["y"] - head["y"]))  # the calendar's own
+            out = await self.s.live_act([f"click {round(arrow['x'] + arrow['w'] / 2)} {round(arrow['y'] + arrow['h'] / 2)}"])
+            if failed(out[-1]):
+                return "", out[-1]
+            await asyncio.sleep(0.12)
+        return "", f"{day:%B %Y} didn't show in {name!r}'s calendar"
 
     async def _sort(self, line: str) -> tuple[str, str]:
         """Put the rows of the table Skyhand filled in into order by one column. Only that table: in one
@@ -2900,6 +3005,8 @@ class LiveAgent:
     @staticmethod
     def _describe_change(before: set[str], after: set[str]) -> str:
         new, gone = sorted(after - before), sorted(before - after)
+        noise = re.compile(r"^AXLink '' = '\w+:|\b(advertisement|sponsored|ad choices)\b", re.I)
+        new, gone = [l for l in new if not noise.search(l)], [l for l in gone if not noise.search(l)]
         if not new and not gone:
             return ("Nothing on screen changed after these actions: if the screen already showed what you "
                     "wanted, move on; otherwise they didn't work, so try another way.")
@@ -2942,6 +3049,8 @@ class LiveAgent:
             value = str(e.get("value") or "").strip()
             if name and e.get("role") == "AXLink" and re.match(r"\w+:", value):
                 value = ""  # a link's address is long and says nothing its name doesn't
+            if not name and re.match(r"\w+://", value):
+                continue  # a link with no words of its own: only an address, often an ad's
             text = f"{name}: {value}" if name and value and value != name else (name or value)
             if e.get("options"):
                 text += f" (options: {', '.join(map(str, e['options']))})"

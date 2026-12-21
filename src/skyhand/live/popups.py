@@ -39,6 +39,8 @@ def _norm(word: str) -> str:
     for group in SAME_MEANING:
         if w in group:
             return min(group)
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]  # (one word for "adult" and "adults")
     return w
 
 
