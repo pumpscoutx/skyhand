@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skyhand"
-version = "0.3.3"
+version = "0.3.4"
 description = "Voice-and-screen computer-use agent for Windows, macOS and the browser: any model, or the Claude or ChatGPT plan you already have"
 readme = "README.md"
 requires-python = ">=3.11"
