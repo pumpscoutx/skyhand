@@ -135,3 +135,12 @@ def test_enter_after_typing_in_a_box_is_held_back():
     a.resolver.find = find
     r = asyncio.run(a.tool_act(['click @"Subjects"', 'type "English"', "press enter"]))
     assert not r["ok"] and "Enter in this box" in r["error"]
+
+
+def test_a_total_or_a_price_for_two_is_worked_out_not_missing():
+    from skyhand.live.agent import worked_out
+
+    req = "plan a trip for 2 adults: flight, hotel for 2 nights, and a Louvre ticket. tell me each price and the total"
+    claimed = ["230", "232", "44", "506"]
+    assert worked_out(claimed, ["230", "232"], req, "Louvre ticket €22 per adult") == {"44", "506"}
+    assert worked_out(["999"], ["230", "232"], req) == set()  # a number from nowhere stays missing

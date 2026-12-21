@@ -735,6 +735,36 @@ def on_screen(value: str, screen: str) -> bool:
     return re.search(rf"(?<![\d.]){plain}(?![\d]|[.,]\d)", screen.replace(",", "")) is not None
 
 
+def worked_out(claimed: list[str], seen: list[str], request: str, screen: str = "") -> set[str]:
+    """The claimed numbers worked out from seen ones: a price times a count the request names ("2 adults": 2 × €22),
+    and a total of other claimed numbers (flight + hotel + tickets)."""
+    from itertools import combinations
+
+    def num(v: str):
+        try:
+            return float(v.replace(",", "")) if "," not in v or re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", v) else float(v.replace(",", "."))
+        except ValueError:
+            return None
+
+    counts = {int(n) for n in re.findall(r"\b(\d{1,2})\b", request or "") if 1 < int(n) <= 20}
+    known = {x for v in seen if (x := num(v)) is not None}
+    shown = {x for v in values(screen)[:3000] if (x := num(v)) is not None} | known
+    known |= {round(x * k, 2) for x in shown for k in counts}
+    out: set[str] = set()
+    pending = [v for v in claimed if v not in seen]
+    for _ in range(2):  # (a total may add up a worked-out number)
+        for v in pending:
+            x = num(v)
+            if x is None or v in out:
+                continue
+            if any(abs(x - y) < 0.011 for y in known) or any(
+                    abs(x - sum(c)) < 0.011 for n in (2, 3, 4) for c in combinations(sorted(known), n)
+                    if len(known) <= 14):
+                out.add(v)
+                known.add(x)
+    return out
+
+
 def _listing(folder: str) -> set[str]:
     import os
 
@@ -3919,6 +3949,10 @@ class LiveAgent:
         screen = (self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
                   + "\n" + "\n".join(self.acted))
         missing = [v for v in values(answer + " " + summary) if not on_screen(v, request) and not on_screen(v, screen)]
+        if missing:  # a total or a price for several, worked out from numbers that are there
+            claim_vals = values(answer + " " + summary)
+            missing = [v for v in missing if v not in worked_out(claim_vals, [v for v in claim_vals if v not in missing], request,
+                                                                 screen)]
         wrong = await self._facts_wrong()
         from .facts import unfilled
 
