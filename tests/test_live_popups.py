@@ -101,3 +101,16 @@ def test_next_means_the_pages_arrow_not_the_browsers_forward():
            {"role": "document", "title": "Hotels", "x": 0, "y": 109, "w": 1920, "h": 900},
            {"role": "AXButton", "title": "Forward", "x": 900, "y": 300, "w": 30, "h": 30}]
     assert [e["y"] for e in meant("Next", els)] == [300]
+
+
+def test_done_near_something_behind_a_dialog_is_the_dialogs_done():
+    from skyhand.live.resolve import match_ax
+
+    els = [{"role": "AXButton", "title": "Stops", "x": 300, "y": 240, "w": 70, "h": 30},
+           {"role": "AXButton", "title": "Done", "x": 380, "y": 365, "w": 40, "h": 30},  # behind, near Stops
+           {"role": "AXGroup", "title": "Stops dialog", "x": 500, "y": 200, "w": 500, "h": 400},
+           {"role": "AXCheckBox", "title": "Nonstop only", "x": 520, "y": 300, "w": 200, "h": 30},
+           {"role": "AXButton", "title": "Clear", "x": 700, "y": 550, "w": 60, "h": 30},
+           {"role": "AXButton", "title": "Done", "x": 900, "y": 550, "w": 60, "h": 30}]
+    c, _ = match_ax("Done near Stops", els)
+    assert c["x"] == 900

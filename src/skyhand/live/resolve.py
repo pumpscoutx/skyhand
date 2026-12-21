@@ -241,6 +241,14 @@ def _inside(c: dict, box: dict) -> bool:
 
 def match_ax(target: str, candidates: list[dict], threshold: float = 0.5, near: bool = True) -> tuple[dict, float] | None:
     """Best AX candidate for a description, with ordinals ("second result")."""
+    from .click_target import _inside_element, detect_foreground_modal
+
+    modal = detect_foreground_modal(candidates)  # a dialog in front: its own Done, not one behind it
+    if modal is not None:
+        name = re.split(r"\s+(?:near|beside|next to|by|under|above|below|in|on)\s+", target, maxsplit=1)[0]
+        inside = [c for c in candidates if c is not modal and _inside_element(c, modal)]
+        if any(score_candidate(words(name), None, c) >= 0.99 for c in inside):
+            candidates, target = inside, name  # (what it was "near" is behind the dialog)
     if near:
         m = match_near(target, candidates, threshold)
         if m:
