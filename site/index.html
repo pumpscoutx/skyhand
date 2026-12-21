@@ -237,6 +237,65 @@ footer { padding: 56px 0 48px; color: var(--text-3); font-size: 14px; }
 .x-link { display: inline-flex; align-items: center; gap: 8px; }
 .x-link svg { width: 14px; height: 14px; }
 
+/* things you can say: a slow, endless row */
+.say { position: relative; margin: 28px 0 0; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
+.say-track { display: flex; gap: 10px; width: max-content; animation: drift 60s linear infinite; }
+.say:hover .say-track { animation-play-state: paused; }
+.say span { flex: none; padding: 9px 15px; border: 1px solid var(--line); border-radius: 999px; background: rgba(17, 26, 38, .7); color: var(--text-2); font-size: 14px; white-space: nowrap; }
+.say span::before { content: "“"; color: var(--accent); margin-right: 2px; }
+.say span::after { content: "”"; color: var(--accent); margin-left: 2px; }
+@keyframes drift { to { transform: translateX(-50%); } }
+
+/* sees: the page, read the way it is built */
+.sees { display: grid; grid-template-columns: 1fr 1.25fr; gap: 56px; align-items: center; }
+.sees > * { min-width: 0; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; margin: 30px 0 0; background: var(--line); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.stats div { background: var(--bg); padding: 18px 20px; }
+.stats b { display: block; font: 700 28px/1.1 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.stats b span { color: var(--accent); }
+.stats p { margin: 6px 0 0; font-size: 13.5px; color: var(--text-2); }
+.stats-note { margin: 12px 2px 0; font-size: 12.5px; color: var(--text-3); }
+
+.mock { position: relative; border-radius: var(--r-lg); border: 1px solid var(--line-2); background: #f4f1ea; color: #1d2330; overflow: hidden; box-shadow: 0 50px 120px -40px rgba(0, 0, 0, .85); font-size: 14px; }
+.mock-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #e6e1d6; border-bottom: 1px solid #d6d0c3; }
+.mock-bar i { width: 10px; height: 10px; border-radius: 50%; background: #cfc8b9; }
+.mock-bar span { flex: 0 1 52%; margin-left: 8px; padding: 5px 12px; border-radius: 8px; background: #f4f1ea; font: 12px/1 var(--mono); color: #6b6658; }
+.mock-page { position: relative; padding: 22px 22px 96px; min-height: 380px; }
+.mock h4 { margin: 0 0 14px; font: 700 20px/1.2 var(--display); letter-spacing: -.01em; }
+.m-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.m-field { position: relative; padding: 9px 12px; border: 1px solid #cfc8b9; border-radius: 10px; background: #fffdf8; }
+.m-field small { display: block; font-size: 11px; color: #7a7466; }
+.m-field b { font-weight: 600; transition: color .3s; }
+.m-field b.empty { color: #b3ac9c; font-weight: 500; }
+.m-btn { position: relative; display: inline-block; padding: 10px 18px; border-radius: 10px; background: #1d2330; color: #fff; font-weight: 600; }
+.cal { position: relative; margin: 12px 0 0; padding: 12px; border: 1px solid #cfc8b9; border-radius: 12px; background: #fffdf8; width: 70%; }
+.cal small { display: block; font-weight: 600; margin-bottom: 8px; }
+.cal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-days span { position: relative; padding: 5px 0; text-align: center; border-radius: 7px; font-size: 12.5px; font-variant-numeric: tabular-nums; transition: background .25s, color .25s; }
+.cal-days span.pick { background: #fb6e1f; color: #1c0c02; font-weight: 700; }
+.banner { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #1d2330; color: #e9e6df; font-size: 13px; transition: opacity .35s, transform .35s; }
+.banner p { flex: 1; margin: 0; }
+.banner em { font-style: normal; padding: 6px 10px; border-radius: 8px; background: #3a4255; }
+.banner.gone { opacity: 0; transform: translateY(12px); }
+.under { position: absolute; right: 22px; bottom: 30px; }
+.under .tag { left: auto; right: 0; }
+
+/* Sky's labels over what it read */
+.tag { position: absolute; z-index: 3; left: 0; top: -11px; padding: 2px 7px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font: 600 10.5px/1.4 var(--mono); white-space: nowrap; opacity: 0; transform: translateY(3px) scale(.96); transition: opacity .25s var(--ease), transform .25s var(--ease); pointer-events: none; }
+.tag.off { background: #3a4255; color: #e9e6df; text-decoration: line-through; }
+.read .tag { opacity: 1; transform: none; }
+.read [data-ring] { outline: 1.5px solid rgba(251, 110, 31, .85); outline-offset: 2px; }
+.read [data-ring="off"] { outline-color: rgba(58, 66, 85, .7); outline-style: dashed; }
+.clock { position: absolute; z-index: 4; top: 7px; right: 12px; padding: 6px 10px; border-radius: 8px; background: #0a0f16; color: var(--text); font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; box-shadow: 0 8px 24px -8px rgba(0,0,0,.5); }
+.clock b { color: var(--accent-2); }
+.cursor { position: absolute; z-index: 5; left: 70%; top: 85%; width: 22px; height: 22px; transition: left .7s var(--ease), top .7s var(--ease), opacity .3s; opacity: 0; pointer-events: none; filter: drop-shadow(0 3px 6px rgba(0,0,0,.35)); }
+.cursor.on { opacity: 1; }
+.mock-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 14px 4px 0; font-size: 13px; color: var(--text-3); }
+.mock-foot button { background: none; border: 1px solid var(--line-2); color: var(--text-2); border-radius: 8px; padding: 6px 12px; font: 13px/1 var(--sans); cursor: pointer; }
+.mock-foot button:hover { color: var(--text); border-color: var(--accent); }
+@media (max-width: 1080px) { .sees { grid-template-columns: minmax(0, 1fr); gap: 40px; } }
+@media (max-width: 720px) { .cal { width: 100%; } .mock-page { min-height: 400px; } .stats b { font-size: 22px; white-space: nowrap; } }
+
 /* reveal */
 .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
 .reveal.in { opacity: 1; transform: none; }
@@ -275,6 +334,7 @@ footer { padding: 56px 0 48px; color: var(--text-3); font-size: 14px; }
   *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
   .reveal, .row { opacity: 1; transform: none; }
   .fill { transform: scaleX(1); }
+  .say-track { animation: none; flex-wrap: wrap; width: auto; }
 }
 @media (forced-colors: active) {
   .btn, .plat, .console, .proof { border: 1px solid CanvasText; }
@@ -291,6 +351,7 @@ footer { padding: 56px 0 48px; color: var(--text-3); font-size: 14px; }
       <ul>
         <li><a href="#demo">Demo</a></li>
         <li><a href="#how">How it works</a></li>
+        <li><a href="#sees">Sees</a></li>
         <li><a href="#speed">Speed</a></li>
         <li><a href="#privacy">Privacy</a></li>
         <li><a href="#faq">FAQ</a></li>
@@ -355,6 +416,10 @@ footer { padding: 56px 0 48px; color: var(--text-3); font-size: 14px; }
         <div><b>4<span>/</span>4</b><p>spoken flight bookings exactly right</p></div>
         <div><b>0</b><p>telemetry. Timing logs stay on your computer</p></div>
         <div><b>MIT</b><p>open source, built in the open</p></div>
+      </div>
+
+      <div class="say" aria-label="Things you can say">
+        <div class="say-track"><span>Find a nonstop flight to Paris for March 12</span><span>How many folders are on my desktop?</span><span>Reply to Dana that Friday works</span><span>Work out 15% of 2,340</span><span>Open YouTube and play lo-fi beats</span><span>Set the return date to March 14</span><span>Book a table for 4 on Friday at 7:30</span><span>Close every pop-up and accept nothing</span><span>Rename these photos by date</span><span>What’s the cheapest hotel near the Eiffel Tower?</span><span>Mute the meeting and turn my camera off</span><span>Start a new game in the puzzle app</span><span aria-hidden="true">Find a nonstop flight to Paris for March 12</span><span aria-hidden="true">How many folders are on my desktop?</span><span aria-hidden="true">Reply to Dana that Friday works</span><span aria-hidden="true">Work out 15% of 2,340</span><span aria-hidden="true">Open YouTube and play lo-fi beats</span><span aria-hidden="true">Set the return date to March 14</span><span aria-hidden="true">Book a table for 4 on Friday at 7:30</span><span aria-hidden="true">Close every pop-up and accept nothing</span><span aria-hidden="true">Rename these photos by date</span><span aria-hidden="true">What’s the cheapest hotel near the Eiffel Tower?</span><span aria-hidden="true">Mute the meeting and turn my camera off</span><span aria-hidden="true">Start a new game in the puzzle app</span></div>
       </div>
     </div>
   </div>
@@ -453,6 +518,49 @@ verify <span class="g">✓ confirmed</span></code>
           <h3>Updates itself, safely</h3>
           <p>New versions download in the background, are checked against their published SHA-256, and install at the next start.</p>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="sees">
+    <div class="wrap sees">
+      <div class="reveal">
+        <p class="kicker">New in 0.3</p>
+        <h2>It sees the page the way it’s built.</h2>
+        <p class="sub">Most agents squint at a screenshot. Skyhand asks the page itself: every field, button and calendar day,
+          with its exact spot, what’s on top, and what’s hidden behind a pop-up. So the click lands on the thing you meant.</p>
+        <div class="stats" data-count>
+          <div><b><span data-to="4">0</span>–<span data-to="50">0</span> ms</b><p>to read a whole web page</p></div>
+          <div><b data-to="0">0</b><p>missed clicks in 87 on real tasks</p></div>
+          <div><b>0.01–0.25 s</b><p>to read drawn text in apps and games, on your PC</p></div>
+          <div><b>1 step</b><p>to set a date, then checked in the field</p></div>
+        </div>
+        <p class="stats-note">Measured on our test runs, Windows 11, Chrome.</p>
+      </div>
+
+      <div class="reveal">
+        <div class="mock" id="mock" role="img" aria-label="A flight search page. Skyhand labels each field and button it reads, skips a button hidden behind a cookie banner, closes the banner and picks Friday the 12th in the calendar.">
+          <div class="mock-bar"><i></i><i></i><i></i><span>flights.example/search</span></div>
+          <div class="mock-page">
+            <div class="clock">page read <b data-clock>0</b> ms</div>
+            <h4>Where to?</h4>
+            <div class="m-row">
+              <div class="m-field" data-ring><span class="tag">field · From</span><small>From</small><b>Lisbon</b></div>
+              <div class="m-field" data-ring><span class="tag">field · To</span><small>To</small><b>Paris</b></div>
+            </div>
+            <div class="m-row">
+              <div class="m-field" data-ring><span class="tag">field · Departure</span><small>Departure</small><b class="empty" data-dep>Add date</b></div>
+              <div class="m-field" data-ring><span class="tag">field · Return</span><small>Return</small><b class="empty">Add date</b></div>
+            </div>
+            <div class="cal" data-ring><span class="tag">calendar · March 2027</span><small>March 2027</small>
+              <div class="cal-days"><span>8</span><span>9</span><span>10</span><span>11</span><span data-day>12</span><span>13</span><span>14</span></div>
+            </div>
+            <span class="m-btn under" data-ring="off" data-search><span class="tag off">button · Search (covered)</span>Search</span>
+            <div class="banner" data-banner><p>We use cookies to improve your trip.</p><em>Accept all</em><em data-ring><span class="tag">button · Reject all</span>Reject all</em></div>
+            <svg class="cursor" data-cursor viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5 20 12l-7 1.6L9.4 21z" fill="#fb6e1f" stroke="#1c0c02" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          </div>
+        </div>
+        <div class="mock-foot"><span data-say>Hey Sky, depart Friday March 12</span><button type="button" data-replay>Replay</button></div>
       </div>
     </div>
   </section>
@@ -756,6 +864,48 @@ verify <span class="g">✓ confirmed</span></code>
   }).observe(consoleEl);
   document.addEventListener("visibilitychange", () => { if (document.hidden) { clear(); wave(false); } else play(run); });
   play(0);
+  // ------------------------------------------------------------ the page mockup
+  // Numbers count up once; the mockup plays when it scrolls into view.
+  const countUp = (el) => {
+    const to = +el.dataset.to, t0 = performance.now(), dur = 900;
+    if (reduce || !to) { el.textContent = to; return; }
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  };
+  const mock = document.getElementById("mock");
+  if (mock) {
+    const q = (s) => mock.querySelector(s);
+    const search = q("[data-search]"), stag = search.querySelector(".tag");
+    const covered = (on) => { search.dataset.ring = on ? "off" : ""; stag.classList.toggle("off", on); stag.textContent = on ? "button · Search (covered)" : "button · Search"; };
+    const clock = q("[data-clock]"), banner = q("[data-banner]"), cursor = q("[data-cursor]"), day = q("[data-day]"), dep = q("[data-dep]"), page = q(".mock-page");
+    let timers = [];
+    const later = (ms, f) => timers.push(setTimeout(f, ms));
+    const pointAt = (el) => {
+      const a = page.getBoundingClientRect(), b = el.getBoundingClientRect();
+      cursor.style.left = (b.left - a.left + Math.min(b.width * .5, 60)) + "px"; cursor.style.top = (b.top - a.top + b.height * .6) + "px";
+    };
+    const play = () => {
+      timers.forEach(clearTimeout); timers = [];
+      mock.classList.remove("read"); banner.classList.remove("gone"); day.classList.remove("pick");
+      dep.textContent = "Add date"; dep.classList.add("empty"); clock.textContent = "0"; covered(true);
+      cursor.classList.remove("on"); cursor.style.left = "70%"; cursor.style.top = "85%";
+      if (reduce) { mock.classList.add("read"); clock.textContent = "24"; return; }
+      const t0 = performance.now();
+      const tick = (t) => { const k = Math.min(1, (t - t0) / 600); clock.textContent = Math.round(24 * k); if (k < 1) requestAnimationFrame(tick); };
+      later(300, () => { requestAnimationFrame(tick); mock.classList.add("read"); });
+      later(1500, () => { cursor.classList.add("on"); pointAt(q("[data-banner] [data-ring]")); });
+      later(2400, () => { banner.classList.add("gone"); covered(false); });
+      later(2900, () => pointAt(day));
+      later(3700, () => { day.classList.add("pick"); dep.textContent = "Fri, Mar 12"; dep.classList.remove("empty"); });
+      later(4300, () => pointAt(dep));
+    };
+    mock.closest(".wrap").querySelector("[data-replay]").addEventListener("click", play);
+    new IntersectionObserver(([e], o) => {
+      if (!e.isIntersecting) return;
+      o.disconnect(); play();
+      document.querySelectorAll("[data-count] [data-to]").forEach(countUp);
+    }, { threshold: .45 }).observe(mock);
+  }
 })();
 </script>
 </body>
