@@ -1251,3 +1251,11 @@ def test_the_calendars_next_is_the_one_beside_the_months():
     line = asyncio.run(a._nearest_to_goal('click @"Next"', "March 2027"))
     ref = line.split("@")[1]
     assert a.refs[ref].y > 300
+
+
+def test_loose_words_after_a_name_are_dropped():
+    from skyhand.live.agent import inner_quotes
+
+    assert inner_quotes('click @"near Eiffel Tower" in the dropdown') == 'click @"near Eiffel Tower"'
+    assert inner_quotes('click @"Friday, March 12" until it is selected') == 'click @"Friday, March 12"'
+    assert inner_quotes('click @"Next" until @"March 2027"') == 'click @"Next" until @"March 2027"'

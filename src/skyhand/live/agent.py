@@ -278,6 +278,9 @@ def submit_matches_request(request: str, success: str) -> bool:
     return True
 
 
+# click @"Paris" in the dropdown / until it is selected: loose words after a name (not "until @…", not "near …")
+LOOSE_TAIL = re.compile(r'(\s*(?:click|double|move)\s+@"[^"]+")\s+(?:in|on|inside|within|from|under|of|at|so|to|which|that|'
+                        r'(?:until|till)(?!\s+@?"))\b[^"]*$', re.I)
 # click @"Next" until @"March": the step, and what ends it
 UNTIL = re.compile(r'\s*((?:click|scroll)\s.+?)\s+until\s+@?"(.+?)"\s*$', re.I)
 NEAR_OUTSIDE = re.compile(r'(\s*(?:click|double|move)\s+@?"[^"]+)"\s+(?:near|beside|next to|by|under|below)\s+(?:the\s+)?(.+?)\s*$', re.I)
@@ -538,6 +541,9 @@ def inner_quotes(line: str) -> str:
     if re.match(r"\s*press\b", line, re.I):  # "left arrow", "arrow left": the key is called left
         return re.sub(r"\b(?:arrow[ _-]?)?(left|right|up|down)[ _-]?arrow(?: key)?\b|\barrow[ _-]?(left|right|up|down)\b",
                       lambda m: m.group(1) or m.group(2), line, flags=re.I)
+    loose = LOOSE_TAIL.match(line)
+    if loose:  # click @"Paris" in the dropdown, click @"12" until it is selected: the words after the name say nothing to do
+        line = loose.group(1)
     beside = NEAR_OUTSIDE.match(line)
     if beside:  # click @"Reload" near the "Oops" message: where it is belongs to its name
         line = f'{beside.group(1)} near {beside.group(2).replace(chr(34), "").strip()}"'
