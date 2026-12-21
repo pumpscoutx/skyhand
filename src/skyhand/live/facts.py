@@ -71,7 +71,8 @@ def wanted(request: str, today=None) -> Facts:
     if request:
         from .dates import named_days
 
-        for month, day in re.findall(r"= \w+, (\w+) (\d+), \d{4}", named_days(request, today)):
+        # (only days named with a number: "Friday" alone beside "March 12" would add the coming Friday)
+        for month, day in re.findall(r"(?:^|; )[^=;]*\d[^=;]*= \w+, (\w+) (\d+), \d{4}", named_days(request, today)):
             if month[:3].lower() in MONTHS:
                 days.add((MONTHS.index(month[:3].lower()) + 1, int(day)))
     return Facts(people, size, frozenset(days))

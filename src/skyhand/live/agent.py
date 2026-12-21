@@ -1243,7 +1243,8 @@ class LiveAgent:
                 strict = verb0 in ("click", "double", "move")
                 cell = grid_cell(desc, await self._read_elements(recent=True) or [])  # a square of a drawn board, by its labels
                 f = _square(desc, cell) if cell else await self._found_before(desc) if strict else None
-                if f is None and strict and re.search(r"(?:\.\.\.|…)\s*$", desc):
+                if f is None and strict and re.search(r"(?:\.\.\.|…)\s*$", desc) and len(desc.split()) <= 3:
+                    # ("Save As...": short; "Start typing your notes…" is a field's hint, not a command)
                     f = await self._menu_command(desc)  # "Fill...": a command of an opened menu the list may not show
                     if f is False:
                         return None, (f"can't see {desc!r}: open the menu that holds it first (in the same act: "

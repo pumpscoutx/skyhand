@@ -70,3 +70,15 @@ def test_the_leftover_comes_with_the_act():
     a, _ = session("hotels near the Eiffel Tower", [box], [box], Judge())
     r = asyncio.run(a.tool_act(['click @"Search"', 'type "Paris Eiffel Tower"']))
     assert "held 'Ancona'" in r.get("mismatch", "")
+
+
+def test_a_weekday_beside_its_date_adds_no_other_day():
+    f = wanted("a flight on Friday March 12, back on Sunday March 14", TODAY)
+    assert f.days == {(3, 12), (3, 14)}
+
+
+def test_a_fields_hint_with_dots_is_not_a_menu_command():
+    box = ctl("AXTextField", "Start typing your notes…")
+    a, _ = session("write a note", [box], [box], Judge())
+    line, why = asyncio.run(a._resolve_line('click @"Start typing your notes…"'))
+    assert line is not None, why
