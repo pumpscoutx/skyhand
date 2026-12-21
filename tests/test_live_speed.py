@@ -1149,8 +1149,9 @@ def test_things_picked_with_a_key_held_are_moved_together():
 def test_a_line_drawn_with_a_box_tool_is_refused():
     from skyhand.live import drawing
 
-    stroke, why = drawing.to_screen("draw line 0 0 500 500", (0, 0, 100), "AXRadioButton 'Rectangle'")
-    assert stroke is None and "Line tool" in why
+    stroke, why = drawing.to_screen("draw line 0 500 600 510", (0, 0, 100), "AXRadioButton 'Rectangle'")
+    assert stroke is None and "Line tool" in why  # a flat box: a line was meant
+    assert drawing.to_screen("draw line 0 0 500 500", (0, 0, 100), "AXRadioButton 'Rectangle'")[0] == "stroke 0 0 50 50"  # corners
     assert drawing.to_screen("draw line 0 0 500 500", (0, 0, 100), "AXRadioButton 'Line'")[0] == "stroke 0 0 50 50"
 
 

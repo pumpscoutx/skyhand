@@ -121,7 +121,9 @@ def to_screen(line: str, square: tuple[float, float, float], tool: str = "") -> 
     x, y, side = square
     kind, given = got
     held = SHAPE_TOOL.search(tool or "")
-    if held and kind == "line" and held.group(1).lower() not in ("line", "arrow") and len(given) == 2:
+    flat = len(given) == 2 and min(abs(given[1][0] - given[0][0]), abs(given[1][1] - given[0][1])) < \
+        0.08 * max(abs(given[1][0] - given[0][0]), abs(given[1][1] - given[0][1]), 1)
+    if held and kind == "line" and held.group(1).lower() not in ("line", "arrow") and flat:  # a line meant, not a box
         return None, (f"with the {held.group(1)} tool in hand a draw line becomes a {held.group(1)} from corner to corner, "
                       "not a line: click the Line tool for lines, and use draw rectangle / draw oval X1 Y1 X2 Y2 for those shapes")
     path = given if held and len(given) == 2 else outline(kind, given)
