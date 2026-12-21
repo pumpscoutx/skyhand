@@ -1228,3 +1228,12 @@ def test_a_board_square_is_clicked_and_dragged_by_name():
     a, _ = session("play a game against the computer", els, els, Judge())
     assert asyncio.run(a._resolve_line('click @"the pawn on e2"')) == ("click 550 750", None)
     assert asyncio.run(a._resolve_line('drag @"e2" @"e4"')) == ("drag 550 750 550 550", None)
+
+
+def test_a_label_sticking_out_of_its_square_still_names_it():
+    from skyhand.live.click_guard import grid_cell
+
+    board = {"role": "AXImage", "title": None, "x": 0, "y": 100, "w": 800, "h": 800}
+    letters = [{"role": "AXStaticText", "title": c, "x": 5 + 100 * i, "y": 880, "w": 9, "h": 18} for i, c in enumerate("hgfedcba")]
+    numbers = [{"role": "AXStaticText", "title": str(i + 1), "x": 788, "y": 97 + 100 * i, "w": 9, "h": 18} for i in range(8)]  # 3 px above
+    assert grid_cell("d7", [board, *letters, *numbers])[:2] == (450, 750)

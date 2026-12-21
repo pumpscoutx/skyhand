@@ -79,15 +79,16 @@ def grid_cell(name: str, els: list[dict]) -> tuple[int, int, tuple] | None:
     side = (abs(dx) + abs(dy)) / 2
     if side < 10:
         return None
-    lx = xs[0]["x"] + (ord(col) - ord(xs[0]["title"])) * dx  # where that column's label would stand
-    ly = ys[0]["y"] + (row - int(ys[0]["title"])) * dy
+    # where that column's and that row's labels would stand: their middles (a label may stick out of its square's edge)
+    lx = xs[0]["x"] + xs[0]["w"] / 2 + (ord(col) - ord(xs[0]["title"])) * dx
+    ly = ys[0]["y"] + ys[0]["h"] / 2 + (row - int(ys[0]["title"])) * dy
     cols, rows = len(xs), len(ys)
     for e in els:  # the board itself: about as wide as all its columns, holding the labels
         w, h = e.get("w", 0), e.get("h", 0)
         if abs(w - cols * side) <= 0.15 * cols * side and abs(h - rows * side) <= 0.15 * rows * side \
                 and e["x"] - side <= lx <= e["x"] + w + side and e["y"] - side <= ly <= e["y"] + h + side:
             cw, ch = w / cols, h / rows
-            ci, ri = min(cols - 1, max(0, int((lx + 1 - e["x"]) // cw))), min(rows - 1, max(0, int((ly + 1 - e["y"]) // ch)))
+            ci, ri = min(cols - 1, max(0, int((lx - e["x"]) // cw))), min(rows - 1, max(0, int((ly - e["y"]) // ch)))
             return round(e["x"] + (ci + 0.5) * cw), round(e["y"] + (ri + 0.5) * ch), (e["x"] + ci * cw, e["y"] + ri * ch, cw, ch)
     return None
 

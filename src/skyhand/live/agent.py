@@ -2450,7 +2450,7 @@ class LiveAgent:
                 elif verb == "click" and click_found is not None and status_ok:
                     # No per-click read in the middle of a batch: the following steps and the
                     # final screen check reveal a miss, without stalling every click.
-                    ambiguous_click = click_found
+                    ambiguous_click = click_found if click_found.role != "square" else None
                 if chose and dropdown is not None:
                     want = option or re.search(r'"(.*)"', resolved).group(1)
                     shown = await self._value_at(dropdown)
