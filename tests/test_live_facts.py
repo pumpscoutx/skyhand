@@ -111,3 +111,27 @@ def test_finishing_waits_for_an_empty_field_once():
     a.seen_text = CV
     r = asyncio.run(a.tool_finish(summary="Filled", answer="Filled the form"))
     assert r["status"] == "not_done" and "Address" in r["why"]
+
+
+def test_a_held_back_submit_is_not_clicked_nor_entered():
+    from skyhand.live.click_guard import held_back
+
+    req = "fill in the form with my details, but don't submit it"
+    assert "not to submit" in held_back(req, button="'Submit'")
+    assert "Enter in this box" in held_back(req, enter_in_field=True)
+    assert held_back(req, button="'Subjects'") == ""
+    assert held_back("fill in the form and submit it", button="'Submit'") == ""
+    assert "not to book" in held_back("find a hotel, don't book anything", button="Book now")
+
+
+def test_enter_after_typing_in_a_box_is_held_back():
+    field = {"role": "AXTextField", "title": "Subjects", "value": "", "x": 10, "y": 10, "w": 200, "h": 20}
+    a, _ = session("fill in the form from my CV but don't submit it", [field], [field], Judge())
+
+    async def find(desc, wait_s=1.5, strict=False):
+        from skyhand.live.resolve import Found
+
+        return Found(110, 20, "AXTextField 'Subjects'", "ax", 1.0, 1.2, role="AXTextField", box=(10, 10, 200, 20))
+    a.resolver.find = find
+    r = asyncio.run(a.tool_act(['click @"Subjects"', 'type "English"', "press enter"]))
+    assert not r["ok"] and "Enter in this box" in r["error"]

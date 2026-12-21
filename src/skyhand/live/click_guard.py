@@ -563,3 +563,26 @@ def forbid_press(resolved_line: str, request: str) -> str:
     if key in {"ctrl+n", "cmd+n"} and re.search(r"\bnew (?:window|document)\b", req):
         return ""
     return "Skyhand will not open extra tabs or windows unless you asked for that."
+
+# "but don't submit it", "without sending", "never pay": the request rules out what a form's last step does.
+HELD_BACK = re.compile(r"\b(?:don'?t|do not|never|not|without|no)\b.{0,25}?\b(submit\w*|send\w*|book\w*|pay\w*|order\w*|"
+                       r"buy\w*|purchas\w*|post\w*|publish\w*|confirm\w*|register\w*|sign\w* up|check\w* out|"
+                       r"reserv\w*|appl(?:y|ying))\b", re.I)
+DOES_IT = re.compile(r"^(?:submit|send|book(?: now)?|pay(?: now)?|place (?:your )?order|order now|buy(?: now)?|purchase|"
+                     r"post|publish|confirm(?: booking| order| and pay)?|register|sign up|check ?out|reserve|apply(?: now)?|"
+                     r"complete (?:booking|order|purchase))\b", re.I)
+
+
+def held_back(request: str, *, button: str = "", enter_in_field: bool = False) -> str:
+    """The request says not to submit (send, book, pay...): its button is not clicked, and Enter is not pressed in a
+    one-line box (where Enter sends the form). Returns why, or ""."""
+    m = HELD_BACK.search(request or "")
+    if not m:
+        return ""
+    if button and DOES_IT.match(button.strip(" '\"")):
+        return (f"the user said not to {m.group(1).lower()}: {button.strip()!r} would do it. Leave it unclicked; "
+                "when everything else is done, finish and say it is ready to send.")
+    if enter_in_field:
+        return ("the user said not to submit: Enter in this box would send the form. Press tab to move on, or click "
+                "the suggestion you want from its list.")
+    return ""

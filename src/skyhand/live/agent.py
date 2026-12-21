@@ -2303,6 +2303,15 @@ class LiveAgent:
                 why = "" if self._wrote_at and re.search(r"(?:ctrl|cmd)\+t$", resolved) else forbid_press(resolved, request)
                 if why:
                     return {"ok": False, "done": done, "error": why, "fatal": True}
+                from .click_guard import held_back
+
+                label = (re.sub(r"^\S+ ", "", self._last_found.label) if verb == "click" and "@" in line
+                         and self._last_found is not None else "")  # (the control this very line was found as)
+                hold = held_back(request, button=label if verb == "click" else "",
+                                 enter_in_field=verb == "press" and resolved.lower().split()[-1] in ("enter", "return")
+                                 and field_at is not None and field_at.role in ("AXTextField", "AXSearchField"))
+                if hold:
+                    return {"ok": False, "done": done, "error": hold}
                 why_h = harness.check_act_line(
                     line.strip(),
                     resolved,
