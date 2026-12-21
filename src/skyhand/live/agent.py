@@ -2322,18 +2322,32 @@ class LiveAgent:
                     break
                 cell = again
             if cell is not None:
+                def fields(rows):  # the date fields and what they show: (title, value)
+                    return [(str(e.get("title") or ""), str(e.get("value") or "")) for e in rows or []
+                            if e.get("role") == "AXTextField" and e.get("value") and wanted_date(str(e.get("value")), day)]
+
+                had = fields(await self._read_elements(recent=True))
                 out = await self.s.live_act([f"click {round(cell['x'] + cell['w'] / 2)} {round(cell['y'] + cell['h'] / 2)}"])
                 if failed(out[-1]):
                     return "", out[-1]
                 self.last_act_t = self.s.clock.now()
                 await asyncio.sleep(0.15)
-                shown_now = [str(e.get("value") or "") for e in (await self._read_elements(fresh=True) or [])
+                now = await self._read_elements(fresh=True) or []
+                shown_now = [str(e.get("value") or "") for e in now
                              if e.get("role") == "AXTextField" and plain(e.get("title")) == plain(name) and e.get("value")]
                 dates = [wanted_date(v, day) for v in shown_now]  # (a page may keep a hidden copy of the field)
                 shows = shown_now[0] if shown_now else ""
                 if dates and day not in dates and all(d is not None for d in dates):
                     return "", (f"{name!r} shows {shows!r} after the click, not {day:%a, %b} {day.day}: set it again "
                                 "or click that day by its full name")
+                if day not in dates:
+                    # The calendar may have been filling another of its fields (the first date, still empty):
+                    # the day landed there
+                    went = [t for t, v in fields(now) if plain(t) != plain(name) and wanted_date(v, day) == day
+                            and (t, v) not in had]
+                    if went:
+                        return "", (f"the day went into {went[0]!r}, not {name!r}: that calendar fills {went[0]!r} "
+                                    f"first. Set {went[0]!r} to its own date first, then {name!r}.")
                 return (f"set {name} to {day:%A, %B} {day.day}, {day.year} (in its calendar; if the calendar is still open, "
                         "set the other date or click its Done)"), ""
             shown = months_shown(els)

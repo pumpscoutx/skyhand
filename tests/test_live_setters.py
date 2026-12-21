@@ -116,3 +116,34 @@ def test_months_are_read_from_fully_named_days_when_headings_have_no_year():
     els = [e("AXStaticText", "December", x=519, y=303), e("AXButton", "Monday, December 21, 2026", x=419, y=497),
            e("AXButton", "Friday, January 1, 2027", x=899, y=367), e("AXButton", "Next", x=1031, y=438)]
     assert [d.month for d, _ in months_shown(els)] == [12, 1]
+
+
+def test_a_day_that_lands_in_the_other_date_field_is_not_called_done():
+    state = {"departure": ""}
+
+    def screen():
+        days = [e("AXButton", f"Sunday, March {d}, 2027".replace("Sunday", datetime.date(2027, 3, d).strftime("%A")),
+                  x=200 + d * 10, y=200) for d in (12, 14)]
+        return [e("AXTextField", "Departure", y=10, value=state["departure"]), e("AXTextField", "Return", x=100, y=10),
+                e("AXStaticText", "March 2027", x=200, y=100), *days]
+
+    a, st = session("return on March 14", screen(), screen(), Judge())
+
+    async def act(lines):
+        for l in lines:
+            if l == "click 360 210":  # the 14th: this calendar was filling Departure
+                state["departure"] = "Sun, Mar 14"
+        return [f"{l} (ok)" for l in lines]
+    a.s.live_act = act
+
+    async def read(**k):
+        return screen()
+    a._read_elements = read
+
+    async def find(desc, wait_s=1.5, strict=False):
+        from skyhand.live.resolve import Found
+
+        return Found(120, 20, "AXTextField 'Return'", "ax", 1.0, 1.2, role="AXTextField", box=(100, 10, 40, 20))
+    a.resolver.find = find
+    done, why = asyncio.run(a._set_date("Return", datetime.date(2027, 3, 14)))
+    assert done == "" and "went into 'Departure'" in why and "Set 'Departure'" in why, (done, why)
