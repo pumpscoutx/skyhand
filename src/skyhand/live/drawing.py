@@ -120,7 +120,11 @@ def to_screen(line: str, square: tuple[float, float, float], tool: str = "") -> 
         return None, got
     x, y, side = square
     kind, given = got
-    path = given if SHAPE_TOOL.search(tool or "") and len(given) == 2 else outline(kind, given)
+    held = SHAPE_TOOL.search(tool or "")
+    if held and kind == "line" and held.group(1).lower() not in ("line", "arrow") and len(given) == 2:
+        return None, (f"with the {held.group(1)} tool in hand a draw line becomes a {held.group(1)} from corner to corner, "
+                      "not a line: click the Line tool for lines, and use draw rectangle / draw oval X1 Y1 X2 Y2 for those shapes")
+    path = given if held and len(given) == 2 else outline(kind, given)
     pts = [(round(x + px / 1000 * side), round(y + py / 1000 * side)) for px, py in path]
     pts = [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
     if len(pts) == 1:

@@ -1013,7 +1013,7 @@ def test_a_tool_that_lets_go_is_taken_up_again():
         return await act(lines)
 
     a.s.live_act = live_act
-    asyncio.run(a._act(['click @"Rectangle"', "draw line 1 1 200 200", "draw line 300 300 500 500"]))
+    asyncio.run(a._act(['click @"Rectangle"', "draw rectangle 1 1 200 200", "draw rectangle 300 300 500 500"]))
     assert acted[-2:] == [["stroke"], ["click", "stroke"]]
 
 
@@ -1144,3 +1144,22 @@ def test_things_picked_with_a_key_held_are_moved_together():
     assert ag.picked_together(['click @"a"', 'click @"b"']) == ['click @"a"', 'click @"b"']
     keep = ['click @"a"', "press ctrl", 'click @"b"', "release ctrl", 'click @"Cut"']
     assert ag.picked_together(keep) == keep
+
+
+def test_a_line_drawn_with_a_box_tool_is_refused():
+    from skyhand.live import drawing
+
+    stroke, why = drawing.to_screen("draw line 0 0 500 500", (0, 0, 100), "AXRadioButton 'Rectangle'")
+    assert stroke is None and "Line tool" in why
+    assert drawing.to_screen("draw line 0 0 500 500", (0, 0, 100), "AXRadioButton 'Line'")[0] == "stroke 0 0 50 50"
+
+
+def test_going_in_circles_is_stopped():
+    from skyhand.live import policy
+
+    a, _ = session("open Ferns", LIST, LIST, Judge())
+    a._batches, a._last_batch = [policy.batch_key(['click @"Ferns"'])] * ag.ROUNDS, None
+    assert "going in circles" in asyncio.run(a._do_act(['click @"Ferns"']))["error"]
+    a._batches, a._last_batch = [policy.batch_key(['click @"Ferns"'])] * (ag.ROUNDS - 1), None
+    assert "going in circles" not in str(asyncio.run(a._do_act(['click @"Ferns"'])))
+

@@ -217,6 +217,7 @@ FILL_LINE = re.compile(r'^\s*fill\s+@?"?([A-Z]{1,2})(\d{1,6})"?\s*[:\s]\s*(.+)$'
 CELL_LABEL = re.compile(r"^AXCell '[A-Z]{1,2}\d{1,6}'$")
 SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re.I)  # the table just filled in, by this column
 DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
+ROUNDS = 2  # the same batch this often in a request: going in circles
 PLAY_KEY = re.compile(r"^\s*press\s+(up|down|left|right)\s*$", re.I)  # the keys games and viewers are moved with
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
 NOTES_CHARS = 5000
@@ -746,6 +747,7 @@ class LiveAgent:
     _notes: list = []  # facts taken down during this request
     _mine: set = set()  # sites Skyhand opened itself during this request
     _pictured: int | None = None  # the last screen picture the model was given in a message
+    _batches: list = []  # the last act batches of this request
     _act_found: dict = {}  # name -> where it was found, during one act
     _tool_label = ""  # the button last clicked: the drawing tool in hand
     _looks = 0  # how often the screen did not show what was said to be done
@@ -1690,7 +1692,14 @@ class LiveAgent:
             return {"ok": False, "error": f"this failed {policy.REPEAT_FAILURES} times on this same screen ({why[:160]}). "
                     "Don't repeat it: look at what the page says and try a different way."
                     + (f" What can be clicked now: {there}" if there else "")}
-        res = await self._act(lines, before=before)
+        self._batches = [*self._batches[-11:], key]
+        if self._batches.count(key) > ROUNDS and not MORE_THAN_ONCE.search(self.request or self.user_text) \
+                and not all(PLAY_KEY.match(l) or SCROLL_LINE.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines):
+            res = {"ok": False, "error": f"you have done exactly this {self._batches.count(key) - 1} times already in this request "
+                   "and are going in circles. Read what the page says now and do something different (another control, "
+                   "another way), or tell the user plainly what stands in the way."}
+        else:
+            res = await self._act(lines, before=before)
         no_progress = bool(res.pop("no_progress", False))
         if res.get("fatal"):
             await self._abort_live(str(res.get("error") or "action failed"))
@@ -2260,8 +2269,10 @@ class LiveAgent:
                 own_cell = field_at is not None and (m_c := re.search(r"'([A-Z]{1,2}\d+)'", field_at.label)) and m_c.group(1) in self._filled
                 if wipes and selected and not own_cell and not ASKS_TO_DELETE.search(request) and (
                         field_at is None or field_at.role not in TEXT_ROLES):
+                    mine = sum(bool(re.match(r"\s*(?:draw|stroke)\b", a)) for a in self.acted)
                     return {"ok": False, "done": done, "error": "that would delete everything that is selected, which the user did "
-                            "not ask for. Nothing was deleted: write into empty cells, or beside what is there."}
+                            "not ask for. Nothing was deleted: " + (f"to take back your own shapes, press ctrl+z once for each "
+                            f"(you drew {mine})." if mine else "write into empty cells, or beside what is there.")}
                 if verb == "press" and resolved.lower().split()[-1] in ("enter", "return") and field_at is not None \
                         and field_at.role == "AXComboBox" and idx and re.match(r"\s*type\b", lines[idx - 1], re.I):
                     await self._suggestions_in(typed_over)
@@ -3405,6 +3416,7 @@ class LiveAgent:
         self._plan_said = 0
         self._beaten = False
         self._looks = 0
+        self._batches = []
         self._pictured = None
         self._unread = []
         self.failures = policy.FailureLog()
