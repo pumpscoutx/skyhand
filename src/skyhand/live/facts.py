@@ -119,3 +119,29 @@ def contradictions(facts: Facts, elements: list[dict]) -> list[str]:
                                  + ", ".join(f"{MONTHS[mo - 1].title()} {d}" for mo, d in sorted(facts.days)))
                     break
     return list(dict.fromkeys(found))
+
+
+TEXT_FIELDS = {"AXTextField", "AXComboBox", "AXSearchField", "AXTextArea", "edit", "Edit", "combobox", "ComboBox",
+               "text field"}
+ADDING = re.compile(r"\b(append|add (?:it |this )?to the end|after the existing|keep the existing)\b", re.I)
+
+
+def leftovers(typed: list[str], elements: list[dict], request: str = "") -> list[str]:
+    """A field whose value is what was just typed with other text in front of it ("AnconaParis"): the field held
+    text and it wasn't cleared. Text after it is left alone (suggestions complete a name: "Paris, France")."""
+    if ADDING.search(request or ""):
+        return []
+    out = []
+    for text in typed:
+        t = text.strip()
+        if len(t) < 3:
+            continue
+        for e in elements:
+            v = re.sub(r"\s+", " ", str(e.get("value") or "")).strip()
+            if e.get("role") in TEXT_FIELDS and len(t) < len(v) < 300 and v.endswith(t):
+                before = v[: -len(t)]
+                if before.strip() and not before.endswith((" ", ",", ";", "\n")):  # glued on: never a separate word
+                    out.append(f"the field now reads {v[:80]!r}: it held {before.strip()[:40]!r} before you typed. "
+                               f"Select all in it (ctrl+a) and type {t[:60]!r} again")
+                    break
+    return list(dict.fromkeys(out))

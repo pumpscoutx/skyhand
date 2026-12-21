@@ -52,3 +52,21 @@ def test_the_mismatch_comes_with_the_act_and_finishing_waits_once():
     assert "mismatch" not in again  # (said once)
     first = asyncio.run(a.tool_finish(summary="Found flights", answer="Found flights"))
     assert first["status"] == "not_done" and "disagrees" in first["why"]
+
+
+def test_text_glued_in_front_of_what_was_typed_is_named():
+    from skyhand.live.facts import leftovers
+
+    box = ctl("AXComboBox", "Search for places, hotels and more", "AnconaParis Eiffel Tower")
+    assert "held 'Ancona'" in leftovers(["Paris Eiffel Tower"], [box])[0]
+    done = ctl("AXComboBox", "Where to?", "Paris, France")       # a suggestion completed it: fine
+    spaced = ctl("AXTextField", "Note", "Hello Paris Eiffel Tower")  # a word of its own: left alone
+    assert leftovers(["Paris"], [done]) == [] and leftovers(["Paris Eiffel Tower"], [spaced]) == []
+    assert leftovers(["Paris Eiffel Tower"], [box], "append it to the end") == []
+
+
+def test_the_leftover_comes_with_the_act():
+    box = ctl("AXComboBox", "Search", "AnconaParis Eiffel Tower")
+    a, _ = session("hotels near the Eiffel Tower", [box], [box], Judge())
+    r = asyncio.run(a.tool_act(['click @"Search"', 'type "Paris Eiffel Tower"']))
+    assert "held 'Ancona'" in r.get("mismatch", "")

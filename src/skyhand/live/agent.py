@@ -1656,6 +1656,12 @@ class LiveAgent:
             if mine:
                 self._running = None
         wrong = await self._facts_wrong()
+        typed = [m.group(1) for l in (lines.splitlines() if isinstance(lines, str) else lines or ())
+                 if (m := re.match(r'\s*type\s+"(.+?)"(?:\s+into\b.*)?\s*$', str(l)))]
+        if typed:  # what was just typed, with other text glued in front of it: the field wasn't empty
+            from .facts import leftovers
+
+            wrong += leftovers(typed, await self._read_elements(recent=True) or [], self.request or self.user_text or "")
         new = [w for w in wrong if w not in self._facts_said]
         if new:  # said once each, the moment it shows: one fix, not a new start
             self._facts_said |= set(new)
