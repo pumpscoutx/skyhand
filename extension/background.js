@@ -11,6 +11,7 @@
 //   and side panel all render.
 
 import { describeStep } from "./ui/format.js";
+import { readPage } from "./page_read.js";
 
 const DEFAULTS = {
   brainUrl: "ws://127.0.0.1:8765/v1/extension",
@@ -164,6 +165,9 @@ async function onBrainMessage(msg) {
     case "cdp.call":
       handleCdp(msg);
       break;
+    case "page.read":
+      answerPageRead(msg.id);
+      break;
     case "task.event":
       if (task) applyEvent(msg);
       break;
@@ -215,6 +219,21 @@ function friendlyReason(reason) {
   if (/clipboard/.test(r)) return "This pastes whatever is on your clipboard.";
   if (/held input|hold mouse|persistent input|drag/.test(r)) return "This holds a key or button down.";
   return r;
+}
+
+// ------------------------------------------------------------- page reading
+// The front tab of the focused window, listed by the page itself (page_read.js): the app reads web pages this way
+// at once, instead of waiting for Chrome to hand them to Windows. Read-only; no debugger.
+async function answerPageRead(id) {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab || !/^(https?|file):/.test(tab.url || "")) throw new Error("no readable page in front");
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readPage });
+    const win = await chrome.windows.get(tab.windowId);
+    send({ type: "page.result", id, result: { ...(res && res.result), tabTitle: tab.title || "", focused: !!win.focused } });
+  } catch (e) {
+    send({ type: "page.result", id, error: String((e && e.message) || e) });
+  }
 }
 
 // ------------------------------------------------------------- DevTools relay

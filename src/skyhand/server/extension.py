@@ -198,6 +198,23 @@ def conversation_notes(raw) -> list[str]:
             "never do them again unless the Task asks):\n" + "\n".join(turns)] if turns else []
 
 
+_links: list["ExtensionLink"] = []  # connected extensions, newest last
+
+
+async def read_page(timeout: float = 0.6) -> dict | None:
+    """The page in the front tab, as the page itself lists it (extension/page_read.js), or None: no extension
+    connected, no answer in time, or a tab it may not read. Callable from any thread's loop."""
+    for link in reversed(_links):
+        try:
+            fut = asyncio.run_coroutine_threadsafe(link.ask_page(timeout), link.loop)
+            got = await asyncio.wait_for(asyncio.wrap_future(fut), timeout + 0.1)
+        except Exception:
+            continue
+        if isinstance(got, dict) and isinstance(got.get("items"), list):
+            return got
+    return None
+
+
 class ExtensionLink:
     ask_first = False  # approvals off unless the panel turns them on
     def __init__(self, ws, cfg, port: int = 0, app=None):
@@ -219,6 +236,21 @@ class ExtensionLink:
         self.voice_started: str | None = None  # the words a voice task started on
         self._pending_utterance: tuple[str, bool] | None = None
         self._followups: list[str] = []  # added while the task was still starting
+        self._page_ids = itertools.count(1)
+        self._pages: dict[int, asyncio.Future] = {}
+
+    async def ask_page(self, timeout: float) -> dict | None:
+        """Ask the extension what the front tab shows (page.read -> page.result)."""
+        rid = next(self._page_ids)
+        fut = self.loop.create_future()
+        self._pages[rid] = fut
+        try:
+            await self.send(type="page.read", id=rid)
+            return await asyncio.wait_for(fut, timeout)
+        except (asyncio.TimeoutError, TimeoutError):
+            return None
+        finally:
+            self._pages.pop(rid, None)
 
     # ------------------------------------------------------------ sending
     async def send(self, **msg) -> None:
@@ -249,6 +281,7 @@ class ExtensionLink:
                         model=models_api.current(self.cfg), desktop=self.app is not None)
         listener = self.emit_raw
         models_api.listeners.add(listener)
+        _links.append(self)
         try:
             async for raw in self.ws:
                 if not isinstance(raw, str):
@@ -259,6 +292,8 @@ class ExtensionLink:
                     await self.send(type="error", message=f"bad message: {exc}")
         finally:
             models_api.listeners.discard(listener)
+            if self in _links:
+                _links.remove(self)
             self.relay.close()
             if self.killswitch:
                 self.killswitch.trigger("extension disconnected")
@@ -285,6 +320,10 @@ class ExtensionLink:
             return
         if kind == "ping":
             await self.send(type="pong")
+        elif kind == "page.result":
+            fut = self._pages.get(int(msg["id"]))
+            if fut is not None and not fut.done():
+                fut.set_result(msg.get("result") if not msg.get("error") else None)
         elif kind == "cdp.result":
             self.relay.resolve(int(msg["id"]), msg.get("result"), msg.get("error"))
         elif kind == "cdp.event":

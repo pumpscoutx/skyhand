@@ -982,6 +982,34 @@ def nudge_page(times: int | None = None) -> bool:
     return found
 
 
+def page_viewport() -> tuple[str, tuple[int, int, int, int]] | None:
+    """The window in front, when it is a Chromium browser: its title and the area its page is drawn in (screen
+    pixels), from the page's own child window."""
+    user32 = ctypes.windll.user32
+    front = user32.GetForegroundWindow()
+    cls = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(front, cls, 64)
+    if not cls.value.startswith("Chrome_WidgetWin"):
+        return None
+    title = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(front, title, 512)
+    best: list[tuple[int, tuple[int, int, int, int]]] = []
+
+    def each(h, _):
+        c = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(h, c, 64)
+        if c.value == "Chrome_RenderWidgetHostHWND" and user32.IsWindowVisible(h):
+            r = wintypes.RECT()
+            user32.GetWindowRect(h, ctypes.byref(r))
+            w, hh = r.right - r.left, r.bottom - r.top
+            if w > 100 and hh > 100:
+                best.append((w * hh, (r.left, r.top, w, hh)))
+        return True
+
+    user32.EnumChildWindows(front, ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each), 0)
+    return (title.value, max(best)[1]) if best else None
+
+
 def find_named(words: str) -> list[Element]:
     """What is in view with these words in its name (the app searches)."""
     r = _the_reader()

@@ -58,6 +58,12 @@ class WindowsLiveHost:
         self._last_open_url = ""
         self._last_open_t = 0.0
         self._elements_fresh_s = ELEMENTS_FRESH_S
+        from ..server.extension import read_page
+
+        # A web page in front, as the page itself lists it (through the Skyhand extension): at once, where Chrome
+        # hands a fresh page to Windows only after seconds. None when no extension answers: Windows' list stands.
+        self.page_reader = read_page
+        self.page_stats = {"used": 0, "none": 0, "ms": 0.0}
 
     # ------------------------------------------------------------ lifecycle
     async def open(self) -> "WindowsLiveHost":
@@ -189,7 +195,15 @@ class WindowsLiveHost:
 
     async def named(self, words: str) -> list[dict]:
         """Controls in view with these words in their name, in frame pixels like the element list."""
-        els = await self._on_screen_thread("find_named", words, default=[]) or []
+        page = await self._page() if self.page_reader is not None else None
+        if page:  # the page's own list: there at once
+            from ..live.page_items import to_elements
+
+            (title, viewport), got = page
+            want = " ".join(words.split()).casefold()
+            els = [e for e in to_elements(got, viewport) if want in e.name.casefold()]
+        else:
+            els = await self._on_screen_thread("find_named", words, default=[]) or []
         frame = self.ring.newest()
         if not els or frame is None:
             return []
@@ -282,6 +296,7 @@ class WindowsLiveHost:
             return self._elements[2]
         t0 = time.monotonic()
         els = None
+        page = asyncio.ensure_future(self._page()) if self.page_reader is not None else None
         for attempt in range(2):
             try:
                 els = await asyncio.get_running_loop().run_in_executor(self._pool, uia_win.read_foreground)
@@ -289,8 +304,12 @@ class WindowsLiveHost:
             except OSError:
                 # A busy app can fail a UI Automation call (0x80040201): try once more, then the last list.
                 if attempt == 1:
+                    if page is not None:
+                        page.cancel()
                     return self._elements[2] if self._elements else None
                 await asyncio.sleep(0.1)
+        if page is not None:
+            els = self._with_page(els, await page)
         d = frame.display
         rows = uia_win.table_payload(els, frame.seq, frame.width, frame.height, (d.x, d.y),
                                      (d.width_pt, d.height_pt), "live")["elements"]
@@ -301,6 +320,43 @@ class WindowsLiveHost:
         rows = enrich_candidates(rows)
         self._elements, self._read_done_t = (t0, mark, rows), time.monotonic()
         return rows
+
+    async def _page(self):
+        """(viewport, the page's own list) when a browser is in front and its extension answers, else None."""
+        if sys.platform != "win32":
+            return None
+        from ..act import uia_win
+
+        try:
+            vp = uia_win.page_viewport()
+            if vp is None:
+                return None
+            t0 = time.monotonic()
+            got = await asyncio.wait_for(self.page_reader(), 0.7)
+            self.page_stats["ms"] = round((time.monotonic() - t0) * 1000, 1)
+            return (vp, got) if got else None
+        except Exception:
+            return None
+
+    def _with_page(self, els, page):
+        from ..live.page_items import merged, to_elements
+
+        if not page:
+            self.page_stats["none"] += 1
+            return els
+        (title, viewport), got = page
+        tab = str(got.get("tabTitle") or got.get("title") or "")
+        if got.get("focused") is False or (tab and not title.startswith(tab[:60])):
+            self.page_stats["none"] += 1
+            return els  # another window or tab than the one in front
+        items = to_elements(got, viewport)
+        if not items:
+            self.page_stats["none"] += 1
+            return els
+        self.page_stats["used"] += 1
+        self.page_stats["items"], self.page_stats["full"] = len(got.get("items") or []), got.get("full")
+        self._page_items = (time.monotonic(), viewport, items)
+        return merged(els, items, viewport)
 
     def _same_screen(self) -> bool:
         """Has nothing on screen changed, to the pixel, since the last list was read? Then reading it again gives the
@@ -333,6 +389,13 @@ class WindowsLiveHost:
         rect = (d.x + x * sx, d.y + y * sy, w * sx, h * sy)
         m = Mapping.for_frame(frame)
         spots = uia_win.click_spots(box, point)
+        seen = getattr(self, "_page_items", None)
+        if seen and time.monotonic() - seen[0] < 2.0 and time.monotonic() - seen[0] < time.monotonic() - self._input_t + 0.05:
+            # The page listed this very control a moment ago, and said whether it is on top where it is clicked:
+            # Windows may not know the page yet.
+            for e in seen[2]:
+                if max(abs(e.x - rect[0]), abs(e.y - rect[1]), abs(e.w - rect[2]), abs(e.h - rect[3])) <= 3:
+                    return spots[0] if e.actionable or e.role == "text" else "covered by what is over it on the page"
         job = asyncio.get_running_loop().run_in_executor(
             self._pool, uia_win.landing, rect, [m.to_global(*p) for p in spots])
         try:
