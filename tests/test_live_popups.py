@@ -1,0 +1,65 @@
+import asyncio
+
+from skyhand.live.agent import inner_quotes
+from skyhand.live.popups import hint, meant, way_out
+from test_live_finish import Judge, session
+
+
+def b(title, x=10, y=10, role="AXButton", w=60, h=20):
+    return {"role": role, "title": title, "x": x, "y": y, "w": w, "h": h}
+
+
+def test_a_made_up_name_finds_the_control_it_means():
+    els = [b("Add adult", y=10), b("Remove adult", y=40), b("Done", y=70)]
+    assert hint("Plus button", els)[0]["title"] == "Add adult"
+    assert hint("minus", els)[0]["title"] == "Remove adult"
+    assert hint("OK button", els)[0]["title"] == "Done"
+    assert hint("Wifi", els) == (None, "")
+
+
+def test_several_that_fit_are_offered_not_guessed():
+    els = [b("Add adult"), b("Add child", y=40), b("Add infant", y=70)]
+    one, why = hint("Plus button", els)
+    assert one is None and '"Add adult"' in why and '"Add child"' in why
+
+
+def test_the_fewest_extra_words_win():
+    assert meant("Close", [b("Close account", y=10), b("Close", y=40)])[0]["title"] == "Close"
+
+
+def test_a_popups_way_out_comes_first():
+    names = [e["title"] for e in way_out([b("Accept all"), b("Subscribe"), b("No thanks"), b("Settings")])]
+    assert names[0] == "No thanks" and names[-1] in ("Accept all", "Subscribe")
+    assert way_out([b("Allow"), b("Reject all")])[0]["title"] == "Reject all"
+
+
+def test_lines_written_a_little_wrong_are_put_right():
+    assert inner_quotes("click click at 408 385") == "click 408 385"
+    assert inner_quotes("click 16 85 (ok)") == "click 16 85"
+    assert inner_quotes('click aria-label="Add"') == 'click @"Add"'
+    assert inner_quotes("refresh") == "press f5"
+    assert inner_quotes('type "hello (ok)"') == 'type "hello (ok)"'  # typed words stay as they are
+
+
+def test_a_made_up_name_is_clicked_as_the_one_it_means():
+    els = [b("Add adult", x=100, y=100), b("Done", x=100, y=200)]
+    a, _ = session("2 adults", els, els, Judge())
+
+    async def find(desc, wait_s=1.5, strict=False):
+        return None  # nothing called that
+    a.resolver.find = find
+    line, why = asyncio.run(a._resolve_line('click @"Plus button"'))
+    assert line == "click 130 110" and "Add adult" in a._rewrote
+
+
+def test_a_popups_close_is_not_the_windows():
+    els = [b("Minimize", x=1100, y=0), b("Close", x=1220, y=0), b("Close", x=600, y=500)]
+    a, _ = session("fill in the form", els, els, Judge())
+
+    async def find(desc, wait_s=1.5, strict=False):
+        from skyhand.live.resolve import Found
+
+        return Found(1250, 10, "AXButton 'Close'", "ax", 1.0, 1.2, role="AXButton", box=(1220, 0, 60, 20))
+    a.resolver.find = find
+    line, why = asyncio.run(a._resolve_line('click @"Close"'))
+    assert line == "click 630 510", why

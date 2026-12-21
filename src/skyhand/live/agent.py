@@ -443,6 +443,18 @@ def has_consequence(request: str) -> bool:
     return bool((ORDERED if ASKS_ANSWER.search(request) else CONSEQUENCE).search(request))
 
 
+def _listed_name(e: dict) -> str:
+    return re.sub(r"\s+", " ", str(e.get("title") or e.get("label") or "")).strip()
+
+
+def _listed(e: dict):
+    """A control of the list, as something found."""
+    from .resolve import Found as Listed
+
+    return Listed(round(e["x"] + e["w"] / 2), round(e["y"] + e["h"] / 2), f"{e.get('role')} {_listed_name(e)!r}", "ax",
+                  0.0, 1.0, role=e.get("role", ""), box=(e["x"], e["y"], e["w"], e["h"]))
+
+
 def _square(desc: str, cell: tuple):
     from .resolve import Found as Square
 
@@ -534,8 +546,25 @@ def times(lines: list[str]) -> list[str]:
     return out
 
 
+def repaired(line: str) -> str:
+    """A line written a little wrong, with one clear meaning, put right: "click click at 408 385", a result pasted
+    back ("click 16 85 (ok)"), click aria-label="Add", "refresh"."""
+    line = re.sub(r"\s*\((?:ok|failed|done)\b[^)]*\)\s*$", "", line, flags=re.I)  # the result of the step, copied back
+    if "[" not in line and "{" not in line:
+        line = re.sub(r"\s*[\]}]+\s*$", "", line)                       # a stray bracket from a list
+    line = re.sub(r"^(\s*)(click|double|move|type|press|scroll|drag)\s+\2\b", r"\1\2", line, flags=re.I)
+    line = re.sub(r"^(\s*(?:click|double|move))\s+(?:at|on)\s+(?=\d)", r"\1 ", line, flags=re.I)
+    m = re.match(r"""^(\s*(?:click|double|move))\s+(?:aria-label|label|name|title|text)\s*=\s*["']([^"']+)["']\s*$""", line, re.I)
+    if m:
+        line = f'{m.group(1)} @"{m.group(2)}"'
+    if re.fullmatch(r"\s*(?:refresh|reload)(?: (?:the )?page)?\s*", line, re.I):
+        line = "press f5"
+    return line
+
+
 def inner_quotes(line: str) -> str:
     """click @"Say \\"hi\\" now": a name with quotes in it stays one name (names match by their words)."""
+    line = repaired(line)
     if BARE_KEY.match(line):
         return "press " + line.strip()  # ctrl+a, enter: the word "press" forgotten
     if re.match(r"\s*press\b", line, re.I):  # "left arrow", "arrow left": the key is called left
@@ -1265,6 +1294,19 @@ class LiveAgent:
 
                     if len(exact_matches(desc, await self._read_elements(recent=True) or [])) == 1:
                         f = await self.resolver.find(desc, wait_s=0.0, strict=strict)  # it came just now
+                if f is None and strict:  # a name made up ("Plus button"): the control it means, by meaning
+                    from .popups import hint
+                    from .resolve import exact_matches
+
+                    els_h = await self._read_elements(recent=True) or []
+                    one, others = hint(desc, els_h) if not exact_matches(desc, els_h) else (None, "")
+                    if one is not None:
+                        f = _listed(one)
+                        self._rewrote = ((self._rewrote + "; ") if self._rewrote else "") + \
+                            f"{desc!r} isn't a name on screen: clicked {_listed_name(one)!r}, which it means"
+                        desc = _listed_name(one)
+                    elif others:
+                        return None, others
                 if f is None:
                     several = self._same_name(desc) if strict else ""
                     if several:
@@ -1279,6 +1321,18 @@ class LiveAgent:
                     if there:
                         msg += f". What can be clicked now: {there}"
                     return None, msg
+                if strict and f is not None:  # the window's own "Close" when the page has one of that name too
+                    from .click_guard import ASKS_TO_CLOSE, closes_the_window, element_at_point
+                    from .popups import meant
+                    from .resolve import exact_matches
+
+                    els_c = await self._read_elements(recent=True) or []
+                    at = element_at_point(els_c, f.x, f.y)
+                    if closes_the_window(at, els_c) and not ASKS_TO_CLOSE.search(self.request or self.user_text or ""):
+                        alt = [e for e in [*exact_matches(desc, els_c), *meant(desc, els_c)]
+                               if e is not at and not closes_the_window(e, els_c)]
+                        if alt:
+                            f = _listed(alt[0])
                 if strict and COOKIE_ACCEPT.match(desc):  # the same notice may offer to decline: that is what is pressed
                     els = await self._read_elements(recent=True) or []
                     no = blocker(els, " ".join(str(e.get("title") or "") for e in els), self.request or self.user_text)
@@ -3496,10 +3550,13 @@ class LiveAgent:
 
         modal = detect_foreground_modal(els or [])
         if modal is not None and not _inside_element({"x": found.x, "y": found.y, "w": 1, "h": 1}, modal):
-            names = ", ".join(dict.fromkeys(f'"{candidate_text(b)}"' for b in els if b.get("role") in BUTTON_ROLES
-                                            and candidate_text(b) and _inside_element(b, modal)))[:300]
+            from .popups import way_out
+
+            inside = way_out([b for b in els if b.get("role") in BUTTON_ROLES and candidate_text(b) and _inside_element(b, modal)])
+            names = ", ".join(dict.fromkeys(f'"{candidate_text(b)}"' for b in inside))[:300]
+            out = f' The safe way out is click @"{candidate_text(inside[0])}".' if inside else ""
             return (f"click missed {found.label!r}: a window or notice is in front of the page and takes the clicks. Deal with it "
-                    f"first (its buttons: {names}).")
+                    f"first (its buttons: {names}).{out} Then click {found.label!r} again.")
         return (f"click missed {found.label!r}: read() and try click @\"…\" with the exact on-screen name.")
 
     async def _click_its_label(self, found, before) -> bool:
