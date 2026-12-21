@@ -402,6 +402,8 @@ class Resolver:
         self.still_give_up_s = STILL_GIVE_UP_S if still_give_up_s is None else still_give_up_s
         self.ax_find_poll_s = 0.04 if ax_find_poll_s is None else ax_find_poll_s
         self.wants_field: bool | None = None  # text is typed right after this click
+        self.seen_text = None  # async (fresh=False) -> phrases drawn on screen (Windows' text recognition), frame px
+        self.last_seen = None
         self.stats = {"ax": 0, "ax_choice": 0, "grounder": 0, "miss": 0}
 
     def _aborting(self) -> bool:
@@ -487,6 +489,37 @@ class Resolver:
         self.stats["grounder"] += 1
         return Found(x, y, target, f"grounder:{self.grounder.name}+unlisted", (time.perf_counter() - t0) * 1000, GROUNDER_MIN_SCORE)
 
+    async def _drawn(self, target: str, cands: list[dict], t0: float, ready: asyncio.Future | None = None) -> Found | None:
+        """Words that are drawn but not listed (a board or game on a page, an app that draws its own screen, a
+        picture): found where Windows' text recognition reads exactly them, once, and nothing listed under that spot
+        is called otherwise."""
+        from ..act.ocr_win import find as find_words
+        from .click_guard import element_at_point
+
+        if self.seen_text is None or not words(target):
+            return None
+        try:
+            seen = await (ready if ready is not None else self.seen_text())
+        except asyncio.CancelledError:
+            if ready is not None and ready.cancelled():
+                return None
+            raise  # (this search itself was stopped)
+        except Exception:
+            return None
+        self.last_seen = seen  # (to tell afterwards whether the click changed what is drawn)
+        hit = find_words(target, seen or [])
+        if hit is None:
+            return None
+        box, score = hit
+        x, y = box["x"] + box["w"] // 2, box["y"] + box["h"] // 2
+        under = element_at_point([c for c in cands or [] if c.get("w", 0) and c.get("h", 0)], x, y)
+        named = str((under or {}).get("title") or (under or {}).get("label") or "").strip()
+        if under is not None and under.get("role") not in UNSEEN_UNDER and named:
+            return None  # a listed control is there under another name: not this (an unnamed one is the drawing itself)
+        self.stats["drawn"] = self.stats.get("drawn", 0) + 1
+        # (no box: Windows can't confirm a drawn word under the pointer, so its check before the click is skipped)
+        return Found(x, y, box["text"], "seen", (time.perf_counter() - t0) * 1000, score, "AXStaticText")
+
     still_s: float | None = None  # how long an unchanging screen is watched for the target (None: the usual)
 
     async def _ax(self, *, fresh: bool = False, max_age: float = 0.0) -> list[dict] | None:
@@ -516,6 +549,7 @@ class Resolver:
         still_since, last_sig = t0, None
         frame = self.frame()
         ax_pass = 0
+        prefetch: asyncio.Future | None = None
         while self.ax_query is not None:
             if self._aborting():
                 return None
@@ -556,7 +590,12 @@ class Resolver:
             if m:
                 c, s = m
                 self.stats["ax"] += 1
+                if prefetch is not None:
+                    prefetch.cancel()
                 return self._found(c, "ax", t0, s, target, cands)
+            if prefetch is None and strict and self.seen_text is not None and words(target):
+                # Not listed at first look: the words drawn on screen are read meanwhile (their own process)
+                prefetch = asyncio.ensure_future(self.seen_text())
             now = time.perf_counter()
             sig = len(cands), tuple(sorted(str(c.get("title") or "") for c in cands))
             if sig != last_sig:
@@ -572,6 +611,9 @@ class Resolver:
             await asyncio.sleep(self.ax_find_poll_s)
         if strict and cands and len(exact_matches(target, cands)) > 1:
             return None  # several have that very name: the caller says which there are, no model guesses
+        drawn = await self._drawn(target, cands or [], t0, prefetch)  # on this PC, a fraction of a second; only its very words
+        if drawn is not None:
+            return drawn
         unlisted = strict and bool(cands) and self.grounder is not None and not any(
             set(words(target)) <= set(words(str(c.get("title") or c.get("label") or ""))) for c in cands) and len(words(target)) >= 2
         if strict and cands and len(cands) >= READABLE_ITEMS and not ICON_HINT.search(target) and not unlisted:

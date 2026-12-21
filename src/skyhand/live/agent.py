@@ -178,6 +178,7 @@ class LiveMetrics:
 FINISH_THRESHOLD = 0.7
 CHANGE_WAIT_S = 0.12
 WAIT_LINE = re.compile(r"\s*wait\b\s*(\d+)?", re.I)
+DRAWN_REACT_S = 1.2  # after a click on drawn words, how long the drawing is watched for a change
 NEW_WAIT_S, LOADING_WAIT_S = 1.2, 6.0  # for something new; while the screen itself says it is loading
 LOADING = re.compile(r"\b(loading|please wait|fetching|verifying|searching|caricamento|chargement|cargando|carregando|"
                      r"wird geladen|laden)\b", re.I)
@@ -2901,6 +2902,9 @@ class LiveAgent:
         readable = before is not None and after is not None and not simulated
         if typed_ok and res.get("ok") and changed.startswith("Nothing"):
             changed = "The typed text now shows on screen."
+        note, self._drawn_note = getattr(self, "_drawn_note", ""), ""
+        if note and (not changed or changed.startswith("Nothing")):
+            changed = note  # a click on drawn words: Windows' list can't see the change, the drawing shows it
         if self._rewrote:
             changed, self._rewrote = f"{changed} {self._rewrote}.".strip(), ""
         if changed:
@@ -3057,6 +3061,8 @@ class LiveAgent:
             return ""
         perf = getattr(self, "perf", None)
         wait_s = float(wait_s if wait_s is not None else getattr(perf, "change_wait_s", CHANGE_WAIT_S))
+        if getattr(self, "_drawn_note", ""):
+            wait_s = 0.0  # the drawing already showed the click worked: Windows' list won't show more
         poll = float(getattr(perf, "change_poll_s", 0.025))
         # Fresh reads are essential: the host's frame-mark cache can otherwise show the pre-action
         # tree for up to ~0.65 s, hiding a real change and inviting a duplicate click.
@@ -3733,6 +3739,8 @@ class LiveAgent:
             return ""
         perf = getattr(self, "perf", None)
         via = (found.via or "").lower()
+        if via == "seen":
+            return await self._drawn_reacted(found)
         if via == "ax" or via.startswith("ax"):
             wait_s = float(getattr(perf, "verify_ax_click_s", 0.0))
         elif "grounder" in via:
@@ -3782,6 +3790,27 @@ class LiveAgent:
             return (f"click missed {found.label!r}: a window or notice is in front of the page and takes the clicks. Deal with it "
                     f"first (its buttons: {names}).{out} Then click {found.label!r} again.")
         return (f"click missed {found.label!r}: read() and try click @\"…\" with the exact on-screen name.")
+
+    async def _drawn_reacted(self, found) -> str:
+        """After a click on drawn words (nothing listed there): it worked if the words drawn in the window changed;
+        Windows' list can't tell, as nothing in it changes."""
+        seen = getattr(self.resolver, "seen_text", None)
+        was = getattr(self.resolver, "last_seen", None)
+        if seen is None or was is None:
+            return ""
+        texts = lambda rows: sorted(r["text"] for r in rows or [])  # noqa: E731
+        end = time.monotonic() + DRAWN_REACT_S
+        while time.monotonic() < end:
+            await asyncio.sleep(0.15)
+            now = await seen(fresh=True)
+            if now and texts(now) != texts(was):
+                new = [t for t in texts(now) if t not in texts(was)][:6]
+                gone = [t for t in texts(was) if t not in texts(now)][:6]
+                self._drawn_note = ("The window's drawing changed" + (f": it now shows {', '.join(map(repr, new))}" if new else "")
+                                    + (f" (no longer {', '.join(map(repr, gone))})" if gone else "") + ".")
+                return ""
+        return (f"clicked the drawn words {found.label!r}, and nothing drawn in the window changed: if they are a "
+                "button it may need a moment, or a click a little to their side; otherwise they are only a label.")
 
     async def _click_its_label(self, found, before) -> bool:
         """A round or square choice that is hidden behind its own label (many pages draw their own): the label takes

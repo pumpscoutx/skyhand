@@ -29,6 +29,23 @@ AX_ROLES = {
     "tabitem": "AXTab", "menuitem": "AXMenuItem", "listitem": "AXCell", "dataitem": "AXCell", "treeitem": "AXRow",
     "headeritem": "AXCell", "text": "AXStaticText", "image": "AXImage", "slider": "AXSlider",
 }
+SAYS_LITTLE = 6  # fewer named things than this in the window in front: it draws its own screen
+
+
+def says_little(els) -> bool:
+    """The app in front lists next to nothing about its screen (a game, a drawn app, a remote desktop): fewer named
+    things than SAYS_LITTLE below its title bar."""
+    from ..act import ocr_win
+
+    win = ocr_win.front_window()
+    if win is None or win[2] < 300 or win[3] < 200:
+        return False
+    x, y, w, h = win
+    named = [e for e in els or () if e.name.strip() and e.role not in ("document", "window", "titlebar", "pane")
+             and x <= e.x + e.w / 2 <= x + w and y + 48 <= e.y + e.h / 2 <= y + h]
+    return len(named) < SAYS_LITTLE
+
+
 ELEMENTS_FRESH_S = 0.65  # default; WindowsLiveHost uses cfg.live_elements_cache_s when set
 
 
@@ -64,6 +81,8 @@ class WindowsLiveHost:
         # hands a fresh page to Windows only after seconds. None when no extension answers: Windows' list stands.
         self.page_reader = read_page
         self.page_stats = {"used": 0, "none": 0, "ms": 0.0}
+        self.read_seen = sys.platform == "win32"  # the words drawn on screen, read on this PC (act/ocr_win.py)
+        self._seen: tuple | None = None
 
     # ------------------------------------------------------------ lifecycle
     async def open(self) -> "WindowsLiveHost":
@@ -310,6 +329,12 @@ class WindowsLiveHost:
                 await asyncio.sleep(0.1)
         if page is not None:
             els = self._with_page(els, await page)
+        if self.read_seen and says_little(els):
+            # An app that draws its own screen lists next to nothing: the words it shows, as Windows reads them
+            seen = await self._seen_phrases()
+            if seen:
+                els = list(els) + [uia_win.Element("text", p["text"], "", p["x"], p["y"], p["w"], p["h"], True, False)
+                                   for p in seen]
         d = frame.display
         rows = uia_win.table_payload(els, frame.seq, frame.width, frame.height, (d.x, d.y),
                                      (d.width_pt, d.height_pt), "live")["elements"]
@@ -320,6 +345,42 @@ class WindowsLiveHost:
         rows = enrich_candidates(rows)
         self._elements, self._read_done_t = (t0, mark, rows), time.monotonic()
         return rows
+
+    async def _seen_phrases(self, fresh: bool = False) -> list[dict] | None:
+        """The phrases drawn in the window in front (Windows' text recognition), in screen pixels; kept for the
+        same screen."""
+        from ..act import ocr_win
+
+        frame = self.ring.newest()
+        key = frame.seq if frame is not None else None
+        kept = self._seen
+        if not fresh and kept is not None and kept[0] == key and key is not None and time.monotonic() - kept[1] < 1.0:
+            return kept[2]
+        try:
+            got = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(None, ocr_win.read_window), 3.0)
+        except Exception:
+            got = None
+        self._seen = (key, time.monotonic(), got)
+        return got
+
+    async def seen_text(self, fresh: bool = False) -> list[dict]:
+        """The phrases drawn in the window in front, in frame pixels like the element list: for the resolver, when
+        what is named isn't listed (drawn on a canvas, in a picture, by an app that lists nothing)."""
+        if sys.platform != "win32" or not self.live or not self.read_seen:
+            return []
+        seen = await self._seen_phrases(fresh)
+        frame = self.ring.newest()
+        if not seen or frame is None or frame.display is None:
+            return []
+        d = frame.display
+        sx, sy = frame.width / d.width_pt, frame.height / d.height_pt
+
+        def box(b):
+            return {"x": round((b["x"] - d.x) * sx), "y": round((b["y"] - d.y) * sy), "w": max(1, round(b["w"] * sx)),
+                    "h": max(1, round(b["h"] * sy))}
+
+        return [{**box(p), "text": p["text"], "words": [(t, *box({"x": x, "y": y, "w": w, "h": h}).values())
+                                                        for t, x, y, w, h in p["words"]]} for p in seen]
 
     async def _page(self):
         """(viewport, the page's own list) when a browser is in front and its extension answers, else None."""
@@ -534,6 +595,7 @@ async def open_live(cfg, emit=None, live: bool = True, provider: str | None = No
             perf=perf,
         )
         host.agent = agent
+        agent.resolver.seen_text = host.seen_text
         if connect:
             await agent.start()
     except BaseException:

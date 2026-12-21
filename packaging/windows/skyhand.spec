@@ -12,7 +12,7 @@ datas = [(str(SRC / "skyhand" / "desktop" / "web"), "skyhand/desktop/web"),
          (str(ROOT / "extension"), "extension")]  # Settings -> Browser extension sets it up from here
 datas += collect_data_files("sounddevice") + collect_data_files("_sounddevice_data")
 binaries = collect_dynamic_libs("sherpa_onnx")
-hidden = collect_submodules("skyhand") + ["sherpa_onnx", "sounddevice", "PIL.Image", "mss.windows"]
+hidden = collect_submodules("skyhand") + ["sherpa_onnx", "sounddevice", "PIL.Image", "PIL.BmpImagePlugin", "mss.windows"]
 
 common = dict(pathex=[str(SRC)], binaries=binaries, datas=datas, hiddenimports=hidden,
               excludes=["tkinter", "pytest", "IPython", "matplotlib"])
