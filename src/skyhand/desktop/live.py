@@ -339,7 +339,7 @@ class WindowsLiveHost:
             return None
 
     def _with_page(self, els, page):
-        from ..live.page_items import merged, to_elements
+        from ..live.page_items import frames, merged, to_elements
 
         if not page:
             self.page_stats["none"] += 1
@@ -356,7 +356,7 @@ class WindowsLiveHost:
         self.page_stats["used"] += 1
         self.page_stats["items"], self.page_stats["full"] = len(got.get("items") or []), got.get("full")
         self._page_items = (time.monotonic(), viewport, items)
-        return merged(els, items, viewport)
+        return merged(els, items, viewport, frames(got, viewport))
 
     def _same_screen(self) -> bool:
         """Has nothing on screen changed, to the pixel, since the last list was read? Then reading it again gives the

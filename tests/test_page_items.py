@@ -57,3 +57,39 @@ def test_the_server_asks_the_extension_and_gets_the_page():
 
     assert asyncio.run(main()) == {"items": [], "title": "t"}
     assert asyncio.run(ext.read_page(0.1)) is None  # nobody connected
+
+
+def test_windows_list_stands_inside_frames_the_page_cant_read():
+    from skyhand.live.page_items import frames
+
+    page = dict(PAGE, items=PAGE["items"] + [{"role": "frame", "x": 600, "y": 300, "w": 200, "h": 100}])
+    vp = (0, 100, 2000, 1000)
+    holes = frames(page, vp)
+    assert holes == [(1200, 700, 400, 200)]
+    win = [Element("button", "Accept all", "", 1300, 750, 80, 30, True, True),
+           Element("button", "Old page copy", "", 210, 210, 20, 20, True, True)]
+    names = [e.name for e in merged(win, to_elements(page, vp), vp, holes)]
+    assert "Accept all" in names and "Old page copy" not in names
+    assert "" not in [e.name for e in to_elements(page, vp) if e.role == "frame"]  # frames aren't elements
+
+
+def test_a_silent_extension_is_left_alone_for_a_moment():
+    from skyhand.server import extension as ext
+
+    class Link:
+        calls = 0
+
+        async def ask_page(self, timeout):
+            Link.calls += 1
+            return None
+
+    async def main():
+        link = Link()
+        link.loop = asyncio.get_running_loop()
+        ext._links.append(link)
+        try:
+            return await ext.read_page(0.1), await ext.read_page(0.1)
+        finally:
+            ext._links.remove(link)
+
+    assert asyncio.run(main()) == (None, None) and Link.calls == 1

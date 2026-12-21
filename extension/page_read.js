@@ -16,6 +16,9 @@ export function readPage() {
     heading: "heading", dialog: "dialog", alertdialog: "dialog" };
   const INPUT_ROLE = { checkbox: "checkbox", radio: "radiobutton", button: "button", submit: "button", reset: "button",
     image: "button", range: "slider", number: "spinner", file: "button", color: "button" };
+  // Up one step in the page as drawn: through a web component's shadow root to the element holding it.
+  const up = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
+  const within = (a, b) => { for (let n = b; n; n = up(n)) if (n === a) return true; return false; };
   const clean = (s) => String(s || "").replace(/\s+/g, " ").trim();
   const byId = (ids) => clean(ids.split(/\s+/).map((i) => (document.getElementById(i) || {}).textContent || "").join(" "));
 
@@ -77,7 +80,7 @@ export function readPage() {
         || el.hasAttribute("@click") || el.hasAttribute("v-on:click")) return true;
     if (el.tabIndex >= 0 && el.hasAttribute("tabindex")) return true;
     if (cs.cursor === "pointer") {
-      const p = el.parentElement;
+      const p = up(el);
       return !p || getComputedStyle(p).cursor !== "pointer";
     }
     return false;
@@ -89,7 +92,7 @@ export function readPage() {
   function clipOf(el) {
     if (!el || el === document.body || el === document.documentElement) return [0, 0, vw, vh];
     if (clipCache.has(el)) return clipCache.get(el);
-    let c = clipOf(el.parentElement);
+    let c = clipOf(up(el));
     const cs = getComputedStyle(el);
     if (cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.clipPath !== "none" || cs.contain.includes("paint")) {
       const r = el.getBoundingClientRect();
@@ -99,7 +102,7 @@ export function readPage() {
     return c;
   }
   function shownPart(el, r) {
-    const c = clipOf(el.parentElement);
+    const c = clipOf(up(el));
     const x0 = Math.max(r.left, c[0]), y0 = Math.max(r.top, c[1]), x1 = Math.min(r.right, c[2]), y1 = Math.min(r.bottom, c[3]);
     if (x1 - x0 < 1 || y1 - y0 < 1 || (x1 - x0) * (y1 - y0) < 0.5 * r.width * r.height) return null;
     return { left: x0, top: y0, right: x1, bottom: y1, width: x1 - x0, height: y1 - y0 };
@@ -114,14 +117,27 @@ export function readPage() {
 
   function onTopAt(el, px, py) {
     const x = Math.min(Math.max(px, 0), vw - 1), y = Math.min(Math.max(py, 0), vh - 1);
-    const hit = document.elementFromPoint(x, y);
+    let hit = document.elementFromPoint(x, y);
+    while (hit && hit.shadowRoot) {  // into web components, to what is really there
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
     if (!hit) return false;
-    if (hit === el || el.contains(hit) || hit.contains(el)) return true;
+    if (hit === el || within(el, hit) || within(hit, el)) return true;
     // A label or decoration drawn over its own control (a field's floating label): the same small group, and
     // nothing that is itself a control.
     if (!hit.matches(CONTROLS)) {
-      let a = el.parentElement;
-      for (let i = 0; a && i < 3; i++, a = a.parentElement) if (a.contains(hit)) return true;
+      const own = el.getBoundingClientRect(), size = Math.max(own.width * own.height, 1);
+      let a = up(el);
+      for (let i = 0; a && i < 3; i++, a = up(a)) {
+        if (a === document.body || a === document.documentElement) break;
+        const ar = a.getBoundingClientRect();
+        // (a field's own small wrapper around it, not the page around it)
+        if (ar.width * ar.height > 4 * size || ar.left > own.left + 1 || ar.top > own.top + 1 || ar.right < own.right - 1
+            || ar.bottom < own.bottom - 1) break;
+        if (within(a, hit)) return true;
+      }
     }
     const lab = hit.closest && hit.closest("label");
     return !!(lab && el.labels && [...el.labels].includes(lab));
@@ -133,45 +149,90 @@ export function readPage() {
     return clean(t);
   }
 
+  let active = document.activeElement;
+  while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+  const SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|META|LINK|HEAD)$/;
   const taken = new Map();  // control listed -> its item: words inside it are its name
-  const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT);
-  for (let el = walker.currentNode; el && items.length < MAX; el = walker.nextNode()) {
-    if (!(el instanceof Element)) continue;
-    const box = el.getBoundingClientRect();
-    if (box.width < 2 || box.height < 2 || box.bottom <= 0 || box.right <= 0 || box.top >= vh || box.left >= vw) continue;
-    const r = shownPart(el, box);
-    if (!r) continue;
-    if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) continue;
-    let inside = false, outer = null;
-    for (let p = el.parentElement; p; p = p.parentElement) if (taken.has(p)) { inside = true; outer = taken.get(p); break; }
-    let role = roleOf(el);
+
+  function add(el, role, name, r, extra) {
+    let outer = null;
+    for (let p = up(el); p; p = up(p)) if (taken.has(p)) { outer = taken.get(p); break; }
+    const item = Object.assign({ role, name, value: valueOf(el, role), x: r.left, y: r.top, w: r.width, h: r.height,
+      enabled: !(el.disabled || el.getAttribute("aria-disabled") === "true"), top: true, clickable: true }, extra);
+    if (active === el) item.focused = true;
+    // The same control twice (a cell and the button in it): the inner one, which takes the click, stands.
+    if (outer && outer.name === name) outer.drop = true;
+    items.push(item);
+    if (!/textfield|combobox|list/.test(role)) taken.set(el, item);
+  }
+
+  // A checkbox drawn by its label, the real box hidden: the label is the control.
+  function hiddenToggle(label) {
+    const c = label.control;
+    if (!c || !/^(checkbox|radio)$/.test(c.type)) return null;
+    const cr = c.getBoundingClientRect(), ccs = getComputedStyle(c);
+    return (Number(ccs.opacity) === 0 || cr.width < 4 || cr.height < 4 || ccs.visibility === "hidden" || ccs.display === "none") ? c : null;
+  }
+
+  // One element; false when nothing inside it can show.
+  function visit(el) {
+    if (SKIP.test(el.tagName)) return false;
     const cs = getComputedStyle(el);
-    if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) continue;
-    if (!role && !inside && pressable(el, cs) && el.tagName !== "BODY" && el.tagName !== "HTML") role = "button";
+    if (cs.display === "none" || cs.contentVisibility === "hidden") return false;
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2 || box.bottom <= 0 || box.right <= 0 || box.top >= vh || box.left >= vw) return true;
+    const r = shownPart(el, box);
+    if (!r || r.width < 2 || r.height < 2) return true;
+    if (el.tagName === "IFRAME" || el.tagName === "FRAME" || el.tagName === "EMBED" || el.tagName === "OBJECT") {
+      // Another page inside this one (often a consent banner): Windows' list stands for its area.
+      if (onTop(el, r)) items.push({ role: "frame", name: "", value: "", x: r.left, y: r.top, w: r.width, h: r.height, top: true });
+      return false;
+    }
+    let inside = false;
+    for (let p = up(el); p; p = up(p)) if (taken.has(p)) { inside = true; break; }
+    if (cs.visibility === "hidden" || Number(cs.opacity) === 0) return true;
+    if (el.tagName === "LABEL" && !inside) {
+      const c = hiddenToggle(el);
+      if (c) {
+        if (onTop(el, r)) {
+          add(c, c.type === "radio" ? "radiobutton" : "checkbox", nameOf(el, "button"), r, { checked: String(c.checked),
+            enabled: !c.disabled });
+          taken.set(el, items[items.length - 1]);
+        } else taken.set(el, {});  // (covered: nor its words)
+        return true;
+      }
+    }
+    let role = roleOf(el);
+    if (!role && !inside && pressable(el, cs)) role = "button";
     if (role && role !== "heading" && role !== "dialog" && role !== "image") {
-      if (inside && !/textfield|combobox|dropdown|slider|spinner|checkbox|radiobutton|link|button|menuitem|listitem|dataitem|tabitem/.test(role)) continue;
-      const name = nameOf(el, role);
-      const item = { role, name, value: valueOf(el, role), x: r.left, y: r.top, w: r.width, h: r.height,
-        enabled: !(el.disabled || el.getAttribute("aria-disabled") === "true"), top: onTop(el, r), clickable: true };
+      if (inside && !/textfield|combobox|dropdown|slider|spinner|checkbox|radiobutton|link|button|menuitem|listitem|dataitem|tabitem/.test(role)) return true;
+      if (!onTop(el, r)) return true;  // covered where it would be clicked (behind a pop-up): not there for the user
+      const extra = {};
       const checked = el.getAttribute("aria-checked") || el.getAttribute("aria-pressed") || el.getAttribute("aria-selected")
         || (el.type === "checkbox" || el.type === "radio" ? String(el.checked) : null);
-      if (checked) item.checked = checked;
-      if (el.hasAttribute("aria-expanded")) item.expanded = el.getAttribute("aria-expanded");
-      if (document.activeElement === el) item.focused = true;
-      if (!item.top) continue;  // covered where it would be clicked (behind a pop-up): not there for the user
-      // The same control twice (a cell and the button in it): the inner one, which takes the click, stands.
-      if (outer && outer.name === name) outer.drop = true;
-      items.push(item);
-      if (!/textfield|combobox|list/.test(role)) taken.set(el, item);
-      continue;
+      if (checked) extra.checked = checked;
+      if (el.hasAttribute("aria-expanded")) extra.expanded = el.getAttribute("aria-expanded");
+      add(el, role, nameOf(el, role), r, extra);
+      return true;
     }
-    if (inside) continue;
+    if (inside) return true;
     const text = role === "dialog" ? "" : role === "image" ? nameOf(el, role) : ownText(el);
     if (text && texts++ < MAX_TEXT) items.push({ role: role === "heading" ? "text" : role || "text", name: text.slice(0, 300), value: "",
       x: r.left, y: r.top, w: r.width, h: r.height, enabled: true, top: true, clickable: false });
     if (role === "dialog") items.push({ role: "dialog", name: clean("dialog " + (el.getAttribute("aria-label") || "")).slice(0, 120), value: "", x: r.left, y: r.top,
       w: r.width, h: r.height, enabled: true, top: true, clickable: false });
+    return true;
   }
+
+  function walk(root) {
+    for (const el of root.children) {
+      if (items.length >= MAX) return;
+      if (!visit(el)) continue;
+      if (el.shadowRoot) walk(el.shadowRoot);  // a web component's own parts
+      walk(el);
+    }
+  }
+  walk(document.body || document.documentElement);
   for (let i = items.length - 1; i >= 0; i--) if (items[i].drop) items.splice(i, 1);
   return { title: document.title, url: location.href, vw, vh, dpr: devicePixelRatio, items, full: items.length < MAX };
 }

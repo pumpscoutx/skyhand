@@ -205,14 +205,21 @@ async def read_page(timeout: float = 0.6) -> dict | None:
     """The page in the front tab, as the page itself lists it (extension/page_read.js), or None: no extension
     connected, no answer in time, or a tab it may not read. Callable from any thread's loop."""
     for link in reversed(_links):
+        if time.monotonic() < getattr(link, "page_quiet_until", 0.0):
+            continue  # it didn't answer a moment ago: don't make every read wait for it
         try:
             fut = asyncio.run_coroutine_threadsafe(link.ask_page(timeout), link.loop)
             got = await asyncio.wait_for(asyncio.wrap_future(fut), timeout + 0.1)
         except Exception:
-            continue
+            got = None
         if isinstance(got, dict) and isinstance(got.get("items"), list):
             return got
+        if got is None:
+            link.page_quiet_until = time.monotonic() + PAGE_QUIET_S
     return None
+
+
+PAGE_QUIET_S = 5.0
 
 
 class ExtensionLink:
@@ -323,7 +330,7 @@ class ExtensionLink:
         elif kind == "page.result":
             fut = self._pages.get(int(msg["id"]))
             if fut is not None and not fut.done():
-                fut.set_result(msg.get("result") if not msg.get("error") else None)
+                fut.set_result(msg.get("result") if not msg.get("error") else {"error": str(msg["error"])[:200]})
         elif kind == "cdp.result":
             self.relay.resolve(int(msg["id"]), msg.get("result"), msg.get("error"))
         elif kind == "cdp.event":

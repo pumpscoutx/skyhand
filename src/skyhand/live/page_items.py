@@ -59,14 +59,32 @@ def to_elements(page: dict, viewport: tuple[int, int, int, int]) -> list[Element
     return out
 
 
-def merged(windows: list[Element], page: list[Element], viewport: tuple[int, int, int, int]) -> list[Element]:
-    """Windows' list for what is outside the page (the browser's own bar), the page's list inside it; the page's
-    whole area (document) is kept, since other checks go by it."""
-    vx, vy, vw, vh = viewport
+def frames(page: dict, viewport: tuple[int, int, int, int]) -> list[tuple[int, int, int, int]]:
+    """Other pages shown inside this one (embedded frames, often a consent banner), on screen: the page can't read
+    into them, so Windows' list stands there."""
+    vx, vy, vw_px, vh_px = viewport
+    vw, vh = float(page.get("vw") or 0), float(page.get("vh") or 0)
+    if vw <= 0 or vh <= 0:
+        return []
+    sx, sy = vw_px / vw, vh_px / vh
+    out = []
+    for it in page.get("items") or []:
+        if it.get("role") == "frame":
+            try:
+                out.append((round(vx + float(it["x"]) * sx), round(vy + float(it["y"]) * sy), round(float(it["w"]) * sx),
+                            round(float(it["h"]) * sy)))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
 
-    def inside(e):
+
+def merged(windows: list[Element], page: list[Element], viewport: tuple[int, int, int, int],
+           holes: list[tuple[int, int, int, int]] = ()) -> list[Element]:
+    """Windows' list for what is outside the page (the browser's own bar) and inside its embedded frames (holes),
+    the page's own list for the rest; the page's whole area (document) is kept, since other checks go by it."""
+    def within(e, box):
         cx, cy = e.x + e.w / 2, e.y + e.h / 2
-        return vx <= cx <= vx + vw and vy <= cy <= vy + vh
+        return box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]
 
-    keep = [e for e in windows if not inside(e) or e.role == "document"]
+    keep = [e for e in windows if e.role == "document" or not within(e, viewport) or any(within(e, h) for h in holes)]
     return keep + page

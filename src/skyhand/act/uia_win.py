@@ -986,6 +986,17 @@ def page_viewport() -> tuple[str, tuple[int, int, int, int]] | None:
     """The window in front, when it is a Chromium browser: its title and the area its page is drawn in (screen
     pixels), from the page's own child window."""
     user32 = ctypes.windll.user32
+    user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+    was = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # real pixels, as UI Automation gives them
+    try:
+        return _page_viewport(user32)
+    finally:
+        if was:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(was))
+
+
+def _page_viewport(user32) -> tuple[str, tuple[int, int, int, int]] | None:
     front = user32.GetForegroundWindow()
     cls = ctypes.create_unicode_buffer(64)
     user32.GetClassNameW(front, cls, 64)
