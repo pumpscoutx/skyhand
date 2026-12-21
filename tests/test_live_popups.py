@@ -63,3 +63,25 @@ def test_a_popups_close_is_not_the_windows():
     a.resolver.find = find
     line, why = asyncio.run(a._resolve_line('click @"Close"'))
     assert line == "click 630 510", why
+
+
+def test_a_target_further_down_is_scrolled_to_before_the_click():
+    import types
+
+    els = [b("A long headline about the news of the day", x=400, y=870, role="AXLink", w=200)]
+    a, _ = session("open the top story", els, els, Judge())
+    a.s.ring = types.SimpleNamespace(newest=lambda: types.SimpleNamespace(width=1280, height=720, display=None))
+    spots = iter([(500, 880), (500, 300)])
+
+    async def find(desc, wait_s=1.5, strict=False):
+        from skyhand.live.resolve import Found
+
+        x, y = next(spots)
+        return Found(x, y, f"AXLink {desc!r}", "ax", 1.0, 1.2, role="AXLink", box=(x - 100, y - 10, 200, 20))
+
+    async def reveal(name):
+        return name
+    a.resolver.find = find
+    a.s.reveal = reveal
+    line, why = asyncio.run(a._resolve_line('click @"A long headline about the news of the day"'))
+    assert line == "click 500 300", why

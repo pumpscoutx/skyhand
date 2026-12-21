@@ -1321,6 +1321,15 @@ class LiveAgent:
                     if there:
                         msg += f". What can be clicked now: {there}"
                     return None, msg
+                frame_v = self.s.ring.newest()
+                if f is not None and frame_v is not None and not (0 <= f.x < frame_v.width and 0 <= f.y < frame_v.height):
+                    # Found, but further down (or up) the page than the screen shows: scrolled to, then found again
+                    if await self._reveal(desc):
+                        again = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
+                        f = again or f
+                    if not (0 <= f.x < frame_v.width and 0 <= f.y < frame_v.height):
+                        return None, (f"{desc!r} is outside the screen (at {f.x},{f.y}): scroll @\"the page\" toward it "
+                                      "first, then click it")
                 if strict and f is not None:  # the window's own "Close" when the page has one of that name too
                     from .click_guard import ASKS_TO_CLOSE, closes_the_window, element_at_point
                     from .popups import meant
