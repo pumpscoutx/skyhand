@@ -51,6 +51,10 @@ P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE
 # Chromium's <select> (Chrome, Edge, Electron) says only that it has no editable text.
 P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK = 30046, 30040, 30024
 P_HELP, P_DESCRIPTION = 30013, 30159  # what a field without a name says about itself
+# What a control can do: press (invoke), expand, select, toggle. A web page's <div onclick> says so here
+# even though it is only a "group" (Chrome marks elements with click handlers as invokable).
+P_CAN_DO = (30031, 30028, 30036, 30041)
+GROUPS = {50026, 50025}  # group, custom: kept only when they can be pressed
 WAKE_AGAIN_S = 0.5
 FIELDS = {50003, 50004}  # combo box, edit
 TREESCOPE_DESCENDANTS = 4
@@ -618,7 +622,7 @@ class _Reader:
                 _call(uia, UIA_CONTROL_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
             for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE,
-                        P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS, P_HELP, P_DESCRIPTION):
+                        P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS, P_HELP, P_DESCRIPTION, *P_CAN_DO):
                 _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
             # one cross-process call for the whole tree, properties included
             if _call(root, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
@@ -646,6 +650,7 @@ class _Reader:
                 _release(o)
         if cls.value.startswith("Chrome_WidgetWin"):
             (self._answered.add if page_has_content(out) else self._answered.discard)(hwnd)
+        out = name_click_boxes(out)
         name_fields(out)
         name_cells(out)
         name_buttons(out)
@@ -678,7 +683,15 @@ class _Reader:
 
     def _element(self, el) -> Element | None:
         ctype = self._int(el, EL_CACHED_CONTROL_TYPE)
-        if ctype in SKIP_ROLES or self._int(el, EL_CACHED_IS_OFFSCREEN):
+        if self._int(el, EL_CACHED_IS_OFFSCREEN):
+            return None
+        if ctype in GROUPS and any(self._flag(el, p) for p in P_CAN_DO):
+            r = wintypes.RECT()
+            _call(el, EL_CACHED_RECT, ctypes.byref(r), argtypes=(ctypes.POINTER(wintypes.RECT),))
+            name = " ".join(self._bstr(el, EL_CACHED_NAME).split())
+            return Element(CLICK_BOX, name[:200], "", r.left, r.top, r.right - r.left, r.bottom - r.top,
+                           bool(self._int(el, EL_CACHED_IS_ENABLED)), True)
+        if ctype in SKIP_ROLES:
             return None
         r = wintypes.RECT()
         _call(el, EL_CACHED_RECT, ctypes.byref(r), argtypes=(ctypes.POINTER(wintypes.RECT),))
@@ -705,6 +718,46 @@ class _Reader:
         return Element(role, name[:200], value[:200], r.left, r.top, w, h,
                        bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE,
                        self._flag(el, P_HAS_KEYBOARD_FOCUS))
+
+
+CLICK_BOX = "clickbox"  # a pressable group, until name_click_boxes decides what it is
+
+
+def name_click_boxes(els: list[Element]) -> list[Element]:
+    """A pressable box with no control inside and one to three short texts (a calendar day, a card, a menu
+    entry built from a <div>) becomes a button named by its texts, at the box; the texts it replaces go.
+    Boxes holding more, or covering much of the window (a page-wide listener), are left out."""
+    boxes = [e for e in els if e.role == CLICK_BOX]
+    if not boxes:
+        return els
+    rest = [e for e in els if e.role != CLICK_BOX]
+    if rest:
+        span = (max(e.x + e.w for e in rest) - min(e.x for e in rest)) * (max(e.y + e.h for e in rest) - min(e.y for e in rest))
+    else:
+        span = 0
+    gone: set[int] = set()
+    made: list[Element] = []
+
+    def inside(e, b):
+        cx, cy = e.x + e.w / 2, e.y + e.h / 2
+        return b.x <= cx <= b.x + b.w and b.y <= cy <= b.y + b.h and e.w * e.h <= b.w * b.h
+
+    for b in sorted(boxes, key=lambda b: b.w * b.h):  # smallest first: a day before the calendar around it
+        if b.w <= 1 or b.h <= 1 or b.h > 240 or (span and b.w * b.h > 0.15 * span):
+            continue
+        if any(inside(m, b) for m in made):
+            continue  # it holds boxes already named (a calendar around its days): not one target
+        held = [e for e in rest if id(e) not in gone and inside(e, b)]
+        if any(e.actionable and e.role != "listitem" for e in held):
+            continue  # a wrapper around real controls: they are the targets
+        texts = [e for e in held if e.role == "text" and e.name]
+        pics = [e for e in held if e.role == "image" and e.name]
+        name = b.name or " ".join(e.name for e in texts) or " ".join(e.name for e in pics)
+        if not name or len(texts) > 3 or len(name) > 120:
+            continue
+        made.append(Element("button", name[:200], "", b.x, b.y, b.w, b.h, b.enabled, True))
+        gone |= {id(e) for e in texts + pics}
+    return [e for e in rest if id(e) not in gone] + made
 
 
 def page_has_content(els: list) -> bool:

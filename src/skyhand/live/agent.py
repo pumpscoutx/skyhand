@@ -897,6 +897,7 @@ class LiveAgent:
         self.seen_text = ""  # every text read() returned since begin()
         self.outcome: dict | None = None  # the last finish verdict
         self.acted: list[str] = []  # what act carried out since begin(), with results: evidence for finish
+        self.clicks: list[dict] = []  # each click: what was asked, what was chosen, and whether it took (for measuring)
         self._downloads_before: dict[str, set[str]] = {}
         self.driving = False  # Skyhand keeps the request going until finish confirms it (see _drive)
         self.drive_steps = 0
@@ -2704,6 +2705,10 @@ class LiveAgent:
                     self._mine.add(_site(_address(await self._snapshot(fresh=True) or set())))
                 status = out[-1] if out else "no result"
                 status_ok = not failed(status)
+                if click_found is not None:
+                    self.clicks.append({"asked": line.strip()[:120], "chose": click_found.label[:120],
+                                        "role": click_found.role, "via": click_found.via, "sent": status_ok,
+                                        "checked": deep_verify, "miss": ""})
                 if verb == "drag" and status_ok and self._dragged and REF.search(line):
                     took = await self._drag_took()
                     if not took:  # it is still where it was, so once more does no harm
@@ -2740,6 +2745,8 @@ class LiveAgent:
                         return {"ok": False, "done": done, "error": f"the others moved, but these are still there: {left}"}
                 if verb == "click" and click_found is not None and status_ok and deep_verify and click_found.role != "square":
                     miss = await self._verify_click(click_found, click_before if click_before is not None else before)
+                    if self.clicks:
+                        self.clicks[-1]["miss"] = miss[:160]
                     if miss:
                         # Retry only a harmless, non-submitting click, and only that click (never
                         # the whole batch: it may already have typed or submitted something).
@@ -3779,6 +3786,7 @@ class LiveAgent:
         self.seen_text = ""
         self.outcome = None
         self.acted = []
+        self.clicks = []
         self._focus_field = None
         self._nav_hint = None
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
