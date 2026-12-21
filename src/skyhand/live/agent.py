@@ -3724,6 +3724,11 @@ class LiveAgent:
                   + "\n" + "\n".join(self.acted))
         missing = [v for v in values(answer + " " + summary) if not on_screen(v, request) and not on_screen(v, screen)]
         wrong = await self._facts_wrong()
+        from .facts import unfilled
+
+        empty = unfilled(request, self.seen_text, await self._read_elements(recent=True) or [])
+        if empty:  # asked to fill a form: a field the source has a value for is still empty
+            wrong = wrong + ["still empty: " + ", ".join(empty)]
         if wrong and not self._facts_blocked:  # (once: after that, it is told to the user instead)
             self._facts_blocked = True
             why = "the screen disagrees with the request: " + "; ".join(wrong)

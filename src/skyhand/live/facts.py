@@ -146,3 +146,45 @@ def leftovers(typed: list[str], elements: list[dict], request: str = "") -> list
                                f"Select all in it (ctrl+a) and type {t[:60]!r} again")
                     break
     return list(dict.fromkeys(out))
+
+
+ASKS_TO_FILL = re.compile(r"\b(fill|complete|enter|put)\b.{0,60}\b(form|fields?|details|info(?:rmation)?)\b", re.I | re.S)
+SOURCE_PAIR = re.compile(r"^[ \t]*([A-Za-z][A-Za-z /-]{1,30}?)[ \t]*:[ \t]*(\S[^\n]{0,120})$", re.M)
+# Words that name the same thing on a source and on a form.
+SAME = [{"phone", "mobile", "telephone", "tel", "cell"}, {"email", "e-mail", "mail"}, {"birth", "dob", "born", "birthday"},
+        {"address", "street"}, {"surname", "last", "family"}, {"zip", "postcode", "postal"}]
+LABEL_ROLES = {"AXStaticText", "text", "Text", "label", "AXLabel"}
+SKIP_WORDS = {"of", "the", "a", "your", "my", "number", "no", "name"}
+
+
+def _key(label: str) -> set:
+    out = set()
+    for w in re.findall(r"[a-z]+(?:-[a-z]+)?", label.lower()):
+        if w in SKIP_WORDS:
+            continue
+        out.add(next((min(f) for f in SAME if w in f), w))
+    return out
+
+
+def unfilled(request: str, source: str, elements: list[dict]) -> list[str]:
+    """Asked to fill a form from somewhere: each "Label: value" of the source whose field on screen is still empty.
+    Only where the label's words name a field clearly; a field the source has nothing for is never asked for."""
+    if not ASKS_TO_FILL.search(request or ""):
+        return []
+    from .click_guard import field_by_label
+
+    fields = [e for e in elements if e.get("role") in TEXT_FIELDS and e.get("w") and e.get("h")]
+    labels = [e for e in elements if e.get("role") in LABEL_ROLES and e.get("w") and e.get("h")]
+    out = []
+    for label, value in dict(SOURCE_PAIR.findall(source or "")).items():
+        want = _key(label)
+        if not want or value.strip().lower().startswith(("http", "www")):
+            continue
+        field = next((f for f in fields if want and want <= _key(str(f.get("title") or ""))), None)
+        if field is None:
+            near = [l for l in labels if want <= _key(str(l.get("title") or "")) and len(str(l.get("title") or "")) < 40]
+            shown = min(near, key=lambda l: len(_key(str(l.get("title") or "")))) if near else None  # the closest name
+            field = field_by_label(shown, fields) if shown else None
+        if field is not None and not str(field.get("value") or "").strip():
+            out.append(f"{label} (the source says {value.strip()[:40]!r})")
+    return out

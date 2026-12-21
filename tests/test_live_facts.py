@@ -82,3 +82,32 @@ def test_a_fields_hint_with_dots_is_not_a_menu_command():
     a, _ = session("write a note", [box], [box], Judge())
     line, why = asyncio.run(a._resolve_line('click @"Start typing your notes…"'))
     assert line is not None, why
+
+
+CV = "Name: Lena Varga\nPhone: 0712345678\nDate of birth: 14 March 1994\nAddress: 12 Garden Lane\nSkills: English"
+
+
+def lab(title, y):
+    return {"role": "AXStaticText", "title": title, "x": 10, "y": y, "w": 90, "h": 20}
+
+
+def box(value, y, title=""):
+    return {"role": "AXTextField", "title": title, "value": value, "x": 120, "y": y, "w": 200, "h": 20}
+
+
+def test_a_field_the_source_has_a_value_for_is_named_while_empty():
+    from skyhand.live.facts import unfilled
+
+    els = [lab("Mobile Number", 10), box("0712345678", 10), lab("Current Address", 50), box("", 50),
+           lab("Date of Birth", 90), box("14 Mar 1994", 90), lab("State", 130), box("", 130)]
+    left = unfilled("fill in the form with my details from the CV", CV, els)
+    assert left == ["Address (the source says '12 Garden Lane')"]   # State: the CV has none, so not asked
+    assert unfilled("read my CV", CV, els) == []                     # not asked to fill anything
+
+
+def test_finishing_waits_for_an_empty_field_once():
+    els = [lab("Address", 50), box("", 50)]
+    a, _ = session("fill in the form with my details from the CV", els, els, Judge())
+    a.seen_text = CV
+    r = asyncio.run(a.tool_finish(summary="Filled", answer="Filled the form"))
+    assert r["status"] == "not_done" and "Address" in r["why"]
