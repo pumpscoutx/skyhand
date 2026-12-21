@@ -1179,3 +1179,29 @@ def test_the_box_beside_a_label_takes_the_words():
     other = {"role": "AXTextField", "title": "Email", "x": 250, "y": 300, "w": 300, "h": 24}
     assert match_ax_strict("Mobile", [label, box, other], wants_field=True)[0] is box
     assert match_ax_strict("Mobile", [label, box, other])[0] is label
+
+
+def test_what_only_the_picture_shows_is_found_there():
+    from skyhand.live.resolve import Resolver
+
+    page = [item("AXButton", f"Tool {n}", y=20 * n) for n in range(10)] + [{"role": "document", "title": "Notes", "x": 0, "y": 300, "w": 900, "h": 500}]
+
+    class Eyes:
+        name = "eyes"
+
+        async def locate(self, target, frame, crop_bbox=None):
+            return (450, 600)
+
+    async def ax(*a, **k):
+        return page
+
+    r = Resolver(ax, Eyes(), lambda: object())
+    f = asyncio.run(r.find("Accept all and visit", wait_s=0.1, strict=True))
+    assert f is not None and (f.x, f.y) == (450, 600) and "+unlisted" in f.via
+    assert asyncio.run(r.find("Tool 3", wait_s=0.1, strict=True)).via == "ax"
+
+    class Wrong(Eyes):
+        async def locate(self, target, frame, crop_bbox=None):
+            return (20, 61)  # on a listed button with another name
+
+    assert asyncio.run(Resolver(ax, Wrong(), lambda: object()).find("Accept all and visit", wait_s=0.1, strict=True)) is None

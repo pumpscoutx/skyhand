@@ -411,7 +411,7 @@ def validate_resolved_click(
     if found.via.startswith("grounder"):
         if found.score < GROUNDER_MIN_SCORE:
             return "vision match was too weak; read() and use the exact accessibility name with @\"…\"."
-        if candidates and affirm_grounder_point(desc, found.x, found.y, candidates, request=request) is None:
+        if candidates and "+unlisted" not in found.via and affirm_grounder_point(desc, found.x, found.y, candidates, request=request) is None:
             return "vision pointed at the wrong control; read() and click @\"…\" using the on-screen name."
     elif found.score < CLICK_MIN_SCORE:
         return "match score too low — be more specific (near …, second …, exact label)."

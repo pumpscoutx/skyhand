@@ -48,6 +48,7 @@ INTERACTIVE = TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "
 RECENT_S = 0.3  # a list read this long ago, with no input since, still shows the screen
 CHOOSE_S = 1.5  # a model picking from the list takes a second, or too long
 LIKE_IT_STILL_S = 0.25
+UNSEEN_UNDER = {"document", "AXGroup", "AXWebArea", "AXScrollArea", "element", "AXStaticText", "AXImage"}
 READABLE_ITEMS = 8  # fewer names than this: the app says little about its screen, so its picture is searched
 
 
@@ -442,6 +443,26 @@ class Resolver:
             return None
         return usable[options.index(a.choice)] if a.choice in options else None
 
+    async def _seen_only(self, target: str, frame, cands: list[dict], t0: float) -> Found | None:
+        """Something the picture shows and the list of the screen doesn't (a consent notice inside a frame): found in
+        the picture, and taken only where the list has no control of its own at that point."""
+        from .click_guard import GROUNDER_MIN_SCORE, element_at_point
+
+        if frame is None:
+            return None
+        try:
+            r = await asyncio.wait_for(self.grounder.locate(target, frame), GROUNDER_TIMEOUT_S)
+        except Exception:
+            return None
+        if not r:
+            return None
+        x, y = int(r[0]), int(r[1])
+        under = element_at_point([c for c in cands if c.get("w", 0) and c.get("h", 0)], x, y)
+        if under is not None and under.get("role") not in UNSEEN_UNDER:
+            return None  # a listed control is there, and it isn't called that: the picture finder pointed wrongly
+        self.stats["grounder"] += 1
+        return Found(x, y, target, f"grounder:{self.grounder.name}+unlisted", (time.perf_counter() - t0) * 1000, GROUNDER_MIN_SCORE)
+
     still_s: float | None = None  # how long an unchanging screen is watched for the target (None: the usual)
 
     async def _ax(self, *, fresh: bool = False, max_age: float = 0.0) -> list[dict] | None:
@@ -522,8 +543,12 @@ class Resolver:
             await asyncio.sleep(self.ax_find_poll_s)
         if strict and cands and len(exact_matches(target, cands)) > 1:
             return None  # several have that very name: the caller says which there are, no model guesses
-        if strict and cands and len(cands) >= READABLE_ITEMS and not ICON_HINT.search(target):
+        unlisted = strict and bool(cands) and self.grounder is not None and not any(
+            set(words(target)) <= set(words(str(c.get("title") or c.get("label") or ""))) for c in cands) and len(words(target)) >= 2
+        if strict and cands and len(cands) >= READABLE_ITEMS and not ICON_HINT.search(target) and not unlisted:
             return None  # the screen can be read and this isn't on it: the caller hears so at once
+        if unlisted:  # named, and nothing listed has that name: it may be drawn where the list can't reach (a notice in a frame)
+            return await self._seen_only(target, frame or self.frame(), cands, t0)
         # Not by name: the model choosing from the list and the vision grounder run at once, and
         # the first good answer wins (one after the other they cost two model calls in a row).
         frame = frame or self.frame()
