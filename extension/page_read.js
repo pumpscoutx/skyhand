@@ -12,7 +12,7 @@ export function readPage() {
   const ROLE_OF_ARIA = { button: "button", link: "link", checkbox: "checkbox", switch: "checkbox", radio: "radiobutton",
     textbox: "textfield", searchbox: "textfield", combobox: "combobox", listbox: "list", option: "listitem",
     menuitem: "menuitem", menuitemcheckbox: "menuitem", menuitemradio: "menuitem", tab: "tabitem", gridcell: "dataitem",
-    cell: "dataitem", row: "dataitem", slider: "slider", spinbutton: "spinner", treeitem: "treeitem", img: "image",
+    cell: "dataitem", slider: "slider", spinbutton: "spinner", treeitem: "treeitem", img: "image",
     heading: "heading", dialog: "dialog", alertdialog: "dialog" };
   const INPUT_ROLE = { checkbox: "checkbox", radio: "radiobutton", button: "button", submit: "button", reset: "button",
     image: "button", range: "slider", number: "spinner", file: "button", color: "button" };
@@ -83,8 +83,37 @@ export function readPage() {
     return false;
   }
 
+  // The part of it its scrolling or clipping boxes let show (a calendar keeps next month's days beside the one
+  // shown, cut off): null when less than half shows.
+  const clipCache = new Map();
+  function clipOf(el) {
+    if (!el || el === document.body || el === document.documentElement) return [0, 0, vw, vh];
+    if (clipCache.has(el)) return clipCache.get(el);
+    let c = clipOf(el.parentElement);
+    const cs = getComputedStyle(el);
+    if (cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.clipPath !== "none" || cs.contain.includes("paint")) {
+      const r = el.getBoundingClientRect();
+      c = [Math.max(c[0], r.left), Math.max(c[1], r.top), Math.min(c[2], r.right), Math.min(c[3], r.bottom)];
+    }
+    clipCache.set(el, c);
+    return c;
+  }
+  function shownPart(el, r) {
+    const c = clipOf(el.parentElement);
+    const x0 = Math.max(r.left, c[0]), y0 = Math.max(r.top, c[1]), x1 = Math.min(r.right, c[2]), y1 = Math.min(r.bottom, c[3]);
+    if (x1 - x0 < 1 || y1 - y0 < 1 || (x1 - x0) * (y1 - y0) < 0.5 * r.width * r.height) return null;
+    return { left: x0, top: y0, right: x1, bottom: y1, width: x1 - x0, height: y1 - y0 };
+  }
+
+  // On top at its middle, or else at another of a few points inside it (partly under a bar is still clickable).
   function onTop(el, r) {
-    const x = Math.min(Math.max(r.left + r.width / 2, 0), vw - 1), y = Math.min(Math.max(r.top + r.height / 2, 0), vh - 1);
+    for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]])
+      if (onTopAt(el, r.left + r.width * fx, r.top + r.height * fy)) return true;
+    return false;
+  }
+
+  function onTopAt(el, px, py) {
+    const x = Math.min(Math.max(px, 0), vw - 1), y = Math.min(Math.max(py, 0), vh - 1);
     const hit = document.elementFromPoint(x, y);
     if (!hit) return false;
     if (hit === el || el.contains(hit) || hit.contains(el)) return true;
@@ -104,14 +133,17 @@ export function readPage() {
     return clean(t);
   }
 
-  const taken = new Set();  // inside a control already listed: its words are the control's name
+  const taken = new Map();  // control listed -> its item: words inside it are its name
   const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT);
   for (let el = walker.currentNode; el && items.length < MAX; el = walker.nextNode()) {
     if (!(el instanceof Element)) continue;
-    const r = el.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2 || box.bottom <= 0 || box.right <= 0 || box.top >= vh || box.left >= vw) continue;
+    const r = shownPart(el, box);
+    if (!r) continue;
     if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) continue;
-    let inside = false;
-    for (let p = el.parentElement; p; p = p.parentElement) if (taken.has(p)) { inside = true; break; }
+    let inside = false, outer = null;
+    for (let p = el.parentElement; p; p = p.parentElement) if (taken.has(p)) { inside = true; outer = taken.get(p); break; }
     let role = roleOf(el);
     const cs = getComputedStyle(el);
     if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) continue;
@@ -126,8 +158,11 @@ export function readPage() {
       if (checked) item.checked = checked;
       if (el.hasAttribute("aria-expanded")) item.expanded = el.getAttribute("aria-expanded");
       if (document.activeElement === el) item.focused = true;
+      if (!item.top) continue;  // covered where it would be clicked (behind a pop-up): not there for the user
+      // The same control twice (a cell and the button in it): the inner one, which takes the click, stands.
+      if (outer && outer.name === name) outer.drop = true;
       items.push(item);
-      if (!/textfield|combobox|list/.test(role)) taken.add(el);
+      if (!/textfield|combobox|list/.test(role)) taken.set(el, item);
       continue;
     }
     if (inside) continue;
@@ -137,5 +172,6 @@ export function readPage() {
     if (role === "dialog") items.push({ role: "dialog", name: clean("dialog " + (el.getAttribute("aria-label") || "")).slice(0, 120), value: "", x: r.left, y: r.top,
       w: r.width, h: r.height, enabled: true, top: true, clickable: false });
   }
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].drop) items.splice(i, 1);
   return { title: document.title, url: location.href, vw, vh, dpr: devicePixelRatio, items, full: items.length < MAX };
 }
