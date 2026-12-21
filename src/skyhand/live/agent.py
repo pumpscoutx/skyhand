@@ -1354,7 +1354,20 @@ class LiveAgent:
             x, y = p.args.get("x", p.args.get("x1")), p.args.get("y", p.args.get("y1"))
             near = any(abs(f.x - x) <= RAW_TOLERANCE_PX and abs(f.y - y) <= RAW_TOLERANCE_PX for f in self.refs.values())
             if not near:
-                return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
+                # A point on something with no name of its own (a drawing surface, a picture, an unnamed button: what
+                # only the picture shows) can only be clicked by its place; a named control is clicked by its name.
+                from .click_guard import element_at_point
+                from .resolve import UNSEEN_UNDER
+
+                els = [e for e in await self._read_elements(recent=True) or [] if e.get("w") and e.get("h")]
+                under = element_at_point(els, x, y)
+                name = str((under or {}).get("title") or "").strip()
+                if under is not None and name and under.get("role") not in UNSEEN_UNDER:
+                    return None, f"{line!r}: that is {under.get('role')} {name[:60]!r}: click @\"{name[:60]}\" by its name"
+                if under is None and not any(e["x"] <= x <= e["x"] + e["w"] and e["y"] <= y <= e["y"] + e["h"]
+                                             and e.get("role") not in ("window", "AXWindow") for e in els):
+                    # (nothing listed there at all, not even a surface: a guess at a place)
+                    return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
 
     def _day_meant(self, desc: str) -> str:

@@ -1267,3 +1267,13 @@ def test_a_day_with_its_year_or_weekday_is_the_requests_day():
     for d in ("12 March 2027", "March 12, 2027", "Fri 12 Mar", "12", "March 12", "Friday, March 12, 2027"):
         assert a._day_meant(d).startswith("Friday, March 12"), d
     assert a._day_meant("12 March 2031") == ""
+
+
+def test_a_point_on_something_unnamed_is_clicked_by_its_place():
+    canvas = {"role": "AXGroup", "title": "", "x": 100, "y": 100, "w": 600, "h": 400}
+    ok = {"role": "AXButton", "title": "OK", "x": 800, "y": 600, "w": 60, "h": 30}
+    els = [canvas, ok]
+    a, _ = session("draw on the picture", els, els, Judge())
+    assert asyncio.run(a._resolve_line("click 300 300")) == ("click 300 300", None)
+    line, why = asyncio.run(a._resolve_line("click 820 610"))
+    assert line is None and 'click @"OK"' in why
