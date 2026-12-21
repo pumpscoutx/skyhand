@@ -144,3 +144,9 @@ def test_a_total_or_a_price_for_two_is_worked_out_not_missing():
     claimed = ["230", "232", "44", "506"]
     assert worked_out(claimed, ["230", "232"], req, "Louvre ticket €22 per adult") == {"44", "506"}
     assert worked_out(["999"], ["230", "232"], req) == set()  # a number from nowhere stays missing
+
+
+def test_enter_in_a_search_is_fine_when_only_booking_is_forbidden():
+    from skyhand.live.click_guard import held_back
+
+    assert held_back("find a hotel near the tower, don't book or pay anything", enter_in_field=True) == ""

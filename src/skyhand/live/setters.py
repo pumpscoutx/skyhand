@@ -101,3 +101,23 @@ def count_shown(elements: list[dict], plus: dict, minus: dict | None, name: str)
             if abs(e["y"] + e["h"] / 2 - cy) <= 40:
                 return int(m.group(1))
     return None
+
+
+def day_under_heading(elements: list[dict], day: datetime.date) -> dict | None:
+    """A day named only by its number ("12"), in the column under its month's heading: calendars that show two
+    months put each month's days below its own name."""
+    shown = months_shown(elements)
+    head = next((e for d, e in shown if (d.year, d.month) == (day.year, day.month)), None)
+    if head is None:
+        return None
+    others = [e for d, e in shown if e is not head]
+    hx = head["x"] + head["w"] / 2
+
+    def column(e):  # the heading it sits under: the nearest one above it
+        ex = e["x"] + e["w"] / 2
+        above = [h for h in [head, *others] if h["y"] < e["y"]]
+        return min(above, key=lambda h: abs(h["x"] + h["w"] / 2 - ex)) if above else None
+
+    fits = [e for e in elements if e.get("role") in DAY_ROLES - {"AXStaticText"} and _text(e) == str(day.day)
+            and e.get("w") and e.get("h") and column(e) is head]
+    return min(fits, key=lambda e: (e["y"], abs(e["x"] - hx))) if fits else None

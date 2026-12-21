@@ -582,7 +582,8 @@ def held_back(request: str, *, button: str = "", enter_in_field: bool = False) -
     if button and DOES_IT.match(button.strip(" '\"")):
         return (f"the user said not to {m.group(1).lower()}: {button.strip()!r} would do it. Leave it unclicked; "
                 "when everything else is done, finish and say it is ready to send.")
-    if enter_in_field:
+    if enter_in_field and re.match(r"(submit|send|post|publish|appl|register|sign)", m.group(1), re.I):
+        # (Enter sends a form; "don't book or pay" is about buttons further on, not a search box's Enter)
         return ("the user said not to submit: Enter in this box would send the form. Press tab to move on, or click "
                 "the suggestion you want from its list.")
     return ""

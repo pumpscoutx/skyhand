@@ -91,3 +91,12 @@ def test_set_a_date_turns_the_calendar_and_picks_the_day():
     a.resolver.find = find
     done, why = asyncio.run(a._set_date("Check-in", datetime.date(2027, 3, 12)))
     assert why == "" and state["picked"] == (3, "click 340 210"), (done, why, state)
+
+
+def test_a_day_named_only_by_its_number_is_taken_under_its_month():
+    from skyhand.live.setters import day_under_heading
+
+    els = [e("AXStaticText", "February 2027", x=100, y=100, w=120), e("AXStaticText", "March 2027", x=500, y=100, w=120),
+           e("AXButton", "12", x=110, y=200), e("AXButton", "12", x=520, y=200), e("AXStaticText", "12", x=900, y=50)]
+    assert day_under_heading(els, datetime.date(2027, 3, 12))["x"] == 520
+    assert day_under_heading(els, datetime.date(2027, 5, 12)) is None

@@ -82,3 +82,13 @@ def test_a_target_further_down_is_scrolled_to_before_the_click():
     a.resolver.find = find
     line, why = asyncio.run(a._resolve_line('click @"A long headline about the news of the day"'))
     assert line == "click 500 300", why
+
+
+def test_a_near_name_on_the_page_beats_the_browsers_own_button():
+    from skyhand.live.resolve import match_ax
+
+    els = [{"role": "AXButton", "title": "Tab search", "x": 8, "y": 8, "w": 36, "h": 36},
+           {"role": "document", "title": "Flights", "x": 0, "y": 109, "w": 1920, "h": 900},
+           {"role": "AXButton", "title": "Search flights", "x": 600, "y": 500, "w": 90, "h": 36}]
+    c, _ = match_ax("Search", els)
+    assert c["title"] == "Search flights"

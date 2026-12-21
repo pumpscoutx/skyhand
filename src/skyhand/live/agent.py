@@ -2280,7 +2280,7 @@ class LiveAgent:
     async def _set_date(self, name: str, day) -> tuple[str, str]:
         """Open a date field and pick the day in its calendar, turning months with its own arrow."""
         from .popups import meant
-        from .setters import day_control, months_shown
+        from .setters import day_control, day_under_heading, months_shown
 
         f = await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
         if f is None:
@@ -2292,7 +2292,7 @@ class LiveAgent:
         target = datetime.date(day.year, day.month, 1)
         for turn in range(25):
             els = await self._read_elements(fresh=True) or []
-            cell = day_control(els, day)
+            cell = day_control(els, day) or day_under_heading(els, day)
             if cell is not None:
                 out = await self.s.live_act([f"click {round(cell['x'] + cell['w'] / 2)} {round(cell['y'] + cell['h'] / 2)}"])
                 if failed(out[-1]):
@@ -2520,7 +2520,8 @@ class LiveAgent:
                          and self._last_found is not None else "")  # (the control this very line was found as)
                 hold = held_back(request, button=label if verb == "click" else "",
                                  enter_in_field=verb == "press" and resolved.lower().split()[-1] in ("enter", "return")
-                                 and field_at is not None and field_at.role in ("AXTextField", "AXSearchField"))
+                                 and field_at is not None and field_at.role in ("AXTextField", "AXSearchField")
+                                 and not re.search(r"\bsearch|\baddress", field_at.label, re.I))  # (Enter searches there)
                 if hold:
                     return {"ok": False, "done": done, "error": hold}
                 why_h = harness.check_act_line(

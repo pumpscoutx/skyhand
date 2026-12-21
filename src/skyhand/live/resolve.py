@@ -228,6 +228,17 @@ def match_near(target: str, candidates: list[dict], threshold: float = 0.5) -> t
     return None
 
 
+def _page_box(candidates: list[dict]) -> dict | None:
+    """The web page's area in a browser window (its largest document), or None outside a browser."""
+    docs = [c for c in candidates if c.get("role") in ("document", "AXWebArea") and c.get("w", 0) > 200]
+    return max(docs, key=lambda c: c["w"] * c["h"]) if docs else None
+
+
+def _inside(c: dict, box: dict) -> bool:
+    cx, cy = _centre(c)
+    return box["x"] <= cx <= box["x"] + box["w"] and box["y"] <= cy <= box["y"] + box["h"]
+
+
 def match_ax(target: str, candidates: list[dict], threshold: float = 0.5, near: bool = True) -> tuple[dict, float] | None:
     """Best AX candidate for a description, with ordinals ("second result")."""
     if near:
@@ -250,6 +261,11 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5, near: 
         return None
     if ordinal is None:
         s, c = max(scored, key=lambda sc: (sc[0], -sc[1].get("y", 0)))
+        page = _page_box(candidates)
+        if page is not None and not _inside(c, page):  # a near-name on the browser's own bar ("Tab search")
+            ins = [(s2, c2) for s2, c2 in scored if s2 >= max(threshold, s - 0.25) and _inside(c2, page)]
+            if ins:
+                s, c = max(ins, key=lambda sc: (sc[0], -sc[1].get("y", 0)))
         return c, s
     # Ordinals: among good matches, keep the most common role (rows of
     # results rather than the heading that also says "results"), then count
