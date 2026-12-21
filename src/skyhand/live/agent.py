@@ -1324,9 +1324,21 @@ class LiveAgent:
                 frame_v = self.s.ring.newest()
                 if f is not None and frame_v is not None and not (0 <= f.x < frame_v.width and 0 <= f.y < frame_v.height):
                     # Found, but further down (or up) the page than the screen shows: scrolled to, then found again
-                    if await self._reveal(desc):
+                    for _ in range(4):  # the page is wheeled toward it, a screenful at most each time, until it shows
+                        w, h = frame_v.width, frame_v.height
+                        if 0 <= f.x < w and 0 <= f.y < h:
+                            break
+                        notches = max(-8, min(8, round((f.y - h / 2) / 120) or (1 if f.y >= h else -1)))
+                        await self.s.live_act([f"scroll {w // 2} {h // 2} 0 {notches}"])
+                        drop = getattr(self.s, "invalidate_elements", None)
+                        if drop is not None:
+                            drop()
+                        await asyncio.sleep(0.15)  # the scroll is drawn
+                        await self._read_elements(fresh=True)
                         again = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
-                        f = again or f
+                        if again is None:
+                            break
+                        f = again
                     if not (0 <= f.x < frame_v.width and 0 <= f.y < frame_v.height):
                         return None, (f"{desc!r} is outside the screen (at {f.x},{f.y}): scroll @\"the page\" toward it "
                                       "first, then click it")

@@ -79,9 +79,6 @@ def test_a_target_further_down_is_scrolled_to_before_the_click():
         x, y = next(spots)
         return Found(x, y, f"AXLink {desc!r}", "ax", 1.0, 1.2, role="AXLink", box=(x - 100, y - 10, 200, 20))
 
-    async def reveal(name):
-        return name
     a.resolver.find = find
-    a.s.reveal = reveal
     line, why = asyncio.run(a._resolve_line('click @"A long headline about the news of the day"'))
     assert line == "click 500 300", why
