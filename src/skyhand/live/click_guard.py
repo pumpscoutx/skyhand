@@ -44,6 +44,51 @@ def match_ax_strict(target: str, candidates: list[dict], wants_field: bool | Non
                           or browsers_own(target, m[0], candidates)) else m
 
 
+def grid_cell(name: str, els: list[dict]) -> tuple[int, int, tuple] | None:
+    """"e2" on a board that is only a picture, whose columns are labelled a, b, c... and rows 1, 2, 3... along its
+    edges (a game board, a seat map): the middle of that square, worked out from the labels and the board
+    around them. None when the screen shows no such grid."""
+    import re as _re
+    from statistics import median
+
+    m = _re.fullmatch(r"\s*([A-Za-z])\s?(\d{1,2})\s*", name or "")
+    if not m:
+        return None
+    col, row = m.group(1).lower(), int(m.group(2))
+    texts = [e for e in els if e.get("role") == "AXStaticText" and e.get("w", 0) > 0]
+    letters = [e for e in texts if _re.fullmatch(r"[a-z]", str(e.get("title") or ""))]
+    numbers = [e for e in texts if _re.fullmatch(r"\d{1,2}", str(e.get("title") or ""))]
+
+    def line(items, axis):  # the biggest set of labels on one line
+        groups: dict[int, list] = {}
+        for e in items:
+            groups.setdefault(round(e[axis] / 8), []).append(e)
+        best = max(groups.values(), key=len, default=[])
+        return best if len(best) >= 4 else []
+
+    letters, numbers = line(letters, "y"), line(numbers, "x")
+    if not letters or not numbers:
+        return None
+    xs = sorted(letters, key=lambda e: ord(str(e["title"])))
+    ys = sorted(numbers, key=lambda e: int(e["title"]))
+    dx = median((b["x"] - a["x"]) / (ord(b["title"]) - ord(a["title"])) for a, b in zip(xs, xs[1:]))
+    dy = median((b["y"] - a["y"]) / (int(b["title"]) - int(a["title"])) for a, b in zip(ys, ys[1:]))
+    side = (abs(dx) + abs(dy)) / 2
+    if side < 10:
+        return None
+    lx = xs[0]["x"] + (ord(col) - ord(xs[0]["title"])) * dx  # where that column's label would stand
+    ly = ys[0]["y"] + (row - int(ys[0]["title"])) * dy
+    cols, rows = len(xs), len(ys)
+    for e in els:  # the board itself: about as wide as all its columns, holding the labels
+        w, h = e.get("w", 0), e.get("h", 0)
+        if abs(w - cols * side) <= 0.15 * cols * side and abs(h - rows * side) <= 0.15 * rows * side \
+                and e["x"] - side <= lx <= e["x"] + w + side and e["y"] - side <= ly <= e["y"] + h + side:
+            cw, ch = w / cols, h / rows
+            ci, ri = min(cols - 1, max(0, int((lx + 1 - e["x"]) // cw))), min(rows - 1, max(0, int((ly + 1 - e["y"]) // ch)))
+            return round(e["x"] + (ci + 0.5) * cw), round(e["y"] + (ri + 0.5) * ch), (e["x"] + ci * cw, e["y"] + ri * ch, cw, ch)
+    return None
+
+
 def field_by_label(label: dict, candidates: list[dict]) -> dict | None:
     """The text box a label stands for: right of it on its line, or just below it."""
     from .resolve import TEXT_ROLES

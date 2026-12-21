@@ -1205,3 +1205,16 @@ def test_what_only_the_picture_shows_is_found_there():
             return (20, 61)  # on a listed button with another name
 
     assert asyncio.run(Resolver(ax, Wrong(), lambda: object()).find("Accept all and visit", wait_s=0.1, strict=True)) is None
+
+
+def test_a_square_of_a_drawn_board_is_found_by_its_labels():
+    from skyhand.live.click_guard import grid_cell
+
+    board = {"role": "AXImage", "title": None, "x": 100, "y": 100, "w": 800, "h": 800}
+    letters = [{"role": "AXStaticText", "title": c, "x": 105 + 100 * i, "y": 880, "w": 9, "h": 18} for i, c in enumerate("abcdefgh")]
+    numbers = [{"role": "AXStaticText", "title": str(8 - i), "x": 888, "y": 102 + 100 * i, "w": 9, "h": 18} for i in range(8)]
+    els = [board, *letters, *numbers]
+    assert grid_cell("e2", els)[:2] == (550, 750) and grid_cell("a8", els)[:2] == (150, 150) and grid_cell("h1", els)[:2] == (850, 850)
+    flipped = [board, *[{**e, "title": c} for e, c in zip(letters, "hgfedcba")], *[{**e, "title": str(9 - int(e["title"]))} for e in numbers]]
+    assert grid_cell("e2", flipped)[:2] == (450, 250)  # seen from the other side
+    assert grid_cell("e2", [board]) is None and grid_cell("Search", els) is None

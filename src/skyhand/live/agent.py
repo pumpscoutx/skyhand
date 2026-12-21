@@ -33,6 +33,7 @@ from ..act.focus import failed
 from . import drawing, harness, places, policy, reflex, shortcuts
 from .perf import LivePerf, live_perf
 from .rank import ranking
+from .click_guard import grid_cell
 from .resolve import ADDRESS_BAR, RECENT_S, TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = """You are Skyhand, a voice and screen assistant on the user's Mac. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
@@ -237,7 +238,7 @@ CONSEQUENCE = re.compile(r"\b(book|submit|send|order|pay|buy|purchase|check ?out
                          r"delete|remove|transfer|unsubscribe)\b", re.I)
 ORDERED = re.compile(r"(?:^|[.,;:!?\n]\s*|\b(?:and|then|to|please|also|you|me|sky|skyhand|just|now)\s+)(?:" + CONSEQUENCE.pattern + ")", re.I)
 MAX_FINISH_REJECTIONS = 2  # finish said not_done this often: stop rather than redo (a second order, a second booking)
-ASKS_TO_MOVE = re.compile(r"\b(drag|move|drop|put|place|reorder|rearrange|sort|swap|slide|arrange)\b", re.I)
+ASKS_TO_MOVE = re.compile(r"\b(drag|move|drop|put|place|reorder|rearrange|sort|swap|slide|arrange|play|game)\b", re.I)
 STOP_WORDS = re.compile(r"^\s*(stop|cancel|wait|hold on|pause|never ?mind|that'?s (?:it|all|enough))\b", re.I)
 
 
@@ -1233,6 +1234,8 @@ class LiveAgent:
                     wait_s=max(self._patience, self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s),
                     strict=strict,
                 )
+                if f is None and (cell := grid_cell(desc, await self._read_elements(recent=True) or [])):
+                    f = Found(cell[0], cell[1], f"square {desc}", "grid", 0.0, 1.0, role="square", box=tuple(round(v) for v in cell[2]))
                 if f is None and strict and (day := self._day_meant(desc)):
                     f = await self.resolver.find(day, wait_s=0.0, strict=True)
                     desc = day if f is not None else desc
@@ -1400,7 +1403,9 @@ class LiveAgent:
             line = f"drag {refs[0].group(0)} {refs[-1].group(0)}"
         for m in REF.finditer(line):
             desc = m.group(1) or m.group(2)
-            f = self.refs.get(m.group(3)) if not desc else await self.resolver.find(
+            cell = grid_cell(desc, await self._read_elements(recent=True) or []) if desc else None
+            f = Found(cell[0], cell[1], f"square {desc}", "grid", 0.0, 1.0, role="square", box=tuple(round(v) for v in cell[2])) \
+                if cell else self.refs.get(m.group(3)) if not desc else await self.resolver.find(
                 desc, wait_s=max(self._patience, self.perf.click_wait_strict_s), strict=True)
             if f is None:
                 near = self._names_like(desc or "") or self._controls()
