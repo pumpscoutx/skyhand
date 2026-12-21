@@ -62,8 +62,8 @@ def better_than(text: str, request: str, answer: str) -> str:
     they stand in; "" when none does."""
     low, high = LOW.search(request), HIGH.search(request)
     said = [n for m in MONEY.finditer(answer or "") if (n := amount(next(g for g in m.groups() if g))) is not None]
-    if not PRICE.search(request) or bool(low) == bool(high) or not said:
-        return ""
+    if not PRICE.search(request) or bool(low) == bool(high) or len(set(said)) != 1:
+        return ""  # (several prices in one answer, a flight and a hotel: each is its own question)
     best, found, lines = (min(said) if low else max(said)), {}, [l.strip() for l in (text or "").splitlines() if l.strip()]
     for i, line in enumerate(lines):
         for m in MONEY.finditer(line):

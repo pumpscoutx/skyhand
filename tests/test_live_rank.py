@@ -34,3 +34,9 @@ def test_a_better_price_on_the_page_is_pointed_out():
     assert better_than(page, ask, "Blue, 4:45 PM, €44").startswith("40 (in: From 40 euros. Direct with Blue, leaves at 6:50")
     assert not better_than(page, ask, "Blue, 6:50 PM, €40") and not better_than(page, "what does it cost?", "€44")
     assert better_than(page, "the most expensive price", "€44").startswith("52")
+
+
+def test_an_answer_with_several_prices_is_not_compared():
+    from skyhand.live.rank import better_than
+
+    assert not better_than("From 27 euros", "the cheapest flight and the cheapest hotel", "flight €84, hotel €117")

@@ -348,6 +348,7 @@ THIS_ONE = re.compile(r"\b(?:this|these|the (?:current|open)) (?!is\b|was\b|week
 
 ASKS_PLAN = re.compile(r"(?:^|[,.;!]\s*|\b(?:and|then|please|to|me|you)\s+)plan (?:a|an|my|our|the|out|me|us|for)\b|"
                        r"\b(?:make|create|suggest|give me|work out|put together|prepare|write|draw up)\b[^.?!]{0,40}\b(?:plan|itinerary|schedule|timetable)\b", re.I)
+PRICES_ASKED = re.compile(r"\b(price|prices|cost|costs|total|cheapest|budget|how much)\b", re.I)
 CLOCK = re.compile(r"\b(?:[01]?\d|2[0-3])(?:[:.h][0-5]\d|\s?[ap]\.?m\b)", re.I)
 
 
@@ -359,8 +360,8 @@ DRAWS = re.compile(r"\b(?:draw|sketch|paint)\b\s+(?:me\s+)?(.{4,200})", re.I | r
 
 def plan_lacks(request: str, answer: str, notes: list[str]) -> str:
     """What a plan the user asked for still needs before it can be called one; "" when it isn't asked or is complete."""
-    if not ASKS_PLAN.search(request or ""):
-        return ""
+    if not ASKS_PLAN.search(request or "") or PRICES_ASKED.search(request or ""):
+        return ""  # (a trip "planned" to learn what it costs is a question of prices, not a timetable)
     if not notes:
         return ("a plan needs facts, and none were noted: open each stop's page or map entry and, in the same act, "
                 'note "opening hours on that day, how long a visit takes, where it is"')
@@ -1752,6 +1753,30 @@ class LiveAgent:
                 await self.s.emit("note", text="Stopped: several actions in a row didn't work.")
         return res
 
+    async def _nearest_to_goal(self, step: str, goal: str) -> str:
+        """Of several controls with the step's name, the one closest to text like the goal ("March 2027": the month
+        names of a calendar), as a line with its ref; "" when nothing on screen is like the goal."""
+        from .resolve import exact_matches, words
+
+        m = REF.search(step)
+        name = m and (m.group(1) or m.group(2))
+        els = await self._read_elements(recent=True) or []
+        same = exact_matches(name or "", els) if name else []
+        want = set(words(goal))  # ("March 2027" and the calendar's "January 2027" share their year)
+        like = [e for e in els if e not in same and want & set(words(str(e.get("title") or "")))]
+        if len(same) < 2 or not like:
+            return ""
+
+        def gap(c: dict) -> float:
+            return min(abs(c["x"] - e["x"]) + abs(c["y"] - e["y"]) for e in like)
+
+        from .resolve import Found as Near
+
+        b = min(same, key=gap)
+        f = Near(round(b["x"] + b["w"] / 2), round(b["y"] + b["h"] / 2), f"{b.get('role')} {name!r}", "ax", 0.0, 1.0,
+                 role=b.get("role", ""), box=(b["x"], b["y"], b["w"], b["h"]))
+        return step[:m.start()] + "@" + self._ref(f) + step[m.end():]
+
     async def _press_again(self, step: str) -> dict:
         """One more of the same click or scroll, found afresh, and only as long as its effect takes."""
         before = await self._snapshot(recent=True)
@@ -1813,6 +1838,12 @@ class LiveAgent:
                 res = await (self._press_again(step) if times else self._do_act([step]))
             finally:
                 self._looping = False
+            if not times and not res.get("ok") and "things are called" in str(res.get("error")):
+                # Several of that name (the page's "Next" and the calendar's): the one beside what is to show
+                near = await self._nearest_to_goal(step, goal)
+                if near:
+                    step = near
+                    res = await self._do_act([step])
             if not res.get("ok") or str(res.get("changed", "")).startswith("Nothing"):
                 return {**res, "ok": False, "done": done,
                         "error": f"after {times} times {step!r} {goal!r} doesn't show, and it can't go further: "

@@ -640,7 +640,7 @@ class DesktopApp:
             merged, follow = prepare(text, self.hold)
             if follow:
                 engine.agent.begin_follow_up(merged, raw=text)
-                asyncio.ensure_future(engine.agent.backend.send_text(merged))
+                asyncio.ensure_future(engine.agent._tell(merged))  # (with the screen as it is now)
                 if self.task:
                     self.task.apply({"kind": "note", "text": f"You added: “{text}”"})
                     self.broadcast()

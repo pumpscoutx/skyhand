@@ -1237,3 +1237,17 @@ def test_a_label_sticking_out_of_its_square_still_names_it():
     letters = [{"role": "AXStaticText", "title": c, "x": 5 + 100 * i, "y": 880, "w": 9, "h": 18} for i, c in enumerate("hgfedcba")]
     numbers = [{"role": "AXStaticText", "title": str(i + 1), "x": 788, "y": 97 + 100 * i, "w": 9, "h": 18} for i in range(8)]  # 3 px above
     assert grid_cell("d7", [board, *letters, *numbers])[:2] == (450, 750)
+
+
+def test_a_trip_priced_is_not_a_timetable():
+    assert not ag.plan_lacks("plan a trip: the cheapest flight and hotel, tell me each price and the total", "€84 and €117", [])
+    assert ag.plan_lacks("plan a day in Oakham with two gardens", "Go", [])
+
+
+def test_the_calendars_next_is_the_one_beside_the_months():
+    els = [item("AXButton", "Next", y=40), {"role": "AXButton", "title": "Next", "x": 700, "y": 400, "w": 20, "h": 20},
+           {"role": "AXStaticText", "title": "January 2027", "x": 600, "y": 400, "w": 90, "h": 20}]
+    a, _ = session("pick a day in March", els, els, Judge())
+    line = asyncio.run(a._nearest_to_goal('click @"Next"', "March 2027"))
+    ref = line.split("@")[1]
+    assert a.refs[ref].y > 300

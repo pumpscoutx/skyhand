@@ -473,7 +473,7 @@ class LiveEngine:
         if follow:
             self.agent.begin_follow_up(merged, raw=text)
             self.agent._turn_ended = True
-            await self.agent.backend.send_text(merged)
+            await self.agent._tell(merged)  # (with the screen as it is now)
             return
         self.agent.begin(text)
         await self.agent.backend.send_text(
