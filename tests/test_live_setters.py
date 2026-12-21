@@ -110,3 +110,9 @@ def test_unnamed_arrows_beside_the_month_names_are_found():
                    e("AXButton", "Done", x=900, y=600, w=60, h=30)]
     assert side_arrows(els, heads, True)[0]["x"] == 900
     assert side_arrows(els, heads, False)[0]["x"] == 250
+
+
+def test_months_are_read_from_fully_named_days_when_headings_have_no_year():
+    els = [e("AXStaticText", "December", x=519, y=303), e("AXButton", "Monday, December 21, 2026", x=419, y=497),
+           e("AXButton", "Friday, January 1, 2027", x=899, y=367), e("AXButton", "Next", x=1031, y=438)]
+    assert [d.month for d, _ in months_shown(els)] == [12, 1]

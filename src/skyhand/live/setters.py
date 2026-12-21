@@ -71,13 +71,28 @@ def day_control(elements: list[dict], day: datetime.date) -> dict | None:
     return best[1] if best else None
 
 
+FULL_DAY = re.compile(r"^(?:[A-Za-z]+,\s*)?(january|february|march|april|may|june|july|august|september|october|november|"
+                      r"december)\s+(\d{1,2}),?\s+(\d{4})\b", re.I)
+
+
 def months_shown(elements: list[dict]) -> list[tuple[datetime.date, dict]]:
-    """The calendar's month headings on screen ("March 2027"), earliest first."""
+    """The months a calendar shows, earliest first: from headings ("March 2027"), or else from its days when each
+    is named in full ("Friday, March 12, 2027") and the headings carry no year."""
     out = []
     for e in elements:
         m = HEADER.match(_text(e))
         if m and e.get("w") and e.get("h"):
             out.append((datetime.date(int(m.group(2)), MONTHS.index(m.group(1).lower()) + 1, 1), e))
+    if not out:
+        first: dict[datetime.date, tuple[int, dict]] = {}
+        for e in elements:
+            m = FULL_DAY.match(_text(e))
+            if m and e.get("role") in DAY_ROLES and e.get("w") and e.get("h") and e["w"] <= 120:
+                month = datetime.date(int(m.group(3)), MONTHS.index(m.group(1).lower()) + 1, 1)
+                d = int(m.group(2))
+                if month not in first or d < first[month][0]:
+                    first[month] = (d, e)
+        out = [(month, e) for month, (_, e) in first.items()]
     return sorted(out, key=lambda t: t[0])
 
 

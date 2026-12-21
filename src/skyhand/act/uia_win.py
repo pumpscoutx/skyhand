@@ -25,7 +25,7 @@ import time
 from ctypes import wintypes
 from dataclasses import dataclass
 
-MAX_READ = 380  # elements read per table (the prompt carries at most 150)
+MAX_READ = 700  # elements read per table (the prompt carries at most 150; a two-month calendar alone holds 250)
 BUDGET_S = 0.48  # stop reading after this long: a slow app must not stall the turn
 
 # ControlType id -> the role word the model sees
@@ -537,6 +537,53 @@ class _Reader:
                     return name
             return self.shown_as(name)
 
+    def named(self, words: str) -> list[Element]:
+        """What is in view with these words in its name, asked of the app itself: a heavy page needn't be listed
+        whole (that takes longer than a read may) to find one calendar day."""
+        out: list[Element] = []
+        with self._lock:
+            uia = self._uia()
+            for hwnd in self._targets(self.user32.GetForegroundWindow()):
+                root, cond, req, arr = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+                try:
+                    if _call(uia, UIA_ELEMENT_FROM_HANDLE, wintypes.HWND(hwnd), ctypes.byref(root),
+                             argtypes=(wintypes.HWND, ctypes.POINTER(ctypes.c_void_p))) != 0 or not root:
+                        continue
+                    if self._class(hwnd).startswith("Chrome_WidgetWin"):
+                        self._wake_web(hwnd)
+                    cond = self._named(uia, words)
+                    _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+                    for pid in (P_RECT, P_CTYPE, P_NAME, P_OFFSCREEN, P_ENABLED):
+                        _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
+                    if not cond or _call(root, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_DESCENDANTS, cond, req, ctypes.byref(arr),
+                                         argtypes=(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+                                                   ctypes.POINTER(ctypes.c_void_p))) != 0 or not arr:
+                        continue
+                    for i in range(min(self._int(arr, ARR_LENGTH), 200)):
+                        el = ctypes.c_void_p()
+                        if _call(arr, ARR_GET, i, ctypes.byref(el),
+                                 argtypes=(ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))) != 0:
+                            continue
+                        try:
+                            if self._int(el, EL_CACHED_IS_OFFSCREEN):
+                                continue
+                            r = wintypes.RECT()
+                            _call(el, EL_CACHED_RECT, ctypes.byref(r), argtypes=(ctypes.POINTER(wintypes.RECT),))
+                            if r.right - r.left <= 1 or r.bottom - r.top <= 1:
+                                continue
+                            ctype = self._int(el, EL_CACHED_CONTROL_TYPE)
+                            out.append(Element(ROLES.get(ctype, "element"), " ".join(self._bstr(el, EL_CACHED_NAME).split())[:200],
+                                               "", r.left, r.top, r.right - r.left, r.bottom - r.top,
+                                               bool(self._int(el, EL_CACHED_IS_ENABLED)), ctype in ACTIONABLE))
+                        except OSError:
+                            continue
+                        finally:
+                            _release(el)
+                finally:
+                    for o in (arr, req, cond, root):
+                        _release(o)
+        return out
+
     def landing(self, rect, points) -> tuple[int | None, str]:
         """The first of `points` (screen pixels) where a click reaches the control at `rect`
         (x, y, w, h), as (index, ""); (None, what is there instead) when none does."""
@@ -933,6 +980,12 @@ def nudge_page(times: int | None = None) -> bool:
         r.user32.SetWindowPos(wintypes.HWND(hwnd), None, 0, 0, w, h, keep)
         found = True
     return found
+
+
+def find_named(words: str) -> list[Element]:
+    """What is in view with these words in its name (the app searches)."""
+    r = _the_reader()
+    return r.named(words) if r else []
 
 
 def reveal(name: str) -> str:

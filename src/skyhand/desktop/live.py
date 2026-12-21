@@ -187,6 +187,21 @@ class WindowsLiveHost:
         """A control that has this name or shows these words: brought into view, and what it is called."""
         return str(await self._on_screen_thread("reveal", name, default="") or "")
 
+    async def named(self, words: str) -> list[dict]:
+        """Controls in view with these words in their name, in frame pixels like the element list."""
+        els = await self._on_screen_thread("find_named", words, default=[]) or []
+        frame = self.ring.newest()
+        if not els or frame is None:
+            return []
+        from ..act import uia_win
+
+        d = frame.display
+        rows = uia_win.table_payload(els, frame.seq, frame.width, frame.height, (d.x, d.y),
+                                     (d.width_pt, d.height_pt), "named")["elements"]
+        for r in rows:
+            r["role"] = AX_ROLES.get(r["role"], r["role"])
+        return rows
+
     async def nudge_page(self, times: int = 0) -> bool:
         """Wake a page that shows nothing to read although its tab is in front."""
         return bool(await self._on_screen_thread("nudge_page", times, default=False))

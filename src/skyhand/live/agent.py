@@ -2280,7 +2280,8 @@ class LiveAgent:
     async def _set_date(self, name: str, day) -> tuple[str, str]:
         """Open a date field and pick the day in its calendar, turning months with its own arrow."""
         from .popups import meant
-        from .setters import day_control, day_under_heading, months_shown, side_arrows
+        from .resolve import plain
+        from .setters import day_control, day_under_heading, months_shown, side_arrows, wanted_date
 
         f = await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
         if f is None:
@@ -2290,36 +2291,71 @@ class LiveAgent:
             return "", out[-1]
         await asyncio.sleep(0.3)  # the calendar opens
         target = datetime.date(day.year, day.month, 1)
+        named = getattr(self.s, "named", None)  # asked of the app by name: a heavy page needn't be read whole
+
+        async def by_name(words: str) -> list[dict]:
+            return [e for e in (await named(words) if named else []) if e.get("role") != "AXTextField"]
+
+        async def look() -> tuple[dict | None, list[dict]]:
+            hit = day_control(await by_name(f"{day:%B} {day.day}, {day.year}"), day)
+            if hit is not None:
+                return hit, []
+            els = await self._read_elements(fresh=True) or []
+            if not months_shown(els):
+                els = els + await by_name(" 1, 20")  # each shown month's first day, named in full
+            return day_control(els, day) or day_under_heading(els, day), els
+
         waited = 0
         for turn in range(25):
-            els = await self._read_elements(fresh=True) or []
-            while not months_shown(els) and day_control(els, day) is None and waited < 6:  # still opening
+            cell, els = await look()
+            while cell is None and not months_shown(els) and waited < 6:  # still opening
                 waited += 1
                 await asyncio.sleep(0.25)
-                els = await self._read_elements(fresh=True) or []
-            cell = day_control(els, day) or day_under_heading(els, day)
+                cell, els = await look()
+            for _ in range(4):  # a calendar slides into place as it opens: click where the day has come to rest
+                if cell is None:
+                    break
+                await asyncio.sleep(0.12)
+                again, _els = await look()
+                if again is not None and abs(again["x"] - cell["x"]) <= 2 and abs(again["y"] - cell["y"]) <= 2:
+                    break
+                cell = again
             if cell is not None:
                 out = await self.s.live_act([f"click {round(cell['x'] + cell['w'] / 2)} {round(cell['y'] + cell['h'] / 2)}"])
                 if failed(out[-1]):
                     return "", out[-1]
                 self.last_act_t = self.s.clock.now()
+                await asyncio.sleep(0.15)
+                shown_now = [str(e.get("value") or "") for e in (await self._read_elements(fresh=True) or [])
+                             if e.get("role") == "AXTextField" and plain(e.get("title")) == plain(name) and e.get("value")]
+                dates = [wanted_date(v, day) for v in shown_now]  # (a page may keep a hidden copy of the field)
+                shows = shown_now[0] if shown_now else ""
+                if dates and day not in dates and all(d is not None for d in dates):
+                    return "", (f"{name!r} shows {shows!r} after the click, not {day:%a, %b} {day.day}: set it again "
+                                "or click that day by its full name")
                 return (f"set {name} to {day:%A, %B} {day.day}, {day.year} (in its calendar; if the calendar is still open, "
                         "set the other date or click its Done)"), ""
             shown = months_shown(els)
             if not shown:
                 return "", (f"no calendar with month names opened from {name!r}: type the date into it, or click its "
                             "calendar's days by name")
+            if any(d == target for d, _ in shown):  # its month is open but the day isn't listed: turning won't help
+                return "", (f"{day:%B %Y} is open in {name!r}'s calendar but its day {day.day} isn't listed: click "
+                            f"@\"{day.day}\" under {day:%B} by name")
             later = target > shown[-1][0]
-            arrows = meant("next" if later else "previous", els) or side_arrows(els, [e for _, e in shown], later)
+            arrows = (meant("next" if later else "previous", els) or side_arrows(els, [e for _, e in shown], later)
+                      or meant("next" if later else "previous", await by_name("next" if later else "previous")))
             if not arrows:
                 return "", f"the calendar shows {shown[0][0]:%B %Y} and has no arrow to turn to {day:%B %Y}"
             head = shown[-1][1] if later else shown[0][1]
             arrow = min(arrows, key=lambda e: abs(e["x"] - head["x"]) + abs(e["y"] - head["y"]))  # the calendar's own
+            trail = (f"shows {', '.join(f'{d:%b %Y}' for d, _ in shown)}; pressed "
+                     f"{arrow.get('title') or arrow.get('role')!r} at {arrow['x']},{arrow['y']}")
             out = await self.s.live_act([f"click {round(arrow['x'] + arrow['w'] / 2)} {round(arrow['y'] + arrow['h'] / 2)}"])
             if failed(out[-1]):
                 return "", out[-1]
             await asyncio.sleep(0.12)
-        return "", f"{day:%B %Y} didn't show in {name!r}'s calendar"
+        return "", f"{day:%B %Y} didn't show in {name!r}'s calendar ({locals().get('trail', '')})"
 
     async def _sort(self, line: str) -> tuple[str, str]:
         """Put the rows of the table Skyhand filled in into order by one column. Only that table: in one
