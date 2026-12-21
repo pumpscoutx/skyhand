@@ -1,0 +1,54 @@
+import asyncio
+import datetime
+
+from skyhand.live.facts import contradictions, wanted
+from test_live_finish import Judge, session
+
+TODAY = datetime.date(2026, 12, 21)
+
+
+def ctl(role, title, value="", y=10):
+    return {"role": role, "title": title, "value": value, "x": 10, "y": y, "w": 80, "h": 20}
+
+
+def test_the_requests_facts_are_read_without_a_model():
+    f = wanted("a hotel for 2 adults and one child from Friday March 12 to Sunday March 14", TODAY)
+    assert f.people == {"adults": 2, "children": 1, "total": 3}
+    assert f.days == {(3, 12), (3, 14)}
+    assert wanted("a new picture 800 by 600 pixels", TODAY).size == (800, 600)
+    assert not wanted("open the news", TODAY)
+    assert wanted("a room 4 x 3 m", TODAY).size is None  # (a size in metres is not a picture's)
+
+
+def test_words_added_later_replace_the_count():
+    assert wanted("flights for 2 adults\nAlso: make it 3 adults", TODAY).people == {"adults": 3, "total": 3}
+
+
+def test_a_control_that_disagrees_is_named():
+    f = wanted("plan a trip for 2 adults on Friday March 12, back Sunday March 14", TODAY)
+    els = [ctl("AXButton", "Number of travelers. Current number of travelers is 3."),
+           ctl("AXButton", "Friday, January 1, 2027, departure date.", y=40),
+           ctl("AXStaticText", "Sleeps 4 adults", y=70),               # a description, not a choice
+           ctl("AXButton", "Friday, March 5, 2027", y=100)]           # a calendar day, not a field
+    wrong = contradictions(f, els)
+    assert len(wrong) == 2
+    assert "3 total" in wrong[0] and "Jan 1" in wrong[1]
+
+
+def test_what_agrees_or_isnt_shown_says_nothing():
+    f = wanted("2 adults, March 12 to March 14, 800 by 600", TODAY)
+    els = [ctl("AXButton", "2 adult passengers"), ctl("AXButton", "Fri, Mar 12, departure", y=40),
+           ctl("AXTextField", "Width", "800", y=70), ctl("AXTextField", "Height", "600", y=100)]
+    assert contradictions(f, els) == []
+    assert contradictions(f, [ctl("AXTextField", "Width", "1280")]) == ["width shows 1280, the request says 800"]
+
+
+def test_the_mismatch_comes_with_the_act_and_finishing_waits_once():
+    els = [ctl("AXButton", "3 adult passengers")]
+    a, _ = session("find flights for 2 adults", els, els, Judge())
+    r = asyncio.run(a.tool_act(['click @"3 adult passengers"']))
+    assert "shows 3 adults, the request says 2" in r["mismatch"]
+    again = asyncio.run(a.tool_act(['click @"3 adult passengers"']))
+    assert "mismatch" not in again  # (said once)
+    first = asyncio.run(a.tool_finish(summary="Found flights", answer="Found flights"))
+    assert first["status"] == "not_done" and "disagrees" in first["why"]

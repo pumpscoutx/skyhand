@@ -1375,6 +1375,17 @@ class LiveAgent:
                     return None, f"{line!r}: use @\"description\" or a find ref, not raw coordinates"
         return line, None
 
+    async def _facts_wrong(self) -> list[str]:
+        """Controls on screen whose value disagrees with the request (counts, days, sizes): plain code, milliseconds."""
+        from .facts import contradictions, wanted
+
+        if getattr(self, "_facts", None) is None:
+            self._facts = wanted(self.request or self.user_text or "")
+            self._facts_said, self._facts_blocked = getattr(self, "_facts_said", set()), getattr(self, "_facts_blocked", False)
+        if not self._facts:
+            return []
+        return contradictions(self._facts, await self._read_elements(recent=True) or [])
+
     async def _menu_command(self, desc: str):
         """A name ending in "..." is a menu command that opens a dialog ("New...", "Fill..."). When no listed control
         carries it with its dots, the menu is drawn by the page itself: find it in the picture, and never take a
@@ -1644,6 +1655,12 @@ class LiveAgent:
         finally:
             if mine:
                 self._running = None
+        wrong = await self._facts_wrong()
+        new = [w for w in wrong if w not in self._facts_said]
+        if new:  # said once each, the moment it shows: one fix, not a new start
+            self._facts_said |= set(new)
+            res["mismatch"] = ("The screen disagrees with the request: " + "; ".join(new)
+                               + ". Fix only that (change that one value), nothing else, and don't start over.")
         done, expect = str(done or "").strip(), str(expect or "").strip()
         if UNDER_WAY.search(done):  # "I'm opening the list": a word on the way, not a claim to be finished
             done = ""
@@ -3521,6 +3538,9 @@ class LiveAgent:
     def begin(self, request: str) -> None:
         """A new request: what finish checks against, and the state it compares with."""
         self.request = request
+        self._facts = None  # what the request says must be true (read on the first act)
+        self._facts_blocked = False
+        self._facts_said: set = set()
         self._square = None
         self.pressable = set()
         self.seen_text = ""
@@ -3588,6 +3608,7 @@ class LiveAgent:
                 piece = piece[:240]
         if piece and len(piece) < 900:
             self.request = (self.request + "\nAlso: " + piece)[:2000]
+            self._facts, self._facts_said, self._facts_blocked = None, set(), False  # (read again with the new words)
         self.outcome = None
         self.finish_rejections = 0
         self.failures.in_a_row = 0
@@ -3695,6 +3716,14 @@ class LiveAgent:
         screen = (self.seen_text + "\n" + (fresh.get("text", "") if fresh.get("ok") else "")
                   + "\n" + "\n".join(self.acted))
         missing = [v for v in values(answer + " " + summary) if not on_screen(v, request) and not on_screen(v, screen)]
+        wrong = await self._facts_wrong()
+        if wrong and not self._facts_blocked:  # (once: after that, it is told to the user instead)
+            self._facts_blocked = True
+            why = "the screen disagrees with the request: " + "; ".join(wrong)
+            self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
+            return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Change only that, then finish."}
+        if wrong:
+            problems.append("the screen disagrees with the request: " + "; ".join(wrong))
         lacks = plan_lacks(request, f"{answer} {summary}", self._notes)
         if lacks and self._plan_said < 3:
             self._plan_said += 1
