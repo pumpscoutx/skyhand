@@ -363,7 +363,8 @@ class LiveEngine:
                 resume = getattr(agent, "resume", None)
                 more = resume is not None and getattr(agent, "resumes", 99) < 3 and agent.may_act
                 silent = not agent.tasks and (more and getattr(agent, "_owed_t", 0.0) > 0 or not agent._turn_ended) and \
-                    host.clock.now() - max(last, getattr(agent, "_sent_t", last)) > (SILENT_RESUME_S if more else SILENT_LOST_S)
+                    host.clock.now() - max(last, getattr(agent, "_sent_t", last)) > \
+                    (SILENT_RESUME_S if more else SILENT_LOST_S) + getattr(agent.backend, "thinks_s", 0.0)
                 if (getattr(agent, "lost", False) or silent) and more:
                     if agent.tasks:
                         continue  # what is being done now is finished first
