@@ -3648,6 +3648,14 @@ class LiveAgent:
             note = self._routine_note(request)
             if note:
                 text += f"\n\n[Skyhand note] {note}"
+        scene = getattr(self.s, "scene", None)
+        if callable(scene) and not follow_up:
+            try:
+                where = await scene((getattr(self, "_screen_cache", None) or (0, None))[1])
+            except Exception:
+                where = ""
+            if where:
+                text += f"\n\n[Where things stand] {where} Act in the window this request is about; leave the others as they are."
         if body:
             text += f"\n\n[Screen text now, top to bottom]\n{body}"
             if CHOOSING.search(request):  # the one asked for may be anywhere in the list, not just in view
@@ -3714,7 +3722,8 @@ class LiveAgent:
                     await asyncio.sleep(0.15)
                 elif sc.then:
                     await asyncio.sleep(0.2)
-            except Exception:
+            except Exception as e:
+                self.trace.append({"t": round(self.s.clock.now(), 3), "shortcut_failed": str(e)[:200]})
                 return ""  # the model does it the usual way
 
             host = urlparse(sc.url).netloc

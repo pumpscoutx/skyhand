@@ -100,6 +100,34 @@ SHELL_CLASSES = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"
                  "ForegroundStaging", "MultitaskingViewFrame", "TaskListThumbnailWnd"}
 
 
+BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "firefox.exe", "arc.exe"}
+
+
+def browser_windows() -> list[int]:
+    """The browsers' own windows (titled, not owned by another window, not disabled by a dialog), front to back."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.GetWindow.restype = wintypes.HWND
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):  # (EnumWindows goes front to back)
+        if (user32.IsWindowVisible(h) and user32.GetWindowTextLengthW(h) and not user32.GetWindow(h, 4)
+                and user32.IsWindowEnabled(h)):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if process_name(int(pid.value)) in BROWSERS:
+                found.append(int(h))
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
 def _window_info(user32, h) -> tuple[int, str, str, int]:
     """(process id, title, class, extended style) of a top-level window."""
     import ctypes

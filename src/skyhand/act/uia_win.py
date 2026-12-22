@@ -695,9 +695,20 @@ class _Reader:
         if hwnd:
             return self._read_window(hwnd)
         out: list[Element] = []
-        for h in self._targets(self.user32.GetForegroundWindow()):
-            out += self._read_window(h)
+        for i, h in enumerate(self._targets(self.user32.GetForegroundWindow())):
+            els = self._read_window(h)
+            if i:  # a window behind: only what isn't covered by the one in front can be clicked or seen
+                els = [e for e in els if self._root_at(e.x + e.w // 2, e.y + e.h // 2) in (h, 0)]
+            out += els
         return out
+
+    def _root_at(self, x: int, y: int) -> int:
+        u = self.user32
+        u.WindowFromPoint.restype = wintypes.HWND
+        u.WindowFromPoint.argtypes = (wintypes.POINT,)
+        u.GetAncestor.restype = wintypes.HWND
+        under = u.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+        return int(u.GetAncestor(under, 2) or 0) if under else 0
 
     def _read_window(self, hwnd: int) -> list[Element]:
         uia = self._uia()
@@ -749,6 +760,7 @@ class _Reader:
                 _release(o)
         if cls.value.startswith("Chrome_WidgetWin"):
             (self._answered.add if page_has_content(out) else self._answered.discard)(hwnd)
+            fixed_address(out)
         out = name_click_boxes(out)
         name_fields(out)
         name_cells(out)
@@ -760,7 +772,7 @@ class _Reader:
                     e.value = kinds.get(e.name.casefold(), "")
         return out
 
-    def read_frame(self, hwnd: int | None = None) -> list[Element]:
+    def read_frame(self, hwnd: int | None = None, need_page: bool = True) -> list[Element]:
         """A browser window's own controls (tabs, address bar, toolbar) and the page's area as one document, without
         walking into the page: when the page's own list is at hand (the extension), Windows' reading of the page is
         thrown away anyway, and on a long page it takes up to seconds. [] when it can't be read this way."""
@@ -783,11 +795,12 @@ class _Reader:
                     _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
                 found_page = [False]
                 self._walk_frame(root, cond, req, out, 0, found_page, time.monotonic() + BUDGET_S)
-                if not found_page[0]:
+                if not found_page[0] and need_page:
                     return []  # (no page area found: the whole window is read the usual way)
             finally:
                 for o in (req, cond, root):
                     _release(o)
+            fixed_address(out)
             out = name_click_boxes(out)
             name_fields(out)
             name_buttons(out)
@@ -1159,14 +1172,40 @@ def reveal(name: str) -> str:
     return r.reveal(name) if r else ""
 
 
-def read_frame() -> list[Element]:
+def read_frame(hwnd: int | None = None, need_page: bool = True) -> list[Element]:
     """See _Reader.read_frame."""
     global _reader
     if sys.platform != "win32":
         return []
     if _reader is None:
         _reader = _Reader()
-    return _reader.read_frame()
+    return _reader.read_frame(hwnd, need_page)
+
+
+ADDRESS_NAME = re.compile(r"address (?:and search )?bar|location bar|omnibox|search or (?:enter|type) (?:web )?address", re.I)
+
+
+def fixed_address(els: list[Element]) -> None:
+    """A browser window with no tabs (a pop-up, an app window) shows its address read-only: typing there opens
+    nothing, so it is listed as text that says so, not as a field to click and type into."""
+    if any(e.role == "tabitem" for e in els):
+        return
+    for e in els:
+        if e.role in ("textfield", "combobox") and ADDRESS_NAME.search(e.name):
+            e.role, e.actionable = "text", False
+            e.name = "Address of this pop-up window (read-only: it can't go to another address)"
+
+
+def browser_bar(hwnd: int | None = None) -> tuple[bool, Element | None] | None:
+    """(whether the browser window has a row of tabs, its address field): a window with tabs is one an address
+    can be typed into; a pop-up or app window has none, and its address field is read-only. None when the window
+    can't be read this way (then nothing is known)."""
+    els = read_frame(hwnd, need_page=False)  # (a window behind others may not give its page: not needed here)
+    if not els:
+        return None
+    tabs = any(e.role == "tabitem" for e in els)
+    field = next((e for e in els if e.role in ("textfield", "combobox") and ADDRESS_NAME.search(e.name)), None)
+    return tabs, field
 
 
 def read_foreground() -> list[Element]:

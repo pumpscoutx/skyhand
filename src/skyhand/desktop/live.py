@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,90 @@ def says_little(els) -> bool:
 
 
 ELEMENTS_FRESH_S = 0.65  # default; WindowsLiveHost uses cfg.live_elements_cache_s when set
+
+
+def _scene(elements: list[dict] | None) -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    from ..act.focus import BROWSERS, SHELL_CLASSES, process_name
+
+    user32 = ctypes.windll.user32
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetForegroundWindow.restype = wintypes.HWND
+
+    def title(h) -> str:
+        b = ctypes.create_unicode_buffer(160)
+        user32.GetWindowTextW(wintypes.HWND(h), b, 160)
+        return " ".join(b.value.split())
+
+    def app(h) -> str:
+        return re.sub(r"\.exe$", "", process_name(_pid_of(h)), flags=re.I)
+
+    front = user32.GetForegroundWindow()
+    if not front:
+        return ""
+    me = os.getpid()
+    if _pid_of(front) == me:
+        return ""
+    said = f"In front: “{title(front)[:90] or 'a window with no title'}” ({app(front)})"
+    owner = user32.GetWindow(front, 4)  # GW_OWNER
+    if owner:
+        said += (f", a dialog of “{title(owner)[:60]}”"
+                 + (" that has to be answered or closed before that window takes anything else"
+                    if not user32.IsWindowEnabled(owner) else ""))
+    elif process_name(_pid_of(front)) in BROWSERS and elements is not None and elements and not any(
+            e.get("role") in ("tabitem", "AXTab", "tab") for e in elements):
+        said += ", a pop-up window of the browser (no tabs: an address typed here opens nothing; the browser's own window is behind it)"
+    behind: list[str] = []
+    cls = ctypes.create_unicode_buffer(100)
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        if len(behind) >= 3:
+            return False
+        if int(h) == int(front) or not user32.IsWindowVisible(h) or user32.IsIconic(h) or user32.GetWindow(h, 4):
+            return True
+        user32.GetClassNameW(h, cls, 100)
+        t = title(h)
+        if t and cls.value not in SHELL_CLASSES and _pid_of(h) != me and user32.GetWindowLongW(h, -20) & 0x80 == 0:
+            behind.append(f"“{t[:50]}” ({app(h)})")
+        return True
+
+    user32.EnumWindows(each, 0)
+    if behind:
+        said += ". Behind it: " + ", ".join(behind)
+    return said + "."
+
+
+def _along(x: float, w: float) -> list[float]:
+    """Places across the whole of a field, the left part first (where its text starts), its ends left out."""
+    if w <= 48:
+        return [x + w / 2]
+    n = max(2, min(16, int((w - 48) // 40) + 1))
+    return [x + 24 + i * (w - 48) / (n - 1) for i in range(n)]
+
+
+def _root_at(gx: float, gy: float) -> int:
+    """The top-level window that a click at this screen point would land in (0 when none)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user32.GetAncestor.restype = wintypes.HWND
+    under = user32.WindowFromPoint(wintypes.POINT(int(gx), int(gy)))
+    return int(user32.GetAncestor(under, 2) or 0) if under else 0
+
+
+def _pid_of(hwnd: int) -> int:
+    import ctypes
+    from ctypes import wintypes
+
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    return int(pid.value)
 
 
 class WindowsLiveHost:
@@ -189,31 +274,126 @@ class WindowsLiveHost:
             self.on_audio(data)
 
     async def open_url(self, url: str) -> None:
-        """Open a URL with visible keyboard input (Run dialog or browser address bar)—no hidden API calls."""
-        from ..act.focus import front_window, process_name
-
+        """Open a URL with visible keyboard input (the address bar of a browser window, else the Run dialog), and
+        make sure it really opened: typed into a window with tabs (never a pop-up or a dialog in front, whose own
+        field would take the address), checked in the address bar before Enter, and done only once the address
+        bar shows the site. Raises when it can't say so; the model then does it the usual way."""
         if self.killswitch.stopped:
             raise RuntimeError("stopped (Esc pressed twice)")
-        now = time.monotonic()
-        async with self._open_url_lock:
-            if url == self._last_open_url and now - self._last_open_t < 8.0:
-                return
-            self._last_open_url, self._last_open_t = url, now
-        browsers = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
-        front = await asyncio.to_thread(front_window)
-        in_browser = bool(front and process_name(front[2]) in browsers)
-        # One strategy everywhere: use the *current* browser tab (never spawn extra tabs).
+        async with self._open_url_lock:  # one at a time: two at once would click and type over each other
+            if url == self._last_open_url and time.monotonic() - self._last_open_t < 8.0:
+                return  # (opened a moment ago, and it worked)
+            await self._open_url(url)
+            self._last_open_url, self._last_open_t = url, time.monotonic()
+
+    async def _open_url(self, url: str) -> None:
+        from ..act import uia_win
+        from ..act.focus import BROWSERS, bring_forward, browser_windows, front_window, process_name
+
         ms = int(os.environ.get("SKYHAND_OPEN_NAV_MS", "120"))
         settle = int(os.environ.get("SKYHAND_OPEN_SETTLE_MS", "450"))
-        if in_browser:
-            lines = ["press ctrl+l", f"wait {ms}", f'type "{url}"', "press enter", f"wait {settle}"]
+        typed = re.sub(r"^https?://", "", url).rstrip("/")
+        host = re.sub(r"^www\.", "", typed.split("/")[0]).lower()
+
+        def bar(h=None):
+            try:
+                return uia_win.browser_bar(h)
+            except OSError:
+                return None
+
+        async def bar_soon(test, tries: int, gap: float):
+            got = None
+            for _ in range(tries):
+                got = await asyncio.to_thread(bar)
+                if got is not None and test(got):
+                    return got
+                await asyncio.sleep(gap)
+            return got
+
+        front = await asyncio.to_thread(front_window)
+        target, known = None, None
+        if front and process_name(front[2]) in BROWSERS:
+            known = await asyncio.to_thread(bar, front[0])
+            if known is None or known[0]:
+                target = front[0]  # a window with tabs (or one that can't be read: as before)
+        if target is None:
+            # A pop-up, a dialog or another program is in front: the browser's own window with tabs behind it
+            wins = await asyncio.to_thread(browser_windows)
+            if front and process_name(front[2]) in BROWSERS:
+                # a browser's pop-up in front: that browser's own window, never another browser or profile
+                wins = [h for h in wins if _pid_of(h) == front[2]]
+            for h in wins:
+                got = await asyncio.to_thread(bar, h)
+                if got and got[0]:
+                    t0 = self.clock.now()
+                    if await asyncio.to_thread(bring_forward, h):
+                        target, known = h, got
+                        try:
+                            await self.ring.wait_for(lambda f: f.t > t0, timeout=1.0)
+                        except Exception:
+                            pass
+                    break
+        if target is not None and known is not None and known[1] is not None:
+            # The address bar is clicked where Windows says it is: a key combination alone may land nowhere
+            # (a window brought forward is in front but not always given the keys), and the click is checked.
+            from ..act.mapping import Mapping
+
+            now_bar = await asyncio.to_thread(bar) or known
+            f = now_bar[1] or known[1]
+            frame = self.ring.newest()
+            # a place on the address bar that is that window's own (a pop-up may lie over part of it)
+            spot = None
+            for gx in _along(f.x, f.w):
+                if frame and await asyncio.to_thread(_root_at, gx, f.y + f.h / 2) == target:
+                    spot = Mapping.for_frame(frame).to_shot(gx, f.y + f.h / 2)
+                    break
+            out, got = [], None
+            if spot is not None:
+                out = await self.live_act([f"click {spot[0]} {spot[1]}"])
+                got = await bar_soon(lambda b: b[1] is not None and b[1].focused, 8, 0.04)
+            if not (got and got[1] is not None and got[1].focused):
+                # covered, or the click didn't take: the browser's own key for its address bar, checked the same way
+                if await asyncio.to_thread(lambda: (front_window() or (0,))[0]) != target:
+                    await asyncio.to_thread(bring_forward, target)
+                out += await self.live_act(["press ctrl+l"])
+                got = await bar_soon(lambda b: b[1] is not None and b[1].focused, 8, 0.04)
+            if not (got and got[1] is not None and got[1].focused):
+                raise RuntimeError(f"could not open {url}: the browser's address bar didn't take the click or the keys"
+                                   f" (under the bar: {'free' if spot else 'covered'})")
+            out += await self.live_act(["press ctrl+a", f'type "{url}"'])
+            got = await bar_soon(lambda b: b[1] is not None and typed.lower() in b[1].value.lower(), 6, 0.04)
+            if not (got and got[1] is not None and typed.lower() in got[1].value.lower()):
+                await self.live_act(["press escape"])
+                raise RuntimeError(f"could not open {url}: the address didn't reach the address bar")
+            out += await self.live_act(["press enter"])
+        elif target is not None:  # a browser that can't be read this way: keys, as before
+            out = await self.live_act(["press ctrl+l", f"wait {ms}", f'type "{url}"', "press enter", f"wait {settle}"])
         else:
-            lines = ["press win+r", f"wait {max(ms, 150)}", f'type "{url}"', "press enter",
-                     f"wait {max(settle, 550)}"]
-        out = await self.live_act(lines)
+            out = await self.live_act(["press win+r", f"wait {max(ms, 150)}", f'type "{url}"', "press enter",
+                                       f"wait {max(settle, 550)}"])
         bad = [x for x in out if failed(x)]
         if bad:
             raise RuntimeError(f"could not open {url}: {bad[-1][:160]}")
+        if (known is not None and known[1] is not None) or target is None:
+            def there(b) -> bool:  # (while the field has the keys it shows what was typed, not the page)
+                return b[1] is not None and not b[1].focused and host in b[1].value.lower()
+
+            got = await bar_soon(there, 50, 0.1)
+            if got is not None and not there(got):
+                raise RuntimeError(f"could not open {url}: the address bar shows "
+                                   f"{(got[1].value if got[1] is not None else 'nothing')[:80]!r}")
+        self._last_open_url, self._last_open_t = url, time.monotonic()
+
+    async def scene(self, elements: list[dict] | None = None) -> str:
+        """One line on where things stand, for a new request: the window in front and what kind it is (a dialog
+        that must be answered first, a browser's pop-up with no tabs), and the windows just behind it ("" when
+        unknown). From Windows' own window list: no reading of any page, under a millisecond."""
+        if sys.platform != "win32" or not self.live:
+            return ""
+        try:
+            return await asyncio.to_thread(_scene, elements)
+        except Exception:
+            return ""
 
     async def reveal(self, name: str) -> str:
         """A control that has this name or shows these words: brought into view, and what it is called."""
