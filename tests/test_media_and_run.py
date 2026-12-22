@@ -42,19 +42,71 @@ def test_the_web_page_player_is_used_when_the_browser_is_in_front():
                 "before": {"current": 12.0}}
 
     status, err = asyncio.run(media.control({"op": "seek", "value": 83, "relative": False}, page=page, front_is_browser=True))
-    assert err == "" and status.startswith("ok: at 1:23 of 10:00, playing (web page)")
+    assert err == "" and status.startswith("ok: at 1:23 of 10:00, playing (the page in front)")
     assert asked[0]["op"] == "seek"
 
 
-def test_without_a_page_player_windows_media_controls_are_asked(monkeypatch):
-    async def page(cmd):
-        return {"ok": False, "error": "no video or audio on this page"}
+def _desktop(monkeypatch, sessions, asked):
+    def ask(cmd, app=""):
+        asked.append(cmd)
+        if cmd["op"] == "list":
+            return {"ok": True, "sessions": sessions}
+        return {"ok": True, "current": 30.0, "duration": 200.0, "paused": cmd["op"] == "pause" or cmd["op"] == "seek",
+                "rate": 1.0, "seekable": True, "before": {"current": 10.0, "paused": False}}
+    monkeypatch.setattr(media.DESKTOP, "ask", ask)
 
-    monkeypatch.setattr(media.DESKTOP, "ask", lambda cmd, app="": {
-        "ok": True, "current": 30.0, "duration": 200.0, "paused": True, "rate": 1.0, "seekable": True,
-        "where": "app Player", "before": {"current": 10.0}})
-    status, err = asyncio.run(media.control({"op": "seek", "value": 20, "relative": True}, page=page))
-    assert err == "" and "at 0:30 of 3:20, paused (app Player)" in status
+
+def test_without_a_page_the_player_of_the_app_in_front_is_used(monkeypatch):
+    asked = []
+    _desktop(monkeypatch, [{"app": "Chrome", "playing": True}, {"app": "Spotify.exe", "playing": False}], asked)
+    status, err = asyncio.run(media.control({"op": "seek", "value": 20, "relative": True}, program="spotify"))
+    assert err == "" and "at 0:30 of 3:20, paused (Spotify)" in status and asked[-1]["app"] == "Spotify.exe"
+
+
+def test_with_nothing_playing_in_front_only_the_one_app_playing_is_moved(monkeypatch):
+    asked = []
+    _desktop(monkeypatch, [{"app": "Chrome", "playing": True}, {"app": "Spotify.exe", "playing": False}], asked)
+    status, err = asyncio.run(media.control({"op": "pause", "value": None, "relative": False}, program="winword"))
+    assert err == "" and "Chrome, the one app playing" in status and asked[-1]["app"] == "Chrome"
+    asked.clear()
+    _desktop(monkeypatch, [{"app": "Chrome", "playing": True}, {"app": "Spotify.exe", "playing": True}], asked)
+    status, err = asyncio.run(media.control({"op": "pause", "value": None, "relative": False}, program="winword"))
+    assert "several apps" in err and "Chrome" in err and "Spotify" in err and [c["op"] for c in asked] == ["list"]
+
+
+def test_a_browser_in_front_is_never_paused_through_windows_media_controls(monkeypatch):
+    asked = []
+    _desktop(monkeypatch, [{"app": "Chrome", "playing": True}], asked)
+
+    async def silent(cmd):
+        return None  # (the extension didn't answer)
+
+    status, err = asyncio.run(media.control({"op": "pause", "value": None, "relative": False}, page=silent,
+                                            front_is_browser=True, program="chrome"))
+    assert "didn't answer" in err and asked == []
+
+    async def no_player(cmd):
+        return {"ok": False, "error": "no video or audio on this page", "focused": True}
+
+    status, err = asyncio.run(media.control({"op": "pause", "value": None, "relative": False}, page=no_player,
+                                            front_is_browser=True, program="chrome"))
+    assert "no video or audio" in err and all(c["op"] == "list" for c in asked)  # (another tab of it: never this way)
+
+
+def test_another_tab_is_used_only_as_the_one_making_sound():
+    async def page(cmd):
+        assert cmd["elsewhere"]
+        return {"ok": True, "current": 50.0, "duration": 100.0, "paused": True, "rate": 1.0, "focused": True,
+                "where": 'the tab "Talk"', "elsewhere": True, "before": {"current": 50.0, "paused": False}}
+
+    status, err = asyncio.run(media.control({"op": "pause", "value": None, "relative": False}, page=page, front_is_browser=True))
+    assert err == "" and 'the tab "Talk"' in status
+
+
+def test_the_session_of_a_program_is_known_by_its_name():
+    assert media._belongs("Spotify.exe", "spotify") and media._belongs("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "spotify")
+    assert media._belongs("MSEdge", "msedge") and media._belongs("Chrome", "chrome")
+    assert not media._belongs("Chrome", "spotify") and not media._belongs("", "chrome")
 
 
 def test_commands_that_change_the_pc_never_run():

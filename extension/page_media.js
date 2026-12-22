@@ -9,9 +9,16 @@ export function controlMedia(cmd) {
   try { visit(document, 0); } catch { /* (a page that won't be walked) */ }
   const usable = all.filter((el) => el.readyState > 0 || el.currentSrc || el.src);
   if (!usable.length) return { ok: false, error: "no video or audio on this page" };
-  const area = (el) => { const r = el.getBoundingClientRect(); return Math.max(0, r.width) * Math.max(0, r.height); };
-  // The one in use: playing, else started, else the biggest video showing, else any.
-  const score = (el) => (!el.paused ? 4e9 : 0) + (el.currentTime > 0 ? 2e9 : 0) + (el.tagName === "VIDEO" ? area(el) : 1);
+  // How much of it is in view: a feed has many players, and the one being watched is the one on screen.
+  const seen = (el) => {
+    const r = el.getBoundingClientRect();
+    const w = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0));
+    const h = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+    return w * h;
+  };
+  // The one in use: playing and in view, else playing, else in view and started, else the most in view, else any.
+  const score = (el) => (!el.paused && seen(el) > 0 ? 8e9 : 0) + (!el.paused ? 4e9 : 0) + (el.currentTime > 0 ? 2e9 : 0)
+    + (el.tagName === "VIDEO" ? seen(el) : 1);
   const el = usable.sort((a, b) => score(b) - score(a))[0];
   const state = () => ({
     ok: true,

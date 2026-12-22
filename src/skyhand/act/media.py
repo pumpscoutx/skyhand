@@ -177,9 +177,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   try {
     $c = $line | ConvertFrom-Json
     $sessions = @($mgr.GetSessions())
+    if ($c.op -eq 'list') {
+      $rows = @($sessions | ForEach-Object { @{ app = $_.SourceAppUserModelId; playing = ($_.GetPlaybackInfo().PlaybackStatus -eq 'Playing') } })
+      [Console]::Out.WriteLine((@{ ok = $true; sessions = $rows } | ConvertTo-Json -Compress -Depth 3)); [Console]::Out.Flush(); continue
+    }
     $s = $null
-    if ($c.app) { $s = $sessions | Where-Object { $_.SourceAppUserModelId -like ('*' + $c.app + '*') } | Select-Object -First 1 }
-    if (-not $s) { $s = $mgr.GetCurrentSession() }
+    if ($c.app) { $s = $sessions | Where-Object { $_.SourceAppUserModelId -eq $c.app } | Select-Object -First 1 }
+    if (-not $s) { [Console]::Out.WriteLine('{"ok":false,"error":"that player is gone"}'); [Console]::Out.Flush(); continue }
     if (-not $s) { [Console]::Out.WriteLine('{"ok":false,"error":"nothing is playing or paused in any app"}'); [Console]::Out.Flush(); continue }
     $before = State $s
     $done = $true
@@ -262,7 +266,67 @@ def warm() -> None:
     threading.Thread(target=DESKTOP._start, daemon=True).start()
 
 
-async def control(cmd: dict, *, page=None, front_is_browser: bool = False) -> tuple[str, str]:
+def front_app() -> str:
+    """The program of the window in front, as a lower-case name without .exe ("spotify", "chrome")."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+        pid = wintypes.DWORD()
+        u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+        h = k.OpenProcess(0x1000, False, pid.value)  # (query limited information)
+        if not h:
+            return ""
+        try:
+            buf, n = ctypes.create_unicode_buffer(520), wintypes.DWORD(520)
+            if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                return ""
+        finally:
+            k.CloseHandle(h)
+        return re.sub(r"\.exe$", "", buf.value.replace("/", "\\").rsplit("\\", 1)[-1], flags=re.I).casefold()
+    except Exception:
+        return ""
+
+
+def _belongs(app_id: str, program: str) -> bool:
+    """Is this media session (Windows' id for its app: "Spotify.exe", "Chrome", "SpotifyAB.SpotifyMusic_…!Spotify")
+    the program's own?"""
+    a, p = (app_id or "").casefold(), (program or "").casefold()
+    if not a or not p:
+        return False
+    tail = re.split(r"[!\\]", a)[-1].removesuffix(".exe")
+    return p in a or tail in p or p.removeprefix("ms") == tail.removeprefix("ms")
+
+
+def _short(app_id: str) -> str:
+    name = re.split(r"[!\\]", app_id or "")[-1].removesuffix(".exe")
+    return re.sub(r"^.*\.", "", name) or app_id or "an app"
+
+
+def which_session(sessions: list[dict], program: str, op: str) -> tuple[dict | None, str]:
+    """The player meant: the window in front's own; else the one thing playing (for play, the one paused);
+    never a guess between several. -> (session, why not)."""
+    mine = [x for x in sessions if _belongs(x.get("app", ""), program)]
+    if mine:
+        return (next((x for x in mine if x.get("playing")), mine[0])), ""
+    if op == "play":
+        pool = [x for x in sessions if not x.get("playing")]
+    else:
+        pool = [x for x in sessions if x.get("playing")]
+    if len(pool) == 1:
+        return pool[0], ""
+    if not sessions:
+        return None, "nothing is playing or paused in any app"
+    names = ", ".join(sorted({_short(x.get("app", "")) for x in (pool or sessions)}))
+    return None, (f"the window in front has no player, and several apps have one ({names}): bring the one meant to the "
+                  "front, or name it" if pool else f"nothing is {'paused' if op == 'play' else 'playing'} ({names} "
+                  "{'is' if len(sessions) == 1 else 'are'} {'playing' if op == 'play' else 'paused'})")
+
+
+async def control(cmd: dict, *, page=None, front_is_browser: bool = False, program: str | None = None) -> tuple[str, str]:
     """Carry out a media command -> (status for the act result, error). `page` is an async callable that
     asks the web page in front (the extension) and returns its answer or None."""
     import asyncio
@@ -272,7 +336,7 @@ async def control(cmd: dict, *, page=None, front_is_browser: bool = False) -> tu
         if page is None:
             break
         try:
-            web = await page(cmd)
+            web = await page({**cmd, "elsewhere": True})  # (another tab only if it is the one making sound)
         except Exception:
             web = None
         if isinstance(web, dict) and web.get("ok"):
@@ -281,16 +345,34 @@ async def control(cmd: dict, *, page=None, front_is_browser: bool = False) -> tu
             break
         await asyncio.sleep(1.0)
     use_web = isinstance(web, dict) and web.get("ok") and (web.get("focused", True) or front_is_browser)
-    page_in_front = isinstance(web, dict) and (web.get("focused") or front_is_browser)
-    if not use_web and page_in_front and cmd["op"] not in ("play", "pause", "toggle", "state"):
-        # The page in front has no player: a time or speed meant for it must not move another app's sound.
+    if front_is_browser and not use_web:
+        # The page being looked at decides. Windows' media controls pick a player of their own (another tab's, the
+        # last one started): never used for a browser in front, so another video is never paused by mistake.
+        if not isinstance(web, dict):
+            return "", (f"media {cmd['op']}: the page in front didn't answer, so its player can't be reached (Skyhand's "
+                        "browser extension may be off or out of date: turn it on or reload it)")
+        if web.get("elsewhere") is None and "tabs playing sound" not in str(web.get("error")):
+            got_other = await _other_app(cmd, program, exclude_browser=True)
+            if got_other is not None:
+                return got_other
         return "", (f"media {cmd['op']}: {web.get('error') or 'no player on this page'} (the video may not have "
                     "loaded yet, or a box on the page is in front of it: close that, then try again)")
     if use_web:
         before, after = web.get("before") or {}, web
-        after.setdefault("where", "web page")
+        after.setdefault("where", "the page in front")
     else:
-        got = await asyncio.to_thread(DESKTOP.ask, cmd)
+        sessions = await asyncio.to_thread(DESKTOP.ask, {"op": "list"})
+        if not sessions.get("ok"):
+            return "", f"media {cmd['op']}: {sessions.get('error') or 'no player answered'}"
+        prog = front_app() if program is None else program
+        meant, why = which_session(sessions.get("sessions") or [], prog, cmd["op"])
+        if meant is None:
+            return "", f"media {cmd['op']}: {why}"
+        got = await asyncio.to_thread(DESKTOP.ask, {**cmd, "app": meant["app"]})
+        if got.get("ok") and not _belongs(meant["app"], prog):
+            got["where"] = f"{_short(meant['app'])}, the one app playing"
+        elif got.get("ok"):
+            got["where"] = _short(meant["app"])
         if not got.get("ok"):
             why = got.get("error") or "no player answered"
             if isinstance(web, dict) and web.get("error") and front_is_browser:
@@ -301,6 +383,32 @@ async def control(cmd: dict, *, page=None, front_is_browser: bool = False) -> tu
             return "", f"media seek: that player doesn't let anyone jump to a time ({describe(after)})"
         if cmd["op"] == "volume":
             return "", "media volume: Windows' media controls have no volume; use the app's own volume control"
+    return _report(cmd, before, after)
+
+
+async def _other_app(cmd: dict, program, *, exclude_browser: bool):
+    """With a page in front that has no player: another app's player (not the browser's own, whose tabs the
+    extension already looked at), only when it is the one thing playing. None when there is none such."""
+    import asyncio
+
+    if cmd["op"] not in ("pause", "toggle", "play"):
+        return None
+    sessions = await asyncio.to_thread(DESKTOP.ask, {"op": "list"})
+    prog = front_app() if program is None else program
+    rows = [x for x in (sessions.get("sessions") or []) if not (exclude_browser and _belongs(x.get("app", ""), prog))]
+    if not rows:
+        return None
+    meant, _ = which_session(rows, "", cmd["op"])
+    if meant is None:
+        return None
+    got = await asyncio.to_thread(DESKTOP.ask, {**cmd, "app": meant["app"]})
+    if not got.get("ok"):
+        return None
+    got["where"] = f"{_short(meant['app'])}, the one app playing"
+    return _report(cmd, got.get("before") or {}, got)
+
+
+def _report(cmd: dict, before: dict, after: dict) -> tuple[str, str]:
     wrong = check(cmd, before, after)
     if wrong:
         return "", f"media {cmd['op']} didn't take: {wrong} ({describe(after)})"

@@ -25,3 +25,14 @@ def test_set_up_copies_the_extension_and_an_app_update_refreshes_it(tmp_path):
 
 def test_the_bundled_extension_is_found_in_a_source_checkout():
     assert ext.bundled() is not None and ext.version(ext.bundled())
+
+
+def test_a_new_build_with_the_same_version_still_updates_the_folder(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    (src / "manifest.json").write_text('{"version": "1.0"}')
+    (src / "background.js").write_text("old")
+    ext.sync(create=True, src=src, dst=dst)
+    (src / "background.js").write_text("new")
+    ext.sync(src=src, dst=dst)
+    assert (dst / "background.js").read_text() == "new"

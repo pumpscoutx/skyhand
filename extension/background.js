@@ -84,8 +84,39 @@ async function discoverBrain() {
   return false;
 }
 
+// Loaded from a folder ("Load unpacked"), the browser keeps running the code it read when it started, even after an
+// app update wrote new files there. So what the files hold now is compared with what they held when this ran first:
+// changed, the extension reloads itself and runs the new code.
+const OWN_FILES = ["manifest.json", "background.js", "page_read.js", "page_media.js", "page_act.js", "ui/format.js"];
+async function filesStamp() {
+  try {
+    const parts = await Promise.all(OWN_FILES.map((f) => fetch(chrome.runtime.getURL(f), { cache: "no-store" }).then((r) => (r.ok ? r.text() : ""))));
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(parts.join("\u0000")));
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
+}
+// (The stamp is kept when the browser reads the code, on install and on each reload, not when this worker wakes up:
+// a worker that wakes later still runs the code read then, while the files may be newer.)
+chrome.runtime.onInstalled.addListener(async () => {
+  const stamp = await filesStamp();
+  if (stamp) await chrome.storage.local.set({ loadedStamp: stamp });
+});
+async function reloadIfUpdated() {
+  const now = await filesStamp();
+  if (!now) return;
+  const { loadedStamp } = await chrome.storage.local.get("loadedStamp");
+  if (!loadedStamp) await chrome.storage.local.set({ loadedStamp: now });
+  else if (loadedStamp !== now) {
+    await chrome.storage.local.set({ loadedStamp: now });  // (once: never a reload loop)
+    chrome.runtime.reload();
+  }
+}
+
 async function connect() {
   clearTimeout(reconnectTimer);
+  reloadIfUpdated();
   if (ws) return;
   if (!settings.token || auto !== "no") {
     setConn("connecting", "");
@@ -278,19 +309,35 @@ async function answerPageRead(id) {
 }
 
 // The front tab's player, controlled directly (page_media.js), in whichever frame has it: an embedded player counts.
+async function mediaInTab(tabId, cmd) {
+  // First where the players are (every frame, nothing changed), then the change in that one frame only.
+  const looked = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: controlMedia, args: [{ op: "state" }], injectImmediately: true });
+  const seen = looked.filter((r) => r && r.result);
+  const pick = seen.find((r) => r.result.ok && r.result.playingNow) || seen.find((r) => r.result.ok && r.result.current > 0) || seen.find((r) => r.result.ok) || seen[0];
+  if (!pick) throw new Error("the page gave nothing");
+  let got = pick.result;
+  if (got.ok && cmd && cmd.op !== "state") {
+    const [res] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [pick.frameId] }, func: controlMedia, args: [cmd], injectImmediately: true });
+    got = (res && res.result) || { ok: false, error: "the player gave nothing" };
+  }
+  return got;
+}
+
 async function answerPageMedia(id, cmd) {
   try {
     if (front.tabId == null) await findFront();
     if (front.tabId == null) throw new Error("no page in front");
-    // First where the players are (every frame, nothing changed), then the change in that one frame only.
-    const looked = await chrome.scripting.executeScript({ target: { tabId: front.tabId, allFrames: true }, func: controlMedia, args: [{ op: "state" }], injectImmediately: true });
-    const seen = looked.filter((r) => r && r.result);
-    const pick = seen.find((r) => r.result.ok && r.result.playingNow) || seen.find((r) => r.result.ok && r.result.current > 0) || seen.find((r) => r.result.ok) || seen[0];
-    if (!pick) throw new Error("the page gave nothing");
-    let got = pick.result;
-    if (got.ok && cmd && cmd.op !== "state") {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId: front.tabId, frameIds: [pick.frameId] }, func: controlMedia, args: [cmd], injectImmediately: true });
-      got = (res && res.result) || { ok: false, error: "the player gave nothing" };
+    // The player of the page in front: the one being looked at.
+    let got = await mediaInTab(front.tabId, cmd);
+    if (!got.ok && cmd && cmd.elsewhere) {
+      // No player in front: another tab only when it is the one tab making sound (never a guess between several).
+      const others = (await chrome.tabs.query({ audible: true })).filter((t) => t.id !== front.tabId);
+      if (others.length === 1) {
+        const there = await mediaInTab(others[0].id, cmd);
+        if (there.ok) got = { ...there, where: `the tab "${(others[0].title || "").slice(0, 60)}"`, elsewhere: true };
+      } else if (others.length > 1) {
+        got = { ...got, error: `${got.error}; tabs playing sound: ${others.map((t) => `"${(t.title || "").slice(0, 40)}"`).join(", ")}` };
+      }
     }
     send({ type: "page.result", id, result: { ...got, focused: front.focused } });
   } catch (e) {

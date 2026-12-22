@@ -44,6 +44,16 @@ def version(folder: Path | None) -> str:
         return ""
 
 
+def contents(folder: Path) -> str:
+    """A fingerprint of every file the extension is made of."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for f in sorted(p for p in folder.rglob("*") if p.is_file() and p.name not in SKIP and "__pycache__" not in p.parts):
+        h.update(f.relative_to(folder).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
 def sync(create: bool = False, src: Path | None = None, dst: Path | None = None) -> Path | None:
     """Copy the app's extension into the fixed folder when it is missing (create=True)
     or older. Returns the folder, or None when there is nothing to copy."""
@@ -51,8 +61,8 @@ def sync(create: bool = False, src: Path | None = None, dst: Path | None = None)
     dst = dst or target()
     if src is None or (not create and not dst.exists()):
         return dst if dst.exists() else None
-    if dst.exists() and version(dst) == version(src) and not create:
-        return dst
+    if dst.exists() and contents(dst) == contents(src) and not create:
+        return dst  # (by what the files hold, not the version number: a build can change them under the same version)
     tmp = dst.with_name(dst.name + ".new")
     shutil.rmtree(tmp, ignore_errors=True)
     shutil.copytree(src, tmp, ignore=lambda d, names: [n for n in names if n in SKIP or n == "__pycache__"])

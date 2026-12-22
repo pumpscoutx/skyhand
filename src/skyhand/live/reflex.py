@@ -7,7 +7,7 @@ and is told what was done, so it only confirms, or carries on with the rest.
 
 Only actions that are safe to get wrong are reflexes: opening and searching, moving around a page,
 clicking a link or button whose name is on screen (never one that sends, buys, deletes, submits or
-signs out), and media keys. Everything else waits for the model and its checks.
+signs out), and the player in front. Everything else waits for the model and its checks.
 """
 from __future__ import annotations
 
@@ -47,12 +47,17 @@ NAV = [
     (_cmd(r"zoom in|bigger"), ["press ctrl+="], "zoomed in"),
     (_cmd(r"zoom out|smaller"), ["press ctrl+-"], "zoomed out"),
 ]
-# Sound and playback: the system's media keys, which reach whatever is playing, in any app or site.
+# Sound and playback. The player meant is the one being looked at (the page or app in front; elsewhere only the one
+# thing playing), so these go through the media line, never the keyboard's media keys: Windows sends those to a
+# player of its own choosing (another tab's video while the user watches this one). Next and previous track have no
+# exact way to the player in front: they are left to the model. Volume up and down are the PC's own sound.
 MEDIA = [
-    (_cmd(r"(?:pause|resume|unpause)(?: (?:it|this|the (?:video|music|song)))?"), ["press playpause"], "play/pause"),
-    (_cmd(r"(?:un)?mute(?: (?:it|this|the sound))?"), ["press mute"], "mute"),
-    (_cmd(r"(?:next|skip(?: this)?) (?:song|track|video)"), ["press nexttrack"], "next track"),
-    (_cmd(r"previous (?:song|track|video)"), ["press prevtrack"], "previous track"),
+    (_cmd(r"pause(?: (?:it|this|that|the (?:video|music|song|audio|podcast|clip)))?(?: (?:video|song|clip))?|stop (?:the )?(?:video|music|song)"),
+     ["media pause"], "paused"),
+    (_cmd(r"(?:resume|unpause|play)(?: (?:it|this|that|the (?:video|music|song|audio|podcast|clip)))?"),
+     ["media play"], "playing"),
+    (_cmd(r"unmute(?: (?:it|this|that|the (?:sound|video|audio)))?(?: (?:video|audio|clip|song))?"), ["media unmute"], "unmuted"),
+    (_cmd(r"mute(?: (?:it|this|that|the (?:sound|video|audio)))?(?: (?:video|audio|clip|song))?"), ["media mute"], "muted"),
     (_cmd(r"turn (?:it|the volume) up|volume up|louder"), ["press volumeup"] * 3, "volume up"),
     (_cmd(r"turn (?:it|the volume) down|volume down|quieter"), ["press volumedown"] * 3, "volume down"),
 ]

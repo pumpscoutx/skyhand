@@ -3800,8 +3800,12 @@ class LiveAgent:
                     lines = [f"click {spot[0]} {spot[1]}"]
             self._shortcut_busy = True
             try:
-                async with self.act_lock:
-                    out = await self.s.live_act(lines)
+                if lines and all(MEDIA_LINE.match(l) for l in lines):  # (the player in front, read back)
+                    status, err = await self._media(lines[0])
+                    out = [status or f"error: {err}"]
+                else:
+                    async with self.act_lock:
+                        out = await self.s.live_act(lines)
             finally:
                 self._shortcut_busy = False
             status = out[-1] if out else "no result"

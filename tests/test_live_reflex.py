@@ -31,13 +31,16 @@ def test_harmless_commands_fire_at_once():
     assert match("open pricing", ELS).lines == ['click @"Pricing"']
 
 
-def test_playback_uses_the_systems_media_keys_for_any_player(monkeypatch):
+def test_playback_goes_to_the_player_in_front_never_the_media_keys(monkeypatch):
     monkeypatch.setattr(reflex, "IS_WINDOWS", True)
-    assert match("pause").lines == ["press playpause"]
-    assert match("skip this song").lines == ["press nexttrack"]
+    assert match("pause").lines == ["media pause"] and match("pause the video").lines == ["media pause"]
+    assert match("resume").lines == ["media play"] and match("mute this video").lines == ["media mute"]
+    assert match("unmute").lines == ["media unmute"]
+    assert match("skip this song") is None  # (no exact way to the player in front: the model's)
     assert match("turn it up").lines == ["press volumeup"] * 3
     for _, lines, _ in MEDIA:
-        assert all(parse_combo(l.split()[1])[0] in WINDOWS_VK for l in lines)
+        assert not any("playpause" in l or "nexttrack" in l or l == "press mute" for l in lines)
+        assert all(l.startswith("media ") or parse_combo(l.split()[1])[0] in WINDOWS_VK for l in lines)
     monkeypatch.setattr(reflex, "IS_WINDOWS", False)
     assert match("pause") is None
 
