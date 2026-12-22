@@ -49,6 +49,17 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     return c
 
 
+async def warm(base_url: str) -> None:
+    """Open the pooled connection to this address now (one HEAD request, no model call), so the first real
+    request doesn't pay for the connection and TLS setup."""
+    if not base_url.startswith("https://"):
+        return
+    try:
+        await client(base_url).head(base_url, timeout=5.0)
+    except Exception:
+        pass
+
+
 async def aclose_all() -> None:
     """Close this loop's pooled clients. Clients from another loop cannot be
     closed safely from here; they are dropped and reclaimed by the GC."""

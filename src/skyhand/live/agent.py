@@ -238,7 +238,7 @@ PICTURE_WAIT_S = 0.25  # for a picture taken after the last action
 TALKING_S = 12.0  # the screen is streamed while the user talks, and this long after
 NUDGE_AFTER_S, NUDGES = 0.35, 6  # a page still blank after this long is woken; and again, so often at most
 OPENING_WAIT_S = 4.0  # a page that shows nothing at all yet
-JUDGE_WAIT_S = 3.0
+JUDGE_WAIT_S = 4.5  # (usually ~1 s; a slow answer missed left a result unconfirmed, and the model went over it again)
 # The user wants to be told something: done only once there is an answer.
 ASKS_ANSWER = re.compile(r"\b(tell me|let me know|what|which|when|who|whose|where|why|how (?:much|many|long|far|old|big|high|tall|often))\b|\?\s*$", re.I)
 # Steps that can't be taken back, or that others see: a second look is worth its second.
@@ -4003,9 +4003,23 @@ class LiveAgent:
                 return f"already on {host}; don't type that URL again—use what's on screen."
         return ""
 
+    def _warm_judge(self) -> None:
+        """Open the judge's connection while the request is being worked on: its first answer otherwise also
+        waited for the connection to be set up, and missed its time (left unconfirmed)."""
+        base = getattr(getattr(self.decider, "provider", None), "base_url", "") or ""
+        if not base:
+            return
+        try:
+            from ..providers._http import warm
+
+            asyncio.get_running_loop().create_task(warm(base))
+        except RuntimeError:
+            pass  # (no loop: nothing to warm)
+
     def begin(self, request: str) -> None:
         """A new request: what finish checks against, and the state it compares with."""
         self.request = request
+        self._warm_judge()
         self._facts = None  # what the request says must be true (read on the first act)
         self._facts_blocked = False
         self._facts_said: set = set()
@@ -4279,6 +4293,7 @@ class LiveAgent:
                 downloaded = new
         p = None
         evidence = ""
+        self._judge_why = ""
         if downloaded and not problems:
             summary = f"{summary} (downloaded: {', '.join(sorted(downloaded)[:3])})".strip()
         elif not problems and not getattr(self, "failures", policy.FailureLog()).counts and \
@@ -4332,14 +4347,20 @@ class LiveAgent:
             evidence = text
             try:
                 answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []),
-                                                 JUDGE_WAIT_S + (2.0 if frame else 0.0))  # (a picture takes the judge 2-3 s)
+                                                 JUDGE_WAIT_S + (1.5 if frame else 0.0))  # (a picture takes the judge 2-3 s)
                 p = answers[0].probability if answers else None
                 self.metrics.decisions += 1
-            except Exception:
+                self._judge_why = "" if p is not None else "the check gave no answer"
+            except Exception as exc:
                 p = None
+                self._judge_why = ("the check didn't answer in time" if isinstance(exc, (asyncio.TimeoutError, TimeoutError))
+                                   else f"the check failed ({type(exc).__name__}: {str(exc)[:120]})")
             if p is not None and p < FINISH_THRESHOLD:
+                ran = getattr(self, "_ran", None)
                 problems.append("the answer leaves out or gets wrong something the screen or the command output shows: "
-                                "read it again, all of it, and answer from it" if ASKS_ANSWER.search(request) and answer.strip()
+                                "read it again, all of it, and answer from it"
+                                + (f". The output was:\n{ran[-1][-900:]}" if ran else "")
+                                if ASKS_ANSWER.search(request) and answer.strip()
                                 else "the screen does not show the request complete yet")
         if problems:
             status = "not_done" if p is not None or any("download" in x or "not seen" in x for x in problems) else "unverified"
@@ -4359,7 +4380,7 @@ class LiveAgent:
         self.outcome = {"status": status, "summary": summary, "answer": answer, "problems": problems, "p": p,
                         "evidence": evidence[:2500]}
         self.trace.append({"t": round(self.s.clock.now(), 3), "finish": self.outcome})
-        res = {"ok": True, "status": status, "why": "; ".join(problems)}
+        res = {"ok": True, "status": status, "why": "; ".join(problems) or (getattr(self, "_judge_why", "") if status == "unverified" else "")}
         if status == "confirmed" and answer.strip():
             await self.s.emit("say", text=answer.strip()[:300])  # the user sees the checked answer itself
             res["next"] = "Confirmed and shown to the user. Say nothing more."
