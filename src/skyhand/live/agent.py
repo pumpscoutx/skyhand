@@ -229,6 +229,9 @@ ROUNDS = 2  # the same batch this often in a request: going in circles
 PLAY_KEY = re.compile(r"^\s*press\s+(up|down|left|right)\s*$", re.I)  # the keys games and viewers are moved with
 READ_AHEAD_S = 0.35  # while a request is said: the screen read again at most this often
 AHEAD_GOOD_S = 2.5  # a read this recent stands for the screen when the request is sent, if nothing was done since
+FILE_WORK = re.compile(r"\b(?:(?:make|create|new)\b.{0,40}\bfolders?|move|copy|rename|sort|organi[sz]e|tidy|"
+                       r"put\b.{0,60}\b(?:in|into)\b|delete\b.{0,40}\bfiles?)\b", re.I | re.S)  # work on files
+DISK_PATH = re.compile(r"(?:[A-Za-z]:\\|\\\\)[^\"'\n]*")  # a folder on this PC, not a web address
 DONE_CLAIM = re.compile(r"\b(?:i'?ve|i have|it'?s (?:done|finished|complete)|(?:has|have) been|(?:is|are) now|all (?:done|set)|"
                         r"done|finished|completed?)\b", re.I)  # said of a request to do something: it is done
 WINDOW_LINE = re.compile(r'^\s*window\s+["\u201c]([^"\u201d]+)["\u201d]\s*$', re.I)  # an open window to the front, by its title
@@ -3637,6 +3640,11 @@ class LiveAgent:
                 "Do not repeat or recap what you already finished; work on this only.]\n"
                 + text
             )
+        front_folder = None
+        if not follow_up and FILE_WORK.search(request):  # which folder is in front: asked now, ready when needed
+            from ..act import shell as _shell
+
+            front_folder = asyncio.ensure_future(asyncio.to_thread(_shell.folder_in_front))
         did = ""
         if not skip_shortcut and not follow_up and getattr(self, "_strategy_phase_done", None) != request:
             did = await self._run_shortcut(request, allow_repeat=False)
@@ -3683,6 +3691,8 @@ class LiveAgent:
             note = self._routine_note(request)
             if note:
                 text += f"\n\n[Skyhand note] {note}"
+        if not follow_up and (tip := await self._folder_tip(request, front_folder)):
+            text += f"\n\n[Skyhand note] {tip}"
         scene = getattr(self.s, "scene", None)
         if callable(scene) and not follow_up:
             try:
@@ -4057,6 +4067,47 @@ class LiveAgent:
         return next((str(e.get("value") or e.get("title") or "") for e in els
                      if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
                      or str(e.get("title") or "").startswith("Page address")), "")
+
+    async def _folder_tip(self, request: str, looking: "asyncio.Future | None" = None) -> str:
+        """A folder is in front and the request makes, moves, copies, renames or sorts files: one run command does
+        it in one step, where menus take several clicks each (they cost ~9 s for three folders, a command ~2 s)."""
+        if not FILE_WORK.search(request):
+            return ""
+        m = DISK_PATH.search(self._address_now())
+        if not m:
+            for e in (getattr(self, "_screen_cache", None) or (0, []))[1] or []:
+                for t in (str(e.get("title") or ""), str(e.get("value") or "")):
+                    if re.match(r"\s*address\b", t, re.I) and (m := DISK_PATH.search(t)):
+                        break
+                if m:
+                    break
+        where = m.group(0).strip() if m else ""
+        if not where:  # (a file window often shows only the folder's name: Windows says which folder it is)
+            from ..act import shell
+
+            try:  # (started with the request, beside the screen read)
+                front = await asyncio.wait_for(asyncio.shield(looking) if looking is not None
+                                               else asyncio.to_thread(shell.folder_in_front), 0.6)
+            except Exception:
+                front = None
+            where = str(front) if front is not None else ""
+        if not where:
+            return ""
+        held = ""
+        import os
+
+        try:  # its real names: a file window often hides extensions ("notes" is notes.txt), and a command needs them
+            names = await asyncio.wait_for(asyncio.to_thread(
+                lambda: sorted((e.name + ("/" if e.is_dir() else "")) for e in os.scandir(where))), 0.3)
+            if names:
+                held = (f" It holds: {', '.join(names[:40])}" + (f" and {len(names) - 40} more" if len(names) > 40 else "")
+                        + " (these are the full names: use them).")
+        except Exception:
+            pass
+        return (f"The window in front shows the folder {where}.{held} For this, one run command (leave out in "
+                "\"folder\": it runs in that folder) does every part in one step, all in one act: e.g. run \"New-Item "
+                "-ItemType Directory 'A','B'; Move-Item '*.txt' 'A'; Rename-Item 'Old' 'New'\". Clicking menus "
+                "takes several steps for each item.")
 
     def _routine_note(self, request: str) -> str:
         """How a request of the same kind was done on this site before (routines.py), and where this one starts."""

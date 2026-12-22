@@ -135,6 +135,7 @@ def warm() -> None:
     def go() -> None:
         try:
             tools_here()
+            folder_in_front()  # (loads Windows' shell objects: the first lookup took ~0.4 s)
             subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "exit"], capture_output=True,
                            timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:
@@ -187,11 +188,48 @@ def gate(command: str, request: str, folder: Path) -> str:
     return ""
 
 
+# Run before each command. A step that fails stops the rest (a folder not made, then files "moved" into it, would be
+# files renamed to the folder's name). A move into a name with no extension that is no folder is refused: PowerShell
+# would rename the file to it (notes.txt becoming a file called "Text"), and the user's file seems gone.
+GUARD = (
+    "$ErrorActionPreference='Stop'; "
+    "function Move-Item { [CmdletBinding()] param("
+    "[Parameter(ValueFromPipelineByPropertyName=$true)][Alias('PSPath','LP')][string[]]$LiteralPath, "
+    "[Parameter(Position=0)][string[]]$Path, [Parameter(Position=1)][string]$Destination, "
+    "[switch]$Force, [switch]$PassThru) "
+    "begin { if ($Destination -and -not (Test-Path -LiteralPath $Destination -PathType Container) "
+    "-and -not [IO.Path]::GetExtension($Destination)) { throw \"no folder '$Destination' here: make it first "
+    "(nothing was moved into it)\" } } "
+    "process { $a = @{ Destination = $Destination; Force = $Force; PassThru = $PassThru }; "
+    "if ($LiteralPath) { Microsoft.PowerShell.Management\\Move-Item -LiteralPath $LiteralPath @a } "
+    "elseif ($Path) { $Path = @($Path | ForEach-Object { $p = $_; "
+    # "beach" when the window hides extensions: the one file called beach.<something>, when there is exactly one
+    "if (-not (Test-Path -Path $p) -and $p -notmatch '[*?\\[]' -and -not [IO.Path]::GetExtension($p)) { "
+    "$m = @(Get-ChildItem -File -Filter ($p + '.*') -ErrorAction SilentlyContinue); "
+    "if ($m.Count -eq 1) { $m[0].FullName } else { $p } } else { $p } }); "
+    "Microsoft.PowerShell.Management\\Move-Item -Path $Path @a } } }; "
+    # A file renamed to a name with no extension keeps its own, as the file window (which hides extensions) does:
+    # "shopping list" for notes.txt is shopping list.txt, not a file nothing opens.
+    "function Rename-Item { [CmdletBinding()] param("
+    "[Parameter(Position=0, ValueFromPipelineByPropertyName=$true)][Alias('PSPath','LiteralPath')][string]$Path, "
+    "[Parameter(Position=1)][string]$NewName, [switch]$Force, [switch]$PassThru) "
+    "process { $i = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue; "
+    "if (-not $i) { $i = Get-Item -Path $Path } "
+    "if (-not $i.PSIsContainer -and $i.Extension -and -not [IO.Path]::GetExtension($NewName)) { $NewName += $i.Extension } "
+    "Microsoft.PowerShell.Management\\Rename-Item -LiteralPath $i.FullName -NewName $NewName -Force:$Force -PassThru:$PassThru } }; "
+)
+
+
 async def run(command: str, folder: Path, timeout: float = TIMEOUT_S) -> tuple[int | None, str]:
     """-> (exit code, or None when it ran too long and was stopped; the output's last part)."""
     if sys.platform == "win32":
         argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; " + command]
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $Error.Clear(); "
+                + GUARD + "try {\n" + command + "\n} catch { [Console]::Out.WriteLine('FAILED STEP (the steps after it "
+                "were not run): ' + $_.Exception.Message); exit 1 }"
+                # a step that failed doesn't stop the rest, and PowerShell still says exit 0: said, at the end
+                + "\n; if ($Error.Count) { [Console]::Out.WriteLine('FAILED STEPS: ' + (($Error | ForEach-Object "
+                  "{ $_.Exception.Message }) -join ' | ')); exit 1 }"]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         argv, flags = ["/bin/sh", "-c", command], 0
@@ -273,6 +311,9 @@ def _size(n: int) -> str:
     return f"{n} B" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1 << 20 else f"{n / (1 << 20):.1f} MB"
 
 
+RENAMING = re.compile(r"\b(?:rename(?:-item)?|ren|mv|move(?:-item)?)\b", re.I)
+
+
 def what_changed(folder: Path, before: dict, after: dict, command: str) -> str:
     """'made talk_trimmed.wav (64 KB, plays 2.0 s); talk.wav plays 13.0 s': the outcome to judge the command by."""
     made = [n for n in after if n not in before]
@@ -313,6 +354,16 @@ def what_changed(folder: Path, before: dict, after: dict, command: str) -> str:
         same = [n for n in made if parent(n) == parent(g) and n.endswith("/") == kind_dir
                 and (kind_dir or after[n][0] == before[g][0])]
         others_gone = [n for n in gone if parent(n) == parent(g) and n.endswith("/") == kind_dir]
+        if len(same) > 1 and RENAMING.search(command):  # the command (or request) names which: "Rename-Item Photos Pictures"
+            gaps = {}
+            for n in same:  # the new name said closest after the old one ("Rename-Item 'Photos' 'Pictures'")
+                ms = re.finditer(rf"\b{re.escape(g.rstrip('/'))}\b(.{{0,80}}?)\b{re.escape(n.rstrip('/'))}\b", command, re.I | re.S)
+                gap = min((len(x.group(1)) for x in ms), default=None)
+                if gap is not None:
+                    gaps[n] = gap
+            best = sorted(gaps, key=gaps.get)
+            if best and (len(best) == 1 or gaps[best[0]] < gaps[best[1]]):
+                same, others_gone = best[:1], [g]
         if len(same) == 1 and len(others_gone) == 1:
             renamed.append(f"{g} → {same[0]}")
             made.remove(same[0])
@@ -373,5 +424,6 @@ async def carry_out(line: str, request: str) -> tuple[str, str, str]:
     if code is None:
         return "", shown, f"run: {out}"
     if code != 0:
-        return "", shown, f"run: exit code {code}: {out[-400:] or 'no output'}"
+        return "", shown, (f"run: exit code {code}: {out[-400:] or 'no output'}"
+                           + (f" (what it did do: {change})" if change else ""))
     return (f"ok: exit 0; {change}" if change else f"ok: exit 0, {len(out)} characters of output, no file made or changed"), shown, ""

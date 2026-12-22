@@ -112,3 +112,20 @@ def test_the_quicker_way_is_kept_not_the_shorter(tmp_path, monkeypatch):
     assert routines.learn("program:files", req, one, secs=5.0)  # a single command, quicker: replaces it
     assert not routines.learn("program:files", req, clicks, secs=9.0)  # slower than what is kept
     assert routines.recall("program:files", req).lines[0].startswith("run ")
+
+
+def test_a_folder_in_front_with_file_work_gets_the_one_command_tip_with_real_names(tmp_path):
+    (tmp_path / "notes.txt").write_text("x")
+    (tmp_path / "Photos").mkdir()
+    a = LiveAgent.__new__(LiveAgent)
+    a._screen_cache = (0, [{"title": f"Address: {tmp_path}"}])
+    tip = asyncio.run(a._folder_tip("move notes.txt into a new folder called Text"))
+    assert "one run command" in tip and "notes.txt" in tip and "Photos/" in tip
+    assert asyncio.run(a._folder_tip("what is the biggest file here")) == ""
+    a._screen_cache = (0, [{"title": "Address and search bar", "value": "https://example.com"}])
+    import skyhand.act.shell as sh
+    old, sh.folder_in_front = sh.folder_in_front, lambda: None
+    try:
+        assert asyncio.run(a._folder_tip("sort the files by type into folders")) == ""
+    finally:
+        sh.folder_in_front = old
