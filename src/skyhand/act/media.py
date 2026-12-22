@@ -136,6 +136,21 @@ def disagrees(request: str, acted: list[str]) -> list[str]:
     return out
 
 
+MEDIA_WORDS = re.compile(
+    r"\b(skip|seek|jump|go|move|rewind|fast|forward|ahead|back(?:wards?)?|to|by|the|this|that|it|its|a|an|and|then|"
+    r"video|song|music|audio|track|clip|movie|film|podcast|episode|sound|player|playback|minutes?|mins?|seconds?|secs?|"
+    r"hours?|play(?:ing)?|pause|resume|stop|mute|unmute|speed|rate|double|half|normal|times|x|volume|louder|quieter|"
+    r"up|down|start|beginning|end|from|at|in|on|please|can|you|could|sky|skyhand|now|again|set|make|turn|put|percent)\b"
+    r"|\d+(?::\d+)*(?:\.\d+)?(?:%|(?:x|s|m|h)\b)?|[,.!?:%+\-]", re.I)
+
+
+def only_media(request: str) -> bool:
+    """Is the request nothing but things a player does (times, play, pause, speed, volume)? Then the player's
+    own state, read back, is the whole proof."""
+    rest = MEDIA_WORDS.sub(" ", request or "")
+    return not re.search(r"[^\W\d_]{2,}", rest)
+
+
 # ------------------------------------------------------------- desktop: Windows' media controls
 
 HELPER = r"""

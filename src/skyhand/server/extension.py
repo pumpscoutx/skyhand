@@ -235,6 +235,22 @@ async def page_media(cmd: dict, timeout: float = 2.5) -> dict | None:  # (one ac
     return None
 
 
+async def page_act(cmd: dict, timeout: float = 1.2) -> dict | None:
+    """A control in the front tab used directly (extension/page_act.js): what it did, {"ok": False, "why"...}, or
+    None with no extension connected or no answer in time."""
+    for link in reversed(_links):
+        if time.monotonic() < getattr(link, "page_quiet_until", 0.0):
+            continue
+        try:
+            fut = asyncio.run_coroutine_threadsafe(link.ask_page(timeout, kind="page.act", cmd=cmd), link.loop)
+            got = await asyncio.wait_for(asyncio.wrap_future(fut), timeout + 0.1)
+        except Exception:
+            got = None
+        if isinstance(got, dict):
+            return got if "ok" in got else {"ok": False, "why": str(got.get("error") or "no answer")}
+    return None
+
+
 PAGE_QUIET_S = 1.0  # (a page in the middle of loading can be slow once; Windows' list stands meanwhile)
 
 

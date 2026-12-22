@@ -76,6 +76,9 @@ EL_FIND_FIRST, DOCUMENT, TEXT_PATTERN, TEXT_DOCUMENT_RANGE, RANGE_GET_TEXT = 5, 
 TEXT_RANGE_FROM_CHILD, EL_CURRENT_NAME, BUTTON = 4, 23, 50000
 IID_TEXT = "{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}"
 IID_SCROLL_ITEM = "{b488300f-d015-4f19-9c29-bb595e3645ef}"
+UIA_ELEMENT_FROM_POINT, UIA_CONTROL_VIEW_WALKER, WALKER_PARENT = 7, 14, 3
+RANGE_VALUE_PATTERN, IID_RANGE_VALUE = 10003, "{59213f4f-7346-49e5-b120-80555987a148}"
+RV_SET, RV_VALUE, RV_READ_ONLY, RV_MAX, RV_MIN = 3, 4, 5, 6, 7
 
 
 def tidy_text(text: str) -> str:
@@ -514,6 +517,54 @@ class _Reader:
             return _call(pat, 3) == 0
         finally:
             _release(pat)
+
+    def set_range_at(self, x: float, y: float, value: float | None) -> dict:
+        """The slider at this point (screen pixels), or the one holding what is there, set to `value` as its app
+        sets it (no keys, no dragging): {"ok", "before", "after", "min", "max"}; value None only reads it."""
+        with self._lock:
+            uia = self._uia()
+            el, walker = ctypes.c_void_p(), ctypes.c_void_p()
+            if _call(uia, UIA_ELEMENT_FROM_POINT, wintypes.POINT(round(x), round(y)), ctypes.byref(el),
+                     argtypes=(wintypes.POINT, ctypes.POINTER(ctypes.c_void_p))) != 0 or not el:
+                return {"ok": False, "why": "nothing there"}
+            _call(uia, UIA_CONTROL_VIEW_WALKER, ctypes.byref(walker), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+            pat = ctypes.c_void_p()
+            try:
+                for _ in range(3):  # the slider itself, or its thumb inside it
+                    iid = GUID.parse(IID_RANGE_VALUE)
+                    if _call(el, EL_GET_CURRENT_PATTERN_AS, RANGE_VALUE_PATTERN, ctypes.byref(iid), ctypes.byref(pat),
+                             argtypes=(ctypes.c_int, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p))) == 0 and pat:
+                        break
+                    parent = ctypes.c_void_p()
+                    if not walker or _call(walker, WALKER_PARENT, el, ctypes.byref(parent),
+                                           argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))) != 0 or not parent:
+                        break
+                    _release(el)
+                    el = parent
+                if not pat:
+                    return {"ok": False, "why": "no slider there that can be set directly"}
+
+                def num(slot: int) -> float:
+                    v = ctypes.c_double()
+                    _call(pat, slot, ctypes.byref(v), argtypes=(ctypes.POINTER(ctypes.c_double),))
+                    return v.value
+
+                ro = ctypes.c_int()
+                _call(pat, RV_READ_ONLY, ctypes.byref(ro), argtypes=(ctypes.POINTER(ctypes.c_int),))
+                before, lo, hi = num(RV_VALUE), num(RV_MIN), num(RV_MAX)
+                if value is None:
+                    return {"ok": True, "before": before, "after": before, "min": lo, "max": hi}
+                if ro.value:
+                    return {"ok": False, "why": "that slider can't be set directly", "before": before}
+                if hi > lo and not lo - 1e-9 <= value <= hi + 1e-9:
+                    return {"ok": False, "why": f"{value:g} is outside its range ({lo:g} to {hi:g})", "before": before}
+                if _call(pat, RV_SET, ctypes.c_double(value), argtypes=(ctypes.c_double,)) != 0:
+                    return {"ok": False, "why": "its app refused the value", "before": before}
+                return {"ok": True, "before": before, "after": num(RV_VALUE), "min": lo, "max": hi}
+            finally:
+                _release(pat)
+                _release(el)
+                _release(walker)
 
     def reveal(self, name: str) -> str:
         """Scroll the control with exactly this name, or showing exactly these words, into view, as its app
@@ -1025,6 +1076,17 @@ def find_named(words: str) -> list[Element]:
     """What is in view with these words in its name (the app searches)."""
     r = _the_reader()
     return r.named(words) if r else []
+
+
+def set_range_at(x: float, y: float, value: float | None) -> dict:
+    """Set the slider at this point (screen pixels) directly, as its app does (see _Reader.set_range_at)."""
+    r = _the_reader()
+    if r is None:
+        return {"ok": False, "why": "not on Windows"}
+    try:
+        return r.set_range_at(x, y, value)
+    except OSError as exc:
+        return {"ok": False, "why": str(exc)}
 
 
 def reveal(name: str) -> str:

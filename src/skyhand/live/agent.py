@@ -1311,6 +1311,10 @@ class LiveAgent:
                 strict = verb0 in ("click", "double", "move")
                 cell = grid_cell(desc, await self._read_elements(recent=True) or [])  # a square of a drawn board, by its labels
                 f = _square(desc, cell) if cell else await self._found_before(desc) if strict else None
+                labelled = re.fullmatch(r"\s*([^:]{1,40}?)\s*:\s*(.+?)\s*", desc)
+                if f is None and strict and labelled:  # "Country: Choose…": written as the page shows it, label first
+                    f = await self.resolver.find(labelled.group(1), wait_s=0.0, strict=True)
+                    desc = labelled.group(1) if f is not None else desc
                 if f is None and strict and re.search(r"(?:\.\.\.|…)\s*$", desc) and len(desc.split()) <= 3:
                     # ("Save As...": short; "Start typing your notes…" is a field's hint, not a command)
                     f = await self._menu_command(desc)  # "Fill...": a command of an opened menu the list may not show
@@ -1875,7 +1879,8 @@ class LiveAgent:
             end, text = self._given.get(_address(await self._snapshot(recent=True) or set()), (0, ""))
             if self._scrolls > 2 and text and self._page_text and (end >= len(self._page_text[1]) or self._scrolls > 4):
                 return {"ok": False, "error": "Scrolling shows nothing you don't have: you were given the text of this page. "
-                        f"Take what is needed from it and do the next step. The request is: {request_short(self.request)}"}
+                        f"Take what is needed from it and do the next step; a control further down is clicked by its name "
+                        f"(Skyhand brings it into view). The request is: {request_short(self.request)}"}
         else:
             self._scrolls = 0
         loop = next((i for i, l in enumerate(lines) if UNTIL.match(l)), None)
@@ -2220,6 +2225,7 @@ class LiveAgent:
     async def _set(self, line: str) -> tuple[str, str]:
         """Move a slider to a value, with its arrow keys, reading it after each step: (what was done, what went wrong)."""
         name, want = SET_LINE.match(line).groups()
+        name = name.strip().rstrip(":").strip() or name  # written as the label reads ("Volume:"): the control is "Volume"
         from .setters import wanted_date
 
         if re.fullmatch(r"\d{1,2}", want.strip()):  # a count behind +/− buttons ("Adults" 2), unless it is a slider
@@ -2237,10 +2243,27 @@ class LiveAgent:
 
         async def now() -> float | None:
             for e in await self._read_elements(fresh=True) or []:
-                if e.get("role") == "AXSlider" and abs(e["x"] + e["w"] / 2 - f.x) < 400 and str(e.get("title")) == name.split(" near ")[0]:
+                if e.get("role") == "AXSlider" and abs(e["x"] + e["w"] / 2 - f.x) < 400 \
+                        and str(e.get("title")).strip().rstrip(":").casefold() == name.split(" near ")[0].casefold():
                     return slider_value(str(e.get("value") or ""))
             return None
 
+        setter = getattr(self.s, "set_slider", None)
+        if setter is not None:  # set as its app sets it, at once: exact, no keys (a standard slider of any app or page)
+            shown = await now()
+            got = await setter(f.x, f.y, None)
+            # (only where its own number is the one it shows: a time slider may count in other units)
+            if got.get("ok") and shown is not None and abs(float(got["before"]) - shown) < 1e-6:
+                got = await setter(f.x, f.y, goal)
+                if got.get("ok"):
+                    end = time.monotonic() + 0.6
+                    while time.monotonic() < end:
+                        await asyncio.sleep(0.05)
+                        if (last := await now()) is not None and abs(last - goal) < 1e-6:
+                            self.last_act_t = self.s.clock.now()
+                            return f"set {name} to {want} (directly; it shows {last:g})", ""
+                elif "outside its range" in str(got.get("why")):
+                    return "", f"{name}: {got['why']}"
         out = await self.s.live_act([f"click {f.x} {f.y}"])
         if failed(out[-1]):
             return "", out[-1]
@@ -2529,9 +2552,13 @@ class LiveAgent:
         was = None  # the screen before a line whose outcome is read next
         tool, stroked = None, False  # the drawing tool clicked last, and whether a shape was drawn with it
         typed_over = None  # the screen before words were typed into a box that suggests entries
+        skip_next: set[int] = set()  # lines a direct choice has done already
         async with self.act_lock:
             for idx, line in enumerate(lines):
                 self._last_found = None
+                if idx in skip_next:
+                    done.append(f"{line.strip()[:80]} (ok: done with the choice above)")
+                    continue
                 if NOTE_LINE.match(line):
                     err = await self._note(NOTE_LINE.match(line).group(1), was)
                     if err:
@@ -2752,9 +2779,22 @@ class LiveAgent:
                 if verb != "stroke":
                     stroked = False
                 picking = verb == "click" and _is_pick_list(self._last_found)
-                option = picking and option_aimed_at(line, self._last_found.label)
+                typed_next = re.match(r'\s*type\s+"(.+)"\s*$', lines[idx + 1]) if idx + 1 < len(lines) else None
+                # (the option typed next is the choice: the words of the click may be what the dropdown shows now)
+                option = picking and not typed_next and option_aimed_at(line, self._last_found.label)
+                direct = ""
+                if picking and not option and typed_next:
+                    # click @"Country" then type "Portugal": the page's own dropdown takes the choice at once
+                    direct = await self._choose_in_page(resolved, self._last_found, typed_next.group(1))
+                    if direct:
+                        skip_next.add(idx + 1)
+                        if idx + 2 < len(lines) and re.fullmatch(r"\s*press\s+(?:enter|return)\s*", lines[idx + 2], re.I):
+                            skip_next.add(idx + 2)
+                        picking = False
                 if option:  # click @"Friday" landed on the Day dropdown: choose Friday in it
-                    batch += [f'type "{option}"', "press enter"]
+                    direct = await self._choose_in_page(resolved, self._last_found, option)
+                    if not direct:
+                        batch += [f'type "{option}"', "press enter"]
                     picking = False
                 chose = option or (batch[-1] == "press enter" and verb == "type" and re.search(r'"(.*)"', resolved))
                 dropdown = self._last_found if option else (dropdown if verb == "type" else self._last_found)
@@ -2781,7 +2821,7 @@ class LiveAgent:
                 opener = getattr(self.s, "open_url", None) if verb == "goto" else None
                 if opener is not None and needs_what_is_open(request) and self._theirs(await self._snapshot(recent=True) or set()):
                     await self.s.live_act(["press ctrl+t", "wait 250"])  # the user needs the tab that is open
-                out = [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
+                out = [direct] if direct else [await self._goto(resolved, opener)] if opener is not None else await self.s.live_act(batch)
                 if opener is not None:
                     self._mine.add(_site(_address(await self._snapshot(fresh=True) or set())))
                 status = out[-1] if out else "no result"
@@ -3754,6 +3794,20 @@ class LiveAgent:
         await self.s.ring.wait_for(lambda f: f.t > t, timeout=4)
         return f"{line} (ok)"
 
+    async def _choose_in_page(self, resolved: str, found, option: str) -> str:
+        """The option chosen in the page's own dropdown directly (extension/page_act.js): its status, or "" to
+        choose it with the keyboard as before."""
+        act = getattr(self.s, "page_act", None)
+        m = re.fullmatch(r"\s*click\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s*", resolved or "")
+        if act is None or m is None or found is None or not self._address_now():
+            return ""
+        name = re.sub(r"^\S+ ", "", found.label).strip("'\"")
+        await self.s.live_act([f"move {m.group(1)} {m.group(2)}"])  # Sky's cursor goes there, as for a click
+        got = await act(float(m.group(1)), float(m.group(2)), "choose", name, option)
+        if isinstance(got, dict) and got.get("ok"):
+            return f"{resolved} (ok: {got.get('did')} in {name!r}, in the page)"
+        return ""
+
     async def _media(self, line: str) -> tuple[str, str]:
         """media seek 1:23 / play / pause / speed 1.5 ...: the player in front, directly (act/media.py)."""
         from ..act import media
@@ -4137,7 +4191,7 @@ class LiveAgent:
             missing = [v for v in missing if v not in worked_out(claim_vals, [v for v in claim_vals if v not in missing], request,
                                                                  screen)]
         wrong = await self._facts_wrong()
-        from ..act.media import disagrees
+        from ..act.media import disagrees, only_media
 
         wrong += disagrees(request, self.acted)  # the player as it stands against what was asked: play, pause, mute
         from .facts import unfilled
@@ -4235,6 +4289,10 @@ class LiveAgent:
             # without a model call (~1 s saved, and no false "not done" on a plain confirmation).
             p = 1.0
             summary = f"{summary} (confirmed by the page's own confirmation)".strip()
+        elif not problems and self.acted and all(re.match(r"\s*media\b.*\(ok:", a, re.S) for a in self.acted) \
+                and only_media(request):
+            p = 1.0  # (the player itself read back where it stands, and the request asks nothing else of it)
+            summary = f"{summary} (the player shows it)".strip()
         elif not problems and (self._seen_to_work(request, answer) or ASKS_PLAN.search(request) and not has_consequence(request)):
             p = 1.0  # (a plan: its facts were noted from pages and it has its times, see plan_lacks)
         elif not problems and self.decider is not None:

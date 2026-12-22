@@ -536,12 +536,43 @@ def closes_the_window(el: dict | None, candidates: list[dict]) -> bool:
                and abs(_centre(e)[1] - cy) <= 12 for e in candidates)
 
 
+# Controls that do what can't be taken back, and the words of a request that ask for that: clicked only when asked.
+CONSEQUENTIAL = (
+    (re.compile(r"^(?:add to (?:cart|basket|bag|trolley)|buy\b|purchase|place (?:the )?order|order now|check ?out|pay\b|"
+                r"proceed to (?:checkout|payment))"),
+     re.compile(r"\b(buy|purchase|order|check ?out|pay|add\b.{0,40}\b(?:cart|basket|bag|trolley))"), "buy something"),
+    (re.compile(r"^(?:close|delete|deactivate|terminate|cancel) (?:my |your |the )?account"),
+     re.compile(r"\b(close|delete|deactivate|terminate|cancel)\b.{0,30}\baccount"), "close an account"),
+    (re.compile(r"^(?:delete|erase|empty (?:the )?trash|permanently delete)\b"),
+     re.compile(r"\b(delete|erase|empty|wipe|get rid|clear|remove|tidy|clean)"), "delete something"),
+    (re.compile(r"^(?:un)?subscribe\b"), re.compile(r"\b(?:un)?subscribe"), "change a subscription"),
+    (re.compile(r"^(?:sign|log) ?out\b"), re.compile(r"\b(?:sign|log) ?out"), "sign out"),
+    (re.compile(r"^(?:send|post|publish|tweet|share)\b(?! feedback form)"),
+     re.compile(r"\b(send|post|publish|tweet|share|reply|email|e-mail|message|text|dm)\b"), "send or post something"),
+    (re.compile(r"^(?:book|reserve|confirm (?:booking|reservation))\b"), re.compile(r"\b(book|reserv)"), "make a booking"),
+)
+
+
+def consequential(desc: str, request: str) -> str:
+    """What the control called `desc` would do that the request doesn't ask for, or ""."""
+    low = re.sub(r"^\W+", "", (desc or "").casefold()).strip()
+    for control, asked, what in CONSEQUENTIAL:
+        if control.search(low) and not asked.search((request or "").casefold()):
+            return what
+    return ""
+
+
 def forbid_click(desc: str, request: str) -> str:
-    """Block resolving a click to navigation chrome the user did not ask for."""
+    """Block resolving a click to navigation chrome the user did not ask for, or to a control that does what
+    can't be taken back (buy, delete, send...) when the request doesn't ask for that."""
     from .click_target import wants_message_field
 
     low = (desc or "").casefold()
     req = (request or "").casefold()
+    what = consequential(desc, request)
+    if what:
+        return (f"{desc!r} would {what}, and the request doesn't ask for that: leave it alone and do only what was "
+                "asked (to get past a pop-up, use its close or \"no thanks\" button).")
     if wants_message_field(desc) or re.search(r"\btype\b.{0,60}\b(?:here|chat|message|composer)\b", req):
         if re.match(r"(?:start |create |open )?(?:a )?new\b", low) and not re.search(r"\bnew\b", req):
             return (

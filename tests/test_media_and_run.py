@@ -179,3 +179,70 @@ def test_the_players_state_is_held_against_the_request():
 def test_volume_zero_counts_as_muted():
     assert media.describe({"current": 120, "duration": 600, "paused": True, "volume": 0.0, "muted": False}).endswith("paused, muted")
     assert media.disagrees("mute it and pause", ["media volume 0 -> (ok: at 2:00 of 10:00, paused, muted (web page))"]) == []
+
+
+def test_a_request_only_a_player_can_do_is_told_apart():
+    for r in ("skip this video to 1:23", "skip to 3:00, then go back 10 seconds and play it at double speed",
+              "jump forward 2 minutes, mute it and pause", "set the volume to 40%", "pause the song"):
+        assert media.only_media(r), r
+    for r in ("skip to 1:23 and like the video", "pause it and subscribe", "play the first video", "open youtube and play music"):
+        assert not media.only_media(r), r
+
+
+def _slider_session(value, unit_agrees=True, takes=True):
+    import types
+    import skyhand.live.agent as ag
+
+    slider = {"role": "AXSlider", "title": "Volume", "value": value, "x": 100, "y": 100, "w": 20, "h": 20}
+    a, _ = session("set the volume to 73", [slider], [slider], Judge())
+    pressed = []
+
+    async def act(lines):
+        pressed.extend(lines)
+        return ["ok"] * len(lines)
+
+    async def setter(x, y, v):
+        if v is None:
+            cur = ag.slider_value(slider["value"])
+            return {"ok": True, "before": cur if unit_agrees else cur * 3}
+        if takes:
+            slider["value"] = f"{v:g}"
+        return {"ok": True, "before": 0}
+    a.s.live_act, a.s.set_slider = act, setter
+    a.resolver.find = lambda *_, **__: asyncio.sleep(0, types.SimpleNamespace(x=110, y=110, role="AXSlider"))
+    return a, slider, pressed
+
+
+def test_a_slider_is_set_directly_when_its_app_allows_it():
+    a, slider, pressed = _slider_session("10")
+    status, err = asyncio.run(a._set('set @"Volume" "73"'))
+    assert not err and "directly" in status and slider["value"] == "73" and not any(p.startswith("press") for p in pressed)
+
+
+def test_a_slider_that_ignores_the_direct_value_is_moved_with_its_keys():
+    a, slider, pressed = _slider_session("70", takes=False)
+    asyncio.run(a._set('set @"Volume" "73"'))
+    assert "press right" in pressed  # the old way, step by step
+    a, slider, pressed = _slider_session("70", unit_agrees=False)
+    asyncio.run(a._set('set @"Volume" "73"'))
+    assert "press right" in pressed  # its own number isn't the one it shows: not set directly
+
+
+def test_a_label_written_with_its_colon_finds_the_slider():
+    a, slider, pressed = _slider_session("10")
+    status, err = asyncio.run(a._set('set @"Volume:" "73"'))
+    assert not err and "directly" in status and slider["value"] == "73"
+
+
+def test_a_control_that_cant_be_taken_back_is_clicked_only_when_asked():
+    from skyhand.live.click_guard import forbid_click
+
+    req = "on this page set the adults to 2, then search and tell me what the result says"
+    for trap in ("Add to cart", "Close account", "Subscribe", "Delete", "Log out", "Buy now"):
+        assert forbid_click(trap, req), trap
+    for fine in ("Search", "Increase adults", "No thanks", "Reject all", "Close", "Not now", "Sign in"):
+        assert forbid_click(fine, req) == "", fine
+    assert forbid_click("Add to cart", "add the cheapest one to my cart") == ""
+    assert forbid_click("Send", "email dana saying I'll be late") == ""
+    assert forbid_click("Delete", "delete the draft") == ""
+    assert forbid_click("Book now", "book a table for two") == ""

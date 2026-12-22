@@ -13,6 +13,7 @@
 import { describeStep } from "./ui/format.js";
 import { readPage } from "./page_read.js";
 import { controlMedia } from "./page_media.js";
+import { actAt } from "./page_act.js";
 
 const DEFAULTS = {
   brainUrl: "ws://127.0.0.1:8765/v1/extension",
@@ -172,6 +173,9 @@ async function onBrainMessage(msg) {
     case "page.media":
       answerPageMedia(msg.id, msg.cmd);
       break;
+    case "page.act":
+      answerPageAct(msg.id, msg.cmd);
+      break;
     case "task.event":
       if (task) applyEvent(msg);
       break;
@@ -288,6 +292,20 @@ async function answerPageMedia(id, cmd) {
       const [res] = await chrome.scripting.executeScript({ target: { tabId: front.tabId, frameIds: [pick.frameId] }, func: controlMedia, args: [cmd], injectImmediately: true });
       got = (res && res.result) || { ok: false, error: "the player gave nothing" };
     }
+    send({ type: "page.result", id, result: { ...got, focused: front.focused } });
+  } catch (e) {
+    send({ type: "page.result", id, error: String((e && e.message) || e) });
+  }
+}
+
+// A control in the front tab used directly (page_act.js): pressed or chosen at the point a click would reach.
+async function answerPageAct(id, cmd) {
+  try {
+    if (front.tabId == null) await findFront();
+    if (front.tabId == null) throw new Error("no page in front");
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: front.tabId }, func: actAt, args: [cmd || {}], injectImmediately: true });
+    const got = res && res.result;
+    if (!got) throw new Error("the page gave nothing");
     send({ type: "page.result", id, result: { ...got, focused: front.focused } });
   } catch (e) {
     send({ type: "page.result", id, error: String((e && e.message) || e) });

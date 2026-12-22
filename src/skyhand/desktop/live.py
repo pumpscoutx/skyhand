@@ -298,6 +298,46 @@ class WindowsLiveHost:
             frame = self.ring.newest() or frame
         return out
 
+    async def page_act(self, x: float, y: float, kind: str, name: str = "", text: str = "") -> dict | None:
+        """A control of the web page in front used directly, at this point (frame pixels): see extension/page_act.js.
+        None when no extension answers or no page is in front."""
+        from ..act import uia_win
+        from ..server.extension import page_act
+
+        frame = self.ring.newest()
+        if frame is None or frame.display is None:
+            return None
+        d = frame.display
+        gx, gy = d.x + x * d.width_pt / frame.width, d.y + y * d.height_pt / frame.height
+        seen = getattr(self, "_page_items", None)
+        viewport = seen[1] if seen and time.monotonic() - seen[0] < 10.0 else None
+        if viewport is None:
+            vp = await asyncio.get_running_loop().run_in_executor(self._pool, uia_win.page_viewport)
+            viewport = vp[1] if vp else None
+        if viewport is None:
+            return None
+        vx, vy, vw, vh = viewport
+        if not (vx <= gx < vx + vw and vy <= gy < vy + vh):
+            return None
+        return await page_act({"px": gx - vx, "py": gy - vy, "vw_px": vw, "vh_px": vh, "kind": kind, "name": name, "text": text})
+
+    async def set_slider(self, x: float, y: float, value: float | None) -> dict:
+        """The slider at this point (frame pixels) set to `value` directly, as its app sets it (act/uia_win.py)."""
+        if sys.platform != "win32":
+            return {"ok": False, "why": "not on Windows"}
+        from ..act import uia_win
+
+        frame = self.ring.newest()
+        if frame is None or frame.display is None:
+            return {"ok": False, "why": "no screen frame yet"}
+        d = frame.display
+        sx, sy = d.width_pt / frame.width, d.height_pt / frame.height
+        try:
+            return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(
+                self._pool, uia_win.set_range_at, d.x + x * sx, d.y + y * sy, value), 2.0)
+        except Exception as exc:
+            return {"ok": False, "why": str(exc) or "no answer"}
+
     async def ax_query(self, *, fresh: bool = False, max_age: float = 0.0) -> list[dict] | None:
         """The elements of the window in front, in the newest frame's pixels (UI Automation). `fresh`
         reads them now; with `max_age` a list read since the last input and no older than that will do."""
