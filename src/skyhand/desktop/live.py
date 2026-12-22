@@ -367,7 +367,24 @@ class WindowsLiveHost:
         t0 = time.monotonic()
         els = None
         page = asyncio.ensure_future(self._page()) if self.page_reader is not None else None
-        for attempt in range(2):
+        if page is not None:
+            # The page's own list and the browser's own controls at once; Windows' reading of the whole page (up to
+            # seconds on a long one) only when the page doesn't answer or holds frames it can't read into.
+            loop = asyncio.get_running_loop()
+            frame_only = loop.run_in_executor(self._pool, uia_win.read_frame)
+            got = await page
+            try:
+                bar = await frame_only
+            except OSError:
+                bar = []
+            from ..live.page_items import frames as _frames
+
+            if got and bar and (got[1] or {}).get("items") and not _frames(got[1], got[0][1]):
+                els = self._with_page(bar, got)
+                page = None
+            else:
+                page = asyncio.ensure_future(asyncio.sleep(0, result=got))  # (the answer already in, merged below)
+        for attempt in range(2 if els is None else 0):
             try:
                 els = await asyncio.get_running_loop().run_in_executor(self._pool, uia_win.read_foreground)
                 break

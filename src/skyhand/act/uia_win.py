@@ -63,6 +63,7 @@ WM_GETOBJECT, OBJID_CLIENT, UIA_ROOT_OBJECT_ID, SMTO_ABORTIFHUNG = 0x003D, -4, -
 # vtable slots
 UNK_RELEASE = 2
 UIA_ELEMENT_FROM_HANDLE, UIA_CONTROL_VIEW_CONDITION, UIA_CREATE_CACHE_REQUEST = 6, 18, 20
+UIA_RAW_VIEW_CONDITION, TREESCOPE_CHILDREN = 17, 2
 UIA_CREATE_PROPERTY_CONDITION, UIA_CREATE_AND_CONDITION = 23, 25
 UIA_CREATE_PROPERTY_CONDITION_EX, IGNORE_CASE, MATCH_SUBSTRING = 24, 1, 2
 CR_ADD_PROPERTY = 3
@@ -759,6 +760,69 @@ class _Reader:
                     e.value = kinds.get(e.name.casefold(), "")
         return out
 
+    def read_frame(self, hwnd: int | None = None) -> list[Element]:
+        """A browser window's own controls (tabs, address bar, toolbar) and the page's area as one document, without
+        walking into the page: when the page's own list is at hand (the extension), Windows' reading of the page is
+        thrown away anyway, and on a long page it takes up to seconds. [] when it can't be read this way."""
+        with self._lock:
+            hwnd = hwnd or self.user32.GetForegroundWindow()
+            if not hwnd or not self._class(hwnd).startswith("Chrome_WidgetWin"):
+                return []
+            uia = self._uia()
+            root, cond, req = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+            out: list[Element] = []
+            ptr = ctypes.POINTER(ctypes.c_void_p)
+            try:
+                if _call(uia, UIA_ELEMENT_FROM_HANDLE, wintypes.HWND(hwnd), ctypes.byref(root),
+                         argtypes=(wintypes.HWND, ptr)) != 0 or not root:
+                    return []
+                _call(uia, UIA_RAW_VIEW_CONDITION, ctypes.byref(cond), argtypes=(ptr,))
+                _call(uia, UIA_CREATE_CACHE_REQUEST, ctypes.byref(req), argtypes=(ptr,))
+                for pid in (P_RECT, P_CTYPE, P_NAME, P_ENABLED, P_PASSWORD, P_ITEMTYPE, P_OFFSCREEN, P_VALUE,
+                            P_VALUE_READONLY, P_HAS_TEXT, P_FRAMEWORK, P_HAS_KEYBOARD_FOCUS, P_HELP, P_DESCRIPTION, *P_CAN_DO):
+                    _call(req, CR_ADD_PROPERTY, pid, argtypes=(ctypes.c_int,))
+                found_page = [False]
+                self._walk_frame(root, cond, req, out, 0, found_page, time.monotonic() + BUDGET_S)
+                if not found_page[0]:
+                    return []  # (no page area found: the whole window is read the usual way)
+            finally:
+                for o in (req, cond, root):
+                    _release(o)
+            out = name_click_boxes(out)
+            name_fields(out)
+            name_buttons(out)
+            return out
+
+    def _walk_frame(self, node, cond, req, out, depth, found_page, end) -> None:
+        arr = ctypes.c_void_p()
+        ptr = ctypes.POINTER(ctypes.c_void_p)
+        if _call(node, EL_FIND_ALL_BUILD_CACHE, TREESCOPE_CHILDREN, cond, req, ctypes.byref(arr),
+                 argtypes=(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ptr)) != 0 or not arr:
+            return
+        try:
+            for i in range(self._int(arr, ARR_LENGTH)):
+                if len(out) >= MAX_READ or time.monotonic() > end:
+                    return
+                el = ctypes.c_void_p()
+                if _call(arr, ARR_GET, i, ctypes.byref(el), argtypes=(ctypes.c_int, ptr)) != 0 or not el:
+                    continue
+                try:
+                    ctype = self._int(el, EL_CACHED_CONTROL_TYPE)
+                    try:
+                        item = self._element(el)
+                    except OSError:
+                        item = None
+                    if item:
+                        out.append(item)
+                    if ctype == DOCUMENT:
+                        found_page[0] = True  # (the page: its own list stands for what is inside)
+                    elif depth < 16:
+                        self._walk_frame(el, cond, req, out, depth + 1, found_page, end)
+                finally:
+                    _release(el)
+        finally:
+            _release(arr)
+
     def _visible_condition(self, uia):
         """What to fetch: controls that are in view. A long page has thousands further down, and fetching
         them all takes seconds where the ones in view take a fraction of one."""
@@ -1093,6 +1157,16 @@ def reveal(name: str) -> str:
     """Scroll the control with this name into view; returns its own name, "" when there is none."""
     r = _the_reader()
     return r.reveal(name) if r else ""
+
+
+def read_frame() -> list[Element]:
+    """See _Reader.read_frame."""
+    global _reader
+    if sys.platform != "win32":
+        return []
+    if _reader is None:
+        _reader = _Reader()
+    return _reader.read_frame()
 
 
 def read_foreground() -> list[Element]:

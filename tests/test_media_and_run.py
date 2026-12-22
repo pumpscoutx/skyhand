@@ -361,3 +361,23 @@ def test_a_long_name_mostly_not_drawn_on_screen_is_not_searched_in_the_picture()
     assert not r._not_drawn("Accept all")
     r.last_seen = None
     assert not r._not_drawn("Grace Hopper U.S. naval officer")  # (no reading of the screen: nothing is assumed)
+
+
+def test_a_slow_judge_answer_is_asked_again_and_the_first_answer_taken():
+    import asyncio
+
+    from skyhand.live.agent import hedged
+
+    calls = []
+
+    async def call():
+        calls.append(1)
+        await asyncio.sleep(5 if len(calls) == 1 else 0.05)
+        return len(calls)
+
+    assert asyncio.run(hedged(call, 3.0, 0.2)) == 2 and len(calls) == 2
+
+    async def quick():
+        return "ok"
+
+    assert asyncio.run(hedged(quick, 3.0, 0.2)) == "ok"

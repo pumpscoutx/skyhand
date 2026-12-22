@@ -478,6 +478,57 @@ _FILLER = re.compile(
     r"value|field|box|page|form|here|there|as|be|is|so|just|want|like|it's|percent)\b|\d+(?:\.\d+)?%?", re.I)
 
 
+JUDGE_HEDGE_S = 1.8  # the judge answers in ~0.7-0.9 s; now and then one answer takes over 4 s
+
+
+async def hedged(call, timeout: float, hedge_after: float):
+    """The same request sent a second time when the first is slow, the first answer taken: a slow answer from the
+    service now and then (over 4 s against the usual 0.8) left a result unconfirmed and the task going over it again."""
+    first = asyncio.ensure_future(call())
+    try:
+        return await asyncio.wait_for(asyncio.shield(first), hedge_after)
+    except asyncio.TimeoutError:
+        pass
+    second = asyncio.ensure_future(call())
+    left = max(0.1, timeout - hedge_after)
+    done, pending = await asyncio.wait({first, second}, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+    for t in pending:
+        t.cancel()
+    for t in done:
+        if not t.exception():
+            return t.result()
+    if done:
+        raise next(iter(done)).exception()
+    raise asyncio.TimeoutError()
+
+
+def excerpts(seen: str, answer: str, width: int = 240, cap: int = 3500) -> str:
+    """The bits of the text read in this request where the answer's names and numbers occur, each with what is around
+    it: the source of an answer put together from several pages."""
+    terms = {t for t in re.findall(r"[^\W_][\w.,:-]*[^\W_]|\d", answer or "") if len(t) >= 3 or t.isdigit()}
+    terms = {t.strip(".,:") for t in terms if t.casefold() not in _COMMON}
+    spans: list[tuple[int, int]] = []
+    low = (seen or "").casefold()
+    for t in sorted(terms, key=len, reverse=True)[:12]:
+        i = low.find(t.casefold())
+        if i >= 0:
+            spans.append((max(0, i - width), min(len(seen), i + len(t) + width)))
+    spans.sort()
+    merged: list[list[int]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    out = "\n...\n".join(seen[a:b].strip() for a, b in merged)
+    return out[:cap]
+
+
+_COMMON = {w for w in ("the", "and", "was", "were", "has", "have", "had", "are", "is", "with", "for", "from", "that", "this",
+                        "first", "which", "who", "what", "you", "your", "there", "their", "they", "its", "it's", "of", "in",
+                        "on", "at", "by", "to", "a", "an", "be", "been", "not", "but", "also", "then", "than")}
+
+
 def asks_only_what_was_done(request: str, acted: list[str]) -> bool:
     """Does every word of the request that names something (not filler) show up in what was done? Then nothing it
     asks for was left out ("choose Portugal and set the volume to 73", after both were done)."""
@@ -1308,6 +1359,10 @@ class LiveAgent:
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
+        # The usual spellings of the same commands: "double click", "double-click", "click on", "tap".
+        line = re.sub(r'^(\s*)double[\s_-]*click(?:\s+on)?\s+', r"\1double ", line, flags=re.I)
+        line = re.sub(r'^(\s*)(?:click|tap)\s+on\s+(?=[@"t])', r"\1click ", line, flags=re.I)
+        line = re.sub(r'^(\s*)tap\s+(?=[@"])', r"\1click ", line, flags=re.I)
         line = re.sub(r'^(\s*(?:click|double|move|scroll)\s+)(?=")', r"\1@", line, flags=re.I)  # click "Save": the @ forgotten
         line = re.sub(r'^(\s*(?:click|double|move)\s+)(t\d+)\s*$', r"\1@\2", line, flags=re.I)  # click t24: a ref without its @
         if drawing.is_drawing(line):
@@ -4423,16 +4478,24 @@ class LiveAgent:
                        "long a sound or video plays): judge by this whether they did what was asked:\n"
                        + "\n---\n".join(getattr(self, "_ran", [])) if getattr(self, "_ran", None) else "")
                     + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}"
+                    # An answer gathered over several pages: where its words were read, so the judge holds it against
+                    # all of them, not only the last page (it rejected right answers it couldn't see the source of).
+                    + (f"\nWhere the answer's words were read on the pages of this request (read by Skyhand, they count "
+                       f"as evidence):\n{excerpts(self.seen_text, answer)}"
+                       if ASKS_ANSWER.search(request) and answer.strip() and excerpts(self.seen_text, answer) else "")
                     # A question: the answer is what is judged, so it is shown, to be held against the evidence.
                     + (f"\nThe answer Skyhand is about to give: {answer.strip()[:600]}\nThis was a question: say it is "
                        "completed only if that answer is right and complete by the evidence above (it leaves out nothing "
                        "the evidence shows that the question asks for; asked which or what things, every one the "
                        "evidence lists that fits the question's words in their everyday sense is named, a new or added "
-                       "one included)." if ASKS_ANSWER.search(request) and answer.strip() else ""))
+                       "one included). An answer that names exactly what was asked for, as the evidence shows it, is "
+                       "complete: a single name or number can be the whole answer." if ASKS_ANSWER.search(request)
+                       and answer.strip() else ""))
             evidence = text
             try:
-                answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []),
-                                                 JUDGE_WAIT_S + (1.5 if frame else 0.0))  # (a picture takes the judge 2-3 s)
+                answers = await hedged(lambda: self.decider.decide([q], text=text, images=[frame] if frame else []),
+                                       JUDGE_WAIT_S + (1.5 if frame else 0.0),  # (a picture takes the judge 2-3 s)
+                                       JUDGE_HEDGE_S + (1.5 if frame else 0.0))
                 p = answers[0].probability if answers else None
                 self.metrics.decisions += 1
                 self._judge_why = "" if p is not None else "the check gave no answer"
@@ -4445,7 +4508,9 @@ class LiveAgent:
                 problems.append("the answer leaves out or gets wrong something the screen or the command output shows: "
                                 "read it again, all of it, and answer from it (asked which or what things: name every one "
                                 "listed that fits the question, new or added ones too; don't give the same answer again)"
-                                + (f". The output was:\n{ran[-1][-900:]}" if ran else "")
+                                + (f". The output was:\n{ran[-1][-900:]}" if ran else
+                                   f". The screen shows now:\n{(fresh.get('text') or '')[:1500]}"
+                                   if (fresh.get('text') or '').strip() else "")
                                 if ASKS_ANSWER.search(request) and answer.strip()
                                 else "the screen does not show the request complete yet")
         if problems:
