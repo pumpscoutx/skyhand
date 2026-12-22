@@ -4064,16 +4064,32 @@ class LiveAgent:
         from .policy import site_of
 
         address = self._address_now()
-        self._routine_site = site_of(address) if address else ""
+        web = site_of(address) if address and re.search(r"^\w+://|^[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)", address.split(" = ", 1)[-1].strip().strip("'\"")) else ""
+        self._routine_site = web or self._front_program()  # (a folder's address is no site: the program it is in)
         r = routines.recall(self._routine_site, request)
         self.routine_used = r is not None
         return routines.as_note(r) if r is not None else ""
+
+    def _front_program(self) -> str:
+        """Where a request outside any web page is done: the program in front ("program:<its file name>"), so a
+        folder or an app learns its routines as a site does. "" when unknown."""
+        ring = getattr(self.s, "ring", None)
+        frame = ring.newest() if ring is not None else None
+        front = (getattr(frame, "meta", None) or {}).get("front") if frame is not None else None
+        if not front or len(front) < 3 or not front[2]:
+            return ""
+        from ..act.focus import process_name
+
+        name = process_name(int(front[2]))
+        return f"program:{name}" if name else ""
 
     def _learn_routine(self, request: str) -> None:
         from . import routines
 
         site = getattr(self, "_routine_site", "")
-        if site and routines.learn(site, request, self.acted):
+        began = getattr(self, "_sent_t", None)
+        secs = self.s.clock.now() - began if began is not None else None
+        if site and routines.learn(site, request, self.acted, secs):
             self.trace.append({"t": round(self.s.clock.now(), 3), "routine": site})
 
     async def learn_place(self, request: str) -> None:

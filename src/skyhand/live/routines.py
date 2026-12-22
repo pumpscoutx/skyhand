@@ -99,19 +99,27 @@ def _read() -> list[dict]:
         return []
 
 
-def learn(site: str, request: str, acted: list[str]) -> bool:
-    """Keep the way a confirmed request was done. For the same kind of request the shorter way is kept (the newest
-    when they are as long): a run that wandered doesn't replace one that went straight."""
+def learn(site: str, request: str, acted: list[str], secs: float | None = None) -> bool:
+    """Keep the way a confirmed request was done. For the same kind of request the quicker way is kept (by the time
+    it took when known, else by its number of lines): a run that wandered doesn't replace one that went straight,
+    and many quick clicks don't beat one command."""
     from .agent import has_consequence
 
     lines = worked(acted, request)
-    if not site or len(lines) < 2 or has_consequence(request) or not shape(request):
+    if not site or not lines or (len(lines) < 2 and not lines[0].lstrip().lower().startswith("run ")) \
+            or has_consequence(request) or not shape(request):
         return False
     same = [r for r in _read() if r["site"] == site and shape(r["request"]) == shape(request)]
-    if any(len(r["lines"]) < len(lines) for r in same):
-        return False  # a shorter way already did it: keep that one
+    for r in same:
+        old = r.get("secs")
+        if secs is not None and old is not None:
+            if old <= secs:
+                return False  # a quicker way already did it: keep that one
+        elif len(r["lines"]) < len(lines):
+            return False  # (times unknown) a shorter way already did it
     known = [r for r in _read() if r not in same]
-    known.append({"site": site, "request": request.strip()[:300], "lines": lines, "t": round(time.time())})
+    known.append({"site": site, "request": request.strip()[:300], "lines": lines, "t": round(time.time()),
+                  **({"secs": round(secs, 1)} if secs is not None else {})})
     p = _file()
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -142,6 +150,6 @@ def recall(site: str, request: str) -> Routine | None:
 
 def as_note(r: Routine) -> str:
     steps = "; ".join(r.lines)
-    return (f"Done on this site before: \"{r.request}\" worked with these steps: {steps}. If this request is the "
+    return (f"Done here before: \"{r.request}\" worked with these steps: {steps}. If this request is the "
             "same kind, send those steps in one act with this request's values (names, dates, counts), leave out "
             "any that don't apply, then check the result. Where it says <from the page>, read it from the page now.")

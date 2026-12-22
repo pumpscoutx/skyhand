@@ -99,3 +99,16 @@ def test_a_request_to_do_something_said_to_be_done_is_checked_at_once():
     a2.tool_finish = finish
     called.clear()
     assert not asyncio.run(a2._spoken_answer(keep=True)) and not called
+
+
+def test_the_quicker_way_is_kept_not_the_shorter(tmp_path, monkeypatch):
+    from skyhand.live import routines
+
+    monkeypatch.setenv("SKYHAND_ROUTINES", str(tmp_path / "r.json"))
+    req = "sort the files in this folder into folders by their type"
+    clicks = [f'click @"New" -> click 1 1 (ok)', 'click @"Folder" -> click 2 2 (ok)', 'type "Pictures" -> (ok)']
+    one = ['run "Move-Item *.jpg Pictures" -> (ok: exit 0; moved a.jpg → Pictures/a.jpg)']
+    assert routines.learn("program:files", req, clicks + clicks, secs=13.0)
+    assert routines.learn("program:files", req, one, secs=5.0)  # a single command, quicker: replaces it
+    assert not routines.learn("program:files", req, clicks, secs=9.0)  # slower than what is kept
+    assert routines.recall("program:files", req).lines[0].startswith("run ")
