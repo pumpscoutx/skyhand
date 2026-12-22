@@ -228,19 +228,28 @@ SNAP_MAX = 2000
 
 
 def snapshot(folder: Path) -> dict[str, tuple[int, float]]:
-    """name -> (size, modified) for what is in the folder (one level), to see what a command made or changed."""
+    """name -> (size, modified) for what is in the folder and in the folders right inside it ("Pictures/cat.jpg"),
+    to see what a command made, changed or moved (a file moved into a new folder is not a file removed)."""
     got = {}
-    try:
-        for i, e in enumerate(os.scandir(folder)):
-            if i >= SNAP_MAX:
-                break
+
+    def scan(where: Path, prefix: str, deeper: bool) -> None:
+        try:
+            entries = list(os.scandir(where))
+        except OSError:
+            return
+        for e in entries:
+            if len(got) >= SNAP_MAX:
+                return
             try:
                 st = e.stat()
-                got[e.name + ("/" if e.is_dir() else "")] = (st.st_size if not e.is_dir() else 0, st.st_mtime)
+                is_dir = e.is_dir()
             except OSError:
                 continue
-    except OSError:
-        pass
+            got[prefix + e.name + ("/" if is_dir else "")] = (0 if is_dir else st.st_size, st.st_mtime)
+            if is_dir and deeper:
+                scan(Path(e.path), prefix + e.name + "/", False)
+
+    scan(folder, "", True)
     return got
 
 
@@ -270,6 +279,52 @@ def what_changed(folder: Path, before: dict, after: dict, command: str) -> str:
     changed = [n for n in after if n in before and after[n] != before[n] and not n.endswith("/")]
     gone = [n for n in before if n not in after]
     bits = []
+    renamed = []
+
+    def inside(d: str, names) -> set:
+        return {n[len(d):] for n in names if n.startswith(d) and n != d}
+
+    for g in [n for n in gone if n.endswith("/") and "/" not in n[:-1]]:  # a folder renamed: the same things in it
+        had = inside(g, before)
+        hit = [n for n in made if n.endswith("/") and "/" not in n[:-1] and had and inside(n, after) == had]
+        if len(hit) == 1:
+            renamed.append(f"{g} → {hit[0]}")
+            for n in [g, *(g + x for x in had)]:
+                gone.remove(n)
+            for n in [hit[0], *(hit[0] + x for x in had)]:
+                made.remove(n)
+    moved = []
+    for g in [n for n in gone if not n.endswith("/")]:
+        base = g.rsplit("/", 1)[-1]
+        to = next((n for n in made if not n.endswith("/") and n.rsplit("/", 1)[-1] == base
+                   and after[n][0] == before[g][0]), None)
+        if to:
+            moved.append(f"{g} → {to}")
+            made.remove(to)
+            gone.remove(g)
+    if moved:
+        bits.append("moved " + ", ".join(moved[:12]) + (f" and {len(moved) - 12} more" if len(moved) > 12 else ""))
+
+    def parent(n: str) -> str:
+        return n.rstrip("/").rpartition("/")[0]
+
+    for g in [n for n in gone if "/" not in n.rstrip("/")]:  # one thing gone and one new beside it, of its kind
+        kind_dir = g.endswith("/")
+        same = [n for n in made if parent(n) == parent(g) and n.endswith("/") == kind_dir
+                and (kind_dir or after[n][0] == before[g][0])]
+        others_gone = [n for n in gone if parent(n) == parent(g) and n.endswith("/") == kind_dir]
+        if len(same) == 1 and len(others_gone) == 1:
+            renamed.append(f"{g} → {same[0]}")
+            made.remove(same[0])
+            gone.remove(g)
+            inside = [n for n in gone if n.startswith(g)]  # what was in a renamed folder is in it still
+            for n in inside:
+                gone.remove(n)
+                new = same[0] + n[len(g):]
+                if new in made:
+                    made.remove(new)
+    if renamed:
+        bits.append("renamed " + ", ".join(renamed[:10]))
 
     def one(n: str) -> str:
         if n.endswith("/"):

@@ -229,6 +229,8 @@ ROUNDS = 2  # the same batch this often in a request: going in circles
 PLAY_KEY = re.compile(r"^\s*press\s+(up|down|left|right)\s*$", re.I)  # the keys games and viewers are moved with
 READ_AHEAD_S = 0.35  # while a request is said: the screen read again at most this often
 AHEAD_GOOD_S = 2.5  # a read this recent stands for the screen when the request is sent, if nothing was done since
+DONE_CLAIM = re.compile(r"\b(?:i'?ve|i have|it'?s (?:done|finished|complete)|(?:has|have) been|(?:is|are) now|all (?:done|set)|"
+                        r"done|finished|completed?)\b", re.I)  # said of a request to do something: it is done
 WINDOW_LINE = re.compile(r'^\s*window\s+["\u201c]([^"\u201d]+)["\u201d]\s*$', re.I)  # an open window to the front, by its title
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
@@ -345,7 +347,7 @@ WROTE = re.compile(r"\s*(?:type|fill|sort|drag|press (?:ctrl|cmd)\+v)\b", re.I)
 
 
 ASKS_TO_FILE = re.compile(r"\b(?:move|sort|drag|organi[sz]e|tidy|put|file)\b.{0,120}?\b(?:in|into|to|by)\b.{0,60}?\bfolders?\b", re.I | re.S)
-MOVED = re.compile(r"\s*(?:drag\b|press (?:ctrl|cmd)\+[xv]\b|click .*(?:move|cut|paste))", re.I)
+MOVED = re.compile(r"\s*(?:drag\b|press (?:ctrl|cmd)\+[xv]\b|click .*(?:move|cut|paste)|run\b.*\(ok: exit 0;.*\bmoved\b)", re.I)
 
 
 ASKS_TO_DELETE = re.compile(r"\b(delete|remove|clear|erase|empty|wipe|get rid of|start over|replace|overwrite)\b", re.I)
@@ -1313,6 +1315,11 @@ class LiveAgent:
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
         done = self.s.clock.now()
         self.last_tool_t = done
+        if getattr(self, "_plan", "") and not self._plan_given and ev.name in ("act", "read", "find", "check") \
+                and isinstance(result, dict) and self.request:
+            self._plan_given = True  # once: a second look at the whole request, for the steps still to come
+            result["plan"] = ("A second look at the whole request suggests this route; follow it where the screen agrees "
+                              "(it is advice: skip what is done already):\n" + self._plan)
         self.metrics.tool_calls.append({"t": t0, "done_t": done, "name": ev.name, "args": ev.args, "ok": bool(result.get("ok", True))})
         self.trace.append({"t": round(t0, 3), "ms": round((done - t0) * 1000), "tool": ev.name, "args": ev.args, "result": result})
         await self._reply(ev, result)
@@ -1363,6 +1370,11 @@ class LiveAgent:
 
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
+        if re.match(r'^\s*(?:click|double|move|scroll)\s+@?"[^"]*"\s+@?"', line, re.I):
+            # several things named after one click or move: no control is called all of that, so no search (it took
+            # seconds to find nothing)
+            return None, (f"{line.strip()[:80]!r}: click, double and move take one target. To move several items, "
+                          'drag @"item 1" @"item 2" @"place"; for files and folders, one run command does it')
         # The usual spellings of the same commands: "double click", "double-click", "click on", "tap".
         line = re.sub(r'^(\s*)double[\s_-]*click(?:\s+on)?\s+', r"\1double ", line, flags=re.I)
         line = re.sub(r'^(\s*)(?:click|tap)\s+on\s+(?=[@"t])', r"\1click ", line, flags=re.I)
@@ -3686,8 +3698,40 @@ class LiveAgent:
                 rest = await self._rest_of_page(body)
                 if rest:
                     text += f"\n\n[Further down the same page]\n{rest}"
+        if not follow_up:
+            self._plan_side_by_side(request, body)
         self._sent_t = self.s.clock.now()
         await self._tell(text)
+
+    def _plan_side_by_side(self, request: str, screen: str) -> None:
+        """A longer request: the second model writes the shortest route while the live model already works on it
+        (planner.py). Never waited for: the plan joins the result of the live model's first step after it."""
+        from . import planner
+
+        provider = getattr(self.decider, "provider", None)
+        self._plan, self._plan_given = "", False
+        if provider is None or not planner.worth_planning(request):
+            return
+
+        async def write() -> None:
+            from ..types import Message
+
+            t0 = self.s.clock.now()
+
+            async def ask() -> str:
+                return "".join([d async for d in provider.stream([Message("user", planner.prompt(request, screen))],
+                                                                    max_tokens=planner.PLAN_TOKENS)])
+            try:
+                said = await asyncio.wait_for(ask(), planner.PLAN_WAIT_S)
+            except Exception:
+                return
+            plan = planner.tidy(said, screen)
+            if plan and self.request == request:
+                self._plan = plan
+                self.trace.append({"t": round(self.s.clock.now(), 3), "plan": plan,
+                                   "ms": round(1000 * (self.s.clock.now() - t0))})
+
+        self._spawn(write())
 
     async def _run_shortcut(self, request: str, *, allow_repeat: bool = True) -> str:
         """Do a common request directly (shortcuts.py): open the address, then the one action it
@@ -4202,6 +4246,7 @@ class LiveAgent:
         """A new request: what finish checks against, and the state it compares with."""
         self.request = request
         self._warm_judge()
+        self._plan, self._plan_given = "", False  # the second look at a longer request (planner.py)
         self._facts = None  # what the request says must be true (read on the first act)
         self._facts_blocked = False
         self._facts_said: set = set()
@@ -4357,7 +4402,21 @@ class LiveAgent:
         if keep and (not said.rstrip("\"'”’»)]` ").endswith((".", "!", "。")) or GOING_ON.search(said)):
             return False
         self._spoken_checked = said
-        if not self.acted or not ASKS_ANSWER.search(self.request) or not (values(said) or len(said.split()) >= 4) \
+        asks = bool(ASKS_ANSWER.search(self.request))
+        if not asks and DONE_CLAIM.search(said) and self.acted and len(said.split()) >= 3 \
+                and said.rstrip("\"'”’»)]` ").endswith((".", "!", "。")) and not GOING_ON.search(said) \
+                and self.finish_rejections < MAX_FINISH_REJECTIONS:
+            # "I've sorted the files.": a request to do something, said to be done: checked now, as finish would be,
+            # instead of after the model has finished speaking and is asked again (it cost ~5 s)
+            before = self.finish_rejections
+            fin = await self.tool_finish(summary=said)
+            if fin.get("status") == "confirmed":
+                self.stop_driving("finish: confirmed")
+                return True
+            self.finish_rejections = before
+            self._spoken_rejected = fin.get("status") == "not_done"
+            return False
+        if not self.acted or not asks or not (values(said) or len(said.split()) >= 4) \
                 or not said.rstrip("\"'”’»)]` ").endswith((".", "!", "。")) \
                 or GOING_ON.search(said) or self.finish_rejections >= MAX_FINISH_REJECTIONS:
             return False
