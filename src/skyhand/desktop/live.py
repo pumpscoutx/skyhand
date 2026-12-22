@@ -282,6 +282,10 @@ class WindowsLiveHost:
             finally:
                 self._input_t = time.monotonic()
             out.append(self.brain.confirmed[-1] if len(self.brain.confirmed) > before else f"{line} (ok)")
+            aside = getattr(self.executor, "moved_aside", None)
+            if aside:
+                out[-1] += f" [Skyhand {'; '.join(aside)}]"
+                aside.clear()
             if cmd.verb == "scroll" or (
                 cmd.verb == "press"
                 and any(k in " ".join(cmd.args.get("keys", [])).lower() for k in ("pagedown", "pageup", "home", "end"))

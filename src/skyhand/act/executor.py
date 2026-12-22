@@ -33,9 +33,13 @@ class Executor:
         self.killswitch = killswitch or KillSwitch()
         self.live = live
         self.held = HeldState()
+        self.moved_aside: list[str] = []  # windows of other programs minimized because they covered a click
+        self._looked_at = 0  # the program in front in the frame the command was planned on (process id)
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
+        front = (frame.meta.get("front") if frame is not None else None) or ()
+        self._looked_at = int(front[2]) if len(front) > 2 and front[2] else 0
         if cmd.verb in ELEMENT_VERBS:
             # Only a client that sent the element table can act on its ids.
             res.error = "element commands need a client with an element table"
@@ -90,6 +94,16 @@ class Executor:
                         return
                     await asyncio.sleep(min(0.05, end - time.monotonic()))
                 continue
+            if self.live and ev.kind == "mouse_down" and ev.x is not None and self._looked_at:
+                # An always-on-top window of another program over the spot would take the click: moved aside first
+                from .focus import clear_cover
+
+                said = await asyncio.to_thread(clear_cover, ev.x, ev.y, self._looked_at)
+                if said:
+                    self.moved_aside.append(said)
+                    if "won't let" in said:
+                        res.error = said
+                        break
             if self.live and prev is not None and prev.kind == "mouse_move" and ev.kind == "mouse_down":
                 await asyncio.sleep(0.006)  # brief hover before press (live path should feel snappy)
             if self.killswitch.stopped:

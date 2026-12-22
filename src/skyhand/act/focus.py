@@ -79,7 +79,96 @@ def bring_forward(hwnd: int) -> bool:
     finally:
         if joined:
             user32.AttachThreadInput(me, other, False)
+    if there():
+        return True
+    # Still refused: the window in front holds on (one running as administrator, or always on top). It is moved
+    # aside, never closed, and the window wanted is brought forward again.
+    import os
+
+    if fg and int(fg) != int(hwnd):
+        pid, _, cls, _ = _window_info(user32, int(fg))
+        if pid != os.getpid() and cls not in SHELL_CLASSES and move_aside(int(fg)):
+            user32.keybd_event(0xFF, 0, 2, 0)
+            user32.SetForegroundWindow(h)
+            user32.BringWindowToTop(h)
     return there()
+
+
+# Parts of Windows itself: never moved aside (the taskbar, the desktop, Start and the notification panes)
+SHELL_CLASSES = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "NotifyIconOverflowWindow",
+                 "Windows.UI.Core.CoreWindow", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow",
+                 "ForegroundStaging", "MultitaskingViewFrame", "TaskListThumbnailWnd"}
+
+
+def _window_info(user32, h) -> tuple[int, str, str, int]:
+    """(process id, title, class, extended style) of a top-level window."""
+    import ctypes
+    from ctypes import wintypes
+
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(wintypes.HWND(h), ctypes.byref(pid))
+    title, cls = ctypes.create_unicode_buffer(200), ctypes.create_unicode_buffer(100)
+    user32.GetWindowTextW(wintypes.HWND(h), title, 200)
+    user32.GetClassNameW(wintypes.HWND(h), cls, 100)
+    return int(pid.value), title.value, cls.value, int(user32.GetWindowLongW(wintypes.HWND(h), -20)) & 0xFFFFFFFF
+
+
+def move_aside(h: int) -> bool:
+    """Minimize a window that is in the way (never close it: it may hold someone's work, and one click on the
+    taskbar brings it back). True when it really went. A window that runs as administrator may refuse the usual
+    call, so its own minimize command is tried too."""
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.ShowWindowAsync(wintypes.HWND(h), 6)  # SW_MINIMIZE, without waiting on that program
+    for _ in range(15):
+        if user32.IsIconic(wintypes.HWND(h)) or not user32.IsWindowVisible(wintypes.HWND(h)):
+            return True
+        time.sleep(0.02)
+    user32.PostMessageW(wintypes.HWND(h), 0x0112, 0xF020, 0)  # WM_SYSCOMMAND, SC_MINIMIZE
+    for _ in range(15):
+        if user32.IsIconic(wintypes.HWND(h)) or not user32.IsWindowVisible(wintypes.HWND(h)):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def cover_at(x: float, y: float, looked_at: int = 0) -> tuple[int, str] | None:
+    """An always-on-top window of another program over this point (physical pixels), when the program Skyhand
+    looked at (process id) is not it: (handle, title). None when the point shows that program, Skyhand itself,
+    an ordinary window (the front check deals with those) or a part of Windows."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user32.GetAncestor.restype = wintypes.HWND
+    under = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    root = user32.GetAncestor(under, 2) if under else None  # GA_ROOT
+    if not root:
+        return None
+    pid, title, cls, ex = _window_info(user32, root)
+    if pid in (os.getpid(), looked_at) or not looked_at or cls in SHELL_CLASSES or not ex & 0x8:  # WS_EX_TOPMOST
+        return None
+    return int(root), title or "a window"
+
+
+def clear_cover(x: float, y: float, looked_at: int = 0) -> str:
+    """Move aside an always-on-top window of another program that covers where Skyhand is about to click. Returns
+    what happened, for the user ("" when nothing was in the way)."""
+    hit = cover_at(x, y, looked_at)
+    if hit is None:
+        return ""
+    h, title = hit
+    if move_aside(h):
+        return f"minimized “{title[:60]}”, which was in the way (one click on the taskbar brings it back)"
+    return f"“{title[:60]}” is in the way and Windows won't let Skyhand move it: move it aside and say it again"
 
 
 def _same(a: Front, b: Front) -> bool:
