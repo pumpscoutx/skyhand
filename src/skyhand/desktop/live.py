@@ -296,6 +296,7 @@ class WindowsLiveHost:
     def _user_input(self, kind: str) -> None:
         # Only interrupt while Skyhand is allowed to act on this request (not idle listening).
         self.user_interrupts += 1
+        self.user_input_t = time.monotonic()  # (a screen read before this may be out of date)
         agent = self.agent
         if agent is None or not getattr(agent, "may_act", False):
             return

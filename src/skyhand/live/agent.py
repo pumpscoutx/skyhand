@@ -227,6 +227,8 @@ SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re
 DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
 ROUNDS = 2  # the same batch this often in a request: going in circles
 PLAY_KEY = re.compile(r"^\s*press\s+(up|down|left|right)\s*$", re.I)  # the keys games and viewers are moved with
+READ_AHEAD_S = 0.35  # while a request is said: the screen read again at most this often
+AHEAD_GOOD_S = 2.5  # a read this recent stands for the screen when the request is sent, if nothing was done since
 WINDOW_LINE = re.compile(r'^\s*window\s+["\u201c]([^"\u201d]+)["\u201d]\s*$', re.I)  # an open window to the front, by its title
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
@@ -3648,8 +3650,19 @@ class LiveAgent:
                 cleared = ""
             if cleared:
                 text += f"\n\n[Skyhand note] {cleared}"
-        if cleared or not cached or self._now() - cached[0] > 0.5:
-            await self._prefetch_screen(fresh=True)
+        def good() -> bool:
+            c = getattr(self, "_screen_cache", None)
+            return bool(c and c[1]) and (self._now() - c[0] <= 0.5 or self._read_still_good())
+
+        if cleared or not good():
+            ahead = getattr(self, "_ahead", None)
+            if ahead is not None and not ahead.done() and not cleared:
+                try:  # a read begun while the request was said: nearly done, sooner than a new one
+                    await asyncio.wait_for(asyncio.shield(ahead), timeout=1.2)
+                except Exception:
+                    pass
+            if cleared or not good():
+                await self._prefetch_screen(fresh=True)
         try:
             body = await self._screen_context(SCREEN_IN_RESULT)
         except Exception:
@@ -3791,12 +3804,35 @@ class LiveAgent:
         """The user started saying something new: it may have its own reflex; read the screen now."""
         self.user_text = ""
         self._reflexed = False
-        self._spawn(self._prefetch_screen())
+        self.read_ahead()
+
+    def read_ahead(self) -> None:
+        """While the request is still being said or typed: the screen read again (one read at a time, at most
+        every READ_AHEAD_S), so a read only moments old is at hand the moment it is finished, and the request
+        goes to the model without waiting for one (a read took 0.3-1.1 s before every request)."""
+        now = self._now()
+        busy = getattr(self, "_ahead", None)
+        if (busy is not None and not busy.done()) or now - getattr(self, "_ahead_t", -9.0) < READ_AHEAD_S:
+            return
+        self._ahead_t = now
+        self._ahead = asyncio.ensure_future(self._prefetch_screen(fresh=True))
+
+    def _read_still_good(self) -> bool:
+        """The read made while the request was said is the screen now: recent, and nothing was done since,
+        neither by the user (mouse, keys) nor by Skyhand."""
+        cached = getattr(self, "_screen_cache", None)
+        if not cached or self._now() - cached[0] > AHEAD_GOOD_S:
+            return False
+        began = cached[0] - 1.0  # (the read began before it was stored)
+        user = getattr(self.s, "user_input_t", 0.0) or 0.0
+        acted = getattr(self, "last_act_t", 0.0) or 0.0
+        return time.monotonic() - user > self._now() - began and acted < began
 
     def heard(self, text: str, final: bool = False) -> None:
         """Words from the app's own speech recogniser, as they are said (the model gets the
         finished request typed, through ask). A reflex may act on them at once."""
         self.user_text = text
+        self.read_ahead()
         self._maybe_reflex(text, final)
 
     def reflexed(self, text: str) -> str:
@@ -4009,7 +4045,11 @@ class LiveAgent:
 
     async def _current_address(self) -> str:
         """The page address in front, when the screen lists one ("" otherwise)."""
-        els = await self._prefetch_screen(fresh=True)
+        cached = getattr(self, "_screen_cache", None)
+        if cached and cached[1] and (self._now() - cached[0] < 0.5 or self._read_still_good()):
+            els = cached[1]  # (read a moment ago, as the request was said: nothing changed since)
+        else:
+            els = await self._prefetch_screen(fresh=True)
         return next((str(e.get("value") or e.get("title") or "") for e in els
                      if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
                      or str(e.get("title") or "").startswith("Page address")), "")

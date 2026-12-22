@@ -123,10 +123,10 @@ class LiveEngine:
             raise
 
     async def _prefetch_screen(self) -> None:
-        pf = getattr(self.agent, "_prefetch_screen", None) if self.agent is not None else None
-        if pf is not None:
+        ahead = getattr(self.agent, "read_ahead", None) if self.agent is not None else None
+        if ahead is not None:
             try:
-                await pf()
+                ahead()  # (fresh, one at a time, not more often than needed)
             except Exception:
                 pass
 
@@ -209,6 +209,8 @@ class LiveEngine:
     async def _when_stable(self, text: str) -> None:
         """The recogniser takes a while to call words final: words that stopped changing are."""
         await asyncio.sleep(self._stable_s)
+        if self.agent is not None:
+            await self._prefetch_screen()  # the words stopped: the request is about to go, with this read
         if not self.busy:
             return
         if self.agent is not None and self._last_words == text:
