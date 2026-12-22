@@ -163,3 +163,19 @@ def test_a_time_for_the_page_never_moves_another_apps_sound(monkeypatch):
     monkeypatch.setattr(media.DESKTOP, "ask", lambda cmd, app="": asked.append(cmd) or {"ok": True})
     status, err = asyncio.run(media.control({"op": "seek", "value": 83, "relative": False}, page=page, front_is_browser=True))
     assert status == "" and "no video or audio on this page" in err and asked == []
+
+
+def test_the_players_state_is_held_against_the_request():
+    paused = ["media speed 2 -> (ok: at 2:50 of 10:35, paused, speed 2, volume 100 (web page))"]
+    playing = ["media seek 1:00 -> (ok: at 1:00 of 10:35, playing, volume 100 (web page))"]
+    assert media.disagrees("skip to 3:00, go back 10 seconds and play it at double speed", paused)
+    assert media.disagrees("skip to 3:00, go back 10 seconds and play it at double speed", playing) == []
+    assert media.disagrees("jump forward 2 minutes, mute it and pause", playing)  # still playing, not muted
+    assert media.disagrees("play it, then pause", ["media pause -> (ok: at 1:00, paused, muted (web page))"]) == []
+    assert media.disagrees("skip to 1:23", paused) == []
+    assert media.disagrees("play the first video", []) == []
+
+
+def test_volume_zero_counts_as_muted():
+    assert media.describe({"current": 120, "duration": 600, "paused": True, "volume": 0.0, "muted": False}).endswith("paused, muted")
+    assert media.disagrees("mute it and pause", ["media volume 0 -> (ok: at 2:00 of 10:00, paused, muted (web page))"]) == []

@@ -3771,6 +3771,8 @@ class LiveAgent:
         status, shown, err = await shell.carry_out(line, self.request or self.user_text or "")
         if shown:
             self._reads.append(shown)
+            self._ran = [*getattr(self, "_ran", []), shown if len(shown) <= 1500 else shown[:300] + " … " + shown[-1200:]][-4:]
+            self.seen_text = (getattr(self, "seen_text", "") + "\n" + shown)[-200_000:]
         return status, err
 
     def _address_now(self) -> str:
@@ -3958,6 +3960,7 @@ class LiveAgent:
         self.seen_text = ""
         self.outcome = None
         self.acted = []
+        self._ran = []  # what the commands of this request printed (run lines): evidence like a page's text
         self.clicks = []
         self._focus_field = None
         self._nav_hint = None
@@ -4134,6 +4137,9 @@ class LiveAgent:
             missing = [v for v in missing if v not in worked_out(claim_vals, [v for v in claim_vals if v not in missing], request,
                                                                  screen)]
         wrong = await self._facts_wrong()
+        from ..act.media import disagrees
+
+        wrong += disagrees(request, self.acted)  # the player as it stands against what was asked: play, pause, mute
         from .facts import unfilled
 
         empty = unfilled(request, self.seen_text, await self._read_elements(recent=True) or [])
@@ -4172,12 +4178,10 @@ class LiveAgent:
         # An action was asked for (no question to answer): look whether the screen shows its result.
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
-                and not any(re.match(r"\s*(?:drag|fill|sort|media)\b", a) for a in self.acted):  # (those were checked as they were done)
+                and not any(re.match(r"\s*(?:drag|fill|sort|media|run)\b", a) for a in self.acted):  # (those were checked as they were done;
+            # a command's output and its report of the folder are its evidence, judged below, not a picture)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
-            ran = [m.group(1) for a in self.acted if (m := re.match(r'\s*run\b.*->\s*\(ok: exit 0; (.+)\)\s*$', a, re.S))]
             lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
-                                          + (f" (commands were run; in the folder they {' / '.join(ran)[-600:]}: judge "
-                                             "by those sizes and lengths whether they did what was asked)" if ran else "")
                                           + (" (every part that is named can be recognised in the drawing)" if drew else
                                              " (what a screen can't show, like the inside of a closed folder, counts as done)"))
             if lacking:
@@ -4240,7 +4244,7 @@ class LiveAgent:
             # plain confirmations (0.3 against 0.85 for the same evidence) and costs time.
             # (A drawing is the exception: only the picture shows it.)
             drew = any(re.match(r"(draw|stroke|drag)\b", a) for a in self.acted)
-            frame = None if (fresh.get("text") or "").strip() and not drew else self.s.ring.newest()
+            frame = None if ((fresh.get("text") or "").strip() or getattr(self, "_ran", None)) and not drew else self.s.ring.newest()
             q = Question(name="step_done", kind="predicate",
                          instructions="Was the request completed? Use the latest screenshot, the screen text and the "
                                       "list of actions carried out as evidence.")
@@ -4259,16 +4263,26 @@ class LiveAgent:
                     + (f"\nWhat the screen showed earlier (to check the choice the request asks for):\n"
                        f"{chr(10).join(l for l in self.seen_text.splitlines() if VALUE.search(l))[-1500:]}"
                        if CHOOSING.search(request) or ASKS_ANSWER.search(request) else "")
-                    + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}")
+                    + ("\nWhat the commands Skyhand ran printed, and what they made or changed in the folder (sizes, how "
+                       "long a sound or video plays): judge by this whether they did what was asked:\n"
+                       + "\n---\n".join(getattr(self, "_ran", [])) if getattr(self, "_ran", None) else "")
+                    + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}"
+                    # A question: the answer is what is judged, so it is shown, to be held against the evidence.
+                    + (f"\nThe answer Skyhand is about to give: {answer.strip()[:600]}\nThis was a question: say it is "
+                       "completed only if that answer is right and complete by the evidence above (it leaves out nothing "
+                       "the evidence shows that the question asks for)." if ASKS_ANSWER.search(request) and answer.strip() else ""))
             evidence = text
             try:
-                answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []), JUDGE_WAIT_S)
+                answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []),
+                                                 JUDGE_WAIT_S + (2.0 if frame else 0.0))  # (a picture takes the judge 2-3 s)
                 p = answers[0].probability if answers else None
                 self.metrics.decisions += 1
             except Exception:
                 p = None
             if p is not None and p < FINISH_THRESHOLD:
-                problems.append("the screen does not show the request complete yet")
+                problems.append("the answer leaves out or gets wrong something the screen or the command output shows: "
+                                "read it again, all of it, and answer from it" if ASKS_ANSWER.search(request) and answer.strip()
+                                else "the screen does not show the request complete yet")
         if problems:
             status = "not_done" if p is not None or any("download" in x or "not seen" in x for x in problems) else "unverified"
         else:

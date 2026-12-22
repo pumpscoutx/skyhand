@@ -83,7 +83,7 @@ def describe(st: dict) -> str:
     if st.get("rate") and abs(float(st["rate"]) - 1.0) > 1e-3:
         bits.append(f"speed {float(st['rate']):g}")
     if st.get("volume") is not None:
-        bits.append("muted" if st.get("muted") else f"volume {round(float(st['volume']) * 100)}")
+        bits.append("muted" if st.get("muted") or float(st["volume"]) <= 0.001 else f"volume {round(float(st['volume']) * 100)}")
     where = st.get("where") or ""
     return ", ".join(bits) + (f" ({where})" if where else "")
 
@@ -105,6 +105,35 @@ def check(cmd: dict, before: dict | None, after: dict) -> str:
     elif op == "speed" and after.get("rate") is not None and abs(float(after["rate"]) - v) > 0.01:
         return f"its speed is {after['rate']}"
     return ""
+
+
+PLAY_WORD = re.compile(r"\b(play(?:ing)?|resume|unpause|start it|keep it going)\b(?!\s*list)", re.I)
+PAUSE_WORD = re.compile(r"\b(pause|stop|hold)\b", re.I)
+MUTE_WORD = re.compile(r"\b(un)?mute\b", re.I)
+
+
+def disagrees(request: str, acted: list[str]) -> list[str]:
+    """What the player's last state, as the media lines read it back, says against the request: asked to play and
+    it is paused, asked to pause and it plays, asked to mute and it isn't. Of play and pause, the later word counts."""
+    last = next((a for a in reversed(acted or []) if re.match(r"\s*media\b", a, re.I) and "(ok:" in a), "")
+    if not last:
+        return []
+    out = []
+    plays, pauses = list(PLAY_WORD.finditer(request or "")), list(PAUSE_WORD.finditer(request or ""))
+    if plays or pauses:
+        want_play = bool(plays) and (not pauses or plays[-1].start() > pauses[-1].start())
+        if want_play and ", paused" in last:
+            out.append("the player is paused, and the request says to play it (media play)")
+        elif not want_play and ", playing" in last:
+            out.append("the player is still playing, and the request says to pause it (media pause)")
+    mute = list(MUTE_WORD.finditer(request or ""))
+    if mute:
+        want_muted = not mute[-1].group(1)
+        if want_muted and "muted" not in last:
+            out.append("the player isn't muted, and the request says to mute it (media mute)")
+        elif not want_muted and "muted" in last:
+            out.append("the player is still muted, and the request says to unmute it (media unmute)")
+    return out
 
 
 # ------------------------------------------------------------- desktop: Windows' media controls
