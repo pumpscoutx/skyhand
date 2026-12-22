@@ -1285,8 +1285,15 @@ def test_a_point_on_something_unnamed_is_clicked_by_its_place():
     els = [canvas, ok]
     a, _ = session("draw on the picture", els, els, Judge())
     assert asyncio.run(a._resolve_line("click 300 300")) == ("click 300 300", None)
-    line, why = asyncio.run(a._resolve_line("click 820 610"))
-    assert line is None and 'click @"OK"' in why
+    asked = []
+    find = a.resolver.find
+
+    async def by_name(desc, *k, **kw):
+        asked.append(desc)
+        return await find(desc, *k, **kw)
+    a.resolver.find = by_name
+    line, why = asyncio.run(a._resolve_line("click 820 610"))  # a named control: clicked by that name, with its checks
+    assert why is None and line is not None and asked == ["OK"], (line, why, asked)
 
 
 def test_a_dotted_menu_command_is_not_taken_for_a_lookalike():
