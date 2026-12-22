@@ -1479,6 +1479,15 @@ class LiveAgent:
                 under = element_at_point(els, x, y)
                 name = str((under or {}).get("title") or "").strip()
                 if under is not None and name and under.get("role") not in UNSEEN_UNDER:
+                    by_name = re.fullmatch(rf"\s*({p.verb})\s+-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s*", line, re.I)
+                    if by_name and '"' not in name and not getattr(self, "_by_name_once", False):
+                        # A named control is there: it is clicked by that name, with every check that brings,
+                        # rather than sent back (a refusal cost a turn, and models kept guessing other places)
+                        self._by_name_once = True
+                        try:
+                            return await self._resolve_line(f'{by_name.group(1)} @"{name[:80]}"')
+                        finally:
+                            self._by_name_once = False
                     return None, f"{line!r}: that is {under.get('role')} {name[:60]!r}: click @\"{name[:60]}\" by its name"
                 if under is None and not any(e["x"] <= x <= e["x"] + e["w"] and e["y"] <= y <= e["y"] + e["h"]
                                              and e.get("role") not in ("window", "AXWindow") for e in els):

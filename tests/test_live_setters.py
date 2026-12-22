@@ -147,3 +147,22 @@ def test_a_day_that_lands_in_the_other_date_field_is_not_called_done():
     a.resolver.find = find
     done, why = asyncio.run(a._set_date("Return", datetime.date(2027, 3, 14)))
     assert done == "" and "went into 'Departure'" in why and "Set 'Departure'" in why, (done, why)
+
+
+def test_a_click_at_a_named_control_is_done_by_its_name():
+    screen = [e("AXTextField", "Notes", x=100, y=150, w=400, h=200)]
+    a, st = session("type the invoice into the notes", screen, screen, Judge())
+
+    async def read(**k):
+        return screen
+    a._read_elements = read
+    asked = []
+
+    async def find(desc, wait_s=1.5, strict=False):
+        from skyhand.live.resolve import Found
+
+        asked.append(desc)
+        return Found(300, 250, "AXTextField 'Notes'", "ax", 1.0, 1.0, role="AXTextField", box=(100, 150, 400, 200))
+    a.resolver.find = find
+    line, why = asyncio.run(a._resolve_line("click 120 170"))
+    assert why is None and asked == ["Notes"] and line == "click 300 250", (line, why, asked)
