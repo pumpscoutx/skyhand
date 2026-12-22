@@ -187,6 +187,31 @@ def cover_at(x: float, y: float, looked_at: int = 0) -> tuple[int, str] | None:
     return int(root), title or "a window"
 
 
+def elsewhere(x: float, y: float, looked_at: int = 0) -> str:
+    """Where a click at this point (physical pixels) would land, when that is a window of another program than
+    the one Skyhand looked at: its title ("" when the point shows that program, Skyhand itself, a part of
+    Windows, or nothing is known). A click must land in the window it was meant for, never in one behind or
+    beside it that happens to be at that spot."""
+    if sys.platform != "win32" or not looked_at:
+        return ""
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user32.GetAncestor.restype = wintypes.HWND
+    under = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    root = user32.GetAncestor(under, 2) if under else None
+    if not root:
+        return ""
+    pid, title, cls, _ = _window_info(user32, root)
+    if pid in (os.getpid(), looked_at) or cls in SHELL_CLASSES or cls.startswith("Skyhand"):
+        return ""
+    return title or cls or "another window"
+
+
 def clear_cover(x: float, y: float, looked_at: int = 0) -> str:
     """Move aside an always-on-top window of another program that covers where Skyhand is about to click. Returns
     what happened, for the user ("" when nothing was in the way)."""

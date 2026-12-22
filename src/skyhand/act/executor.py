@@ -104,6 +104,13 @@ class Executor:
                     if "won't let" in said:
                         res.error = said
                         break
+                from .focus import elsewhere
+
+                other = await asyncio.to_thread(elsewhere, ev.x, ev.y, self._looked_at)
+                if other:
+                    res.error = (f"not clicked: that spot is in “{other[:60]}”, another window, not the one in front. "
+                                 f"Click in the window in front, or bring the one meant forward first (window \"its title\")")
+                    break
             if self.live and prev is not None and prev.kind == "mouse_move" and ev.kind == "mouse_down":
                 await asyncio.sleep(0.006)  # brief hover before press (live path should feel snappy)
             if self.killswitch.stopped:

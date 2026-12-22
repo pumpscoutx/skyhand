@@ -698,9 +698,15 @@ class _Reader:
         for i, h in enumerate(self._targets(self.user32.GetForegroundWindow())):
             els = self._read_window(h)
             if i:  # a window behind: only what isn't covered by the one in front can be clicked or seen
-                els = [e for e in els if self._root_at(e.x + e.w // 2, e.y + e.h // 2) in (h, 0)]
+                els = [e for e in els if self._seen_through(self._root_at(e.x + e.w // 2, e.y + e.h // 2), h)]
             out += els
         return out
+
+    def _seen_through(self, root: int, h: int) -> bool:
+        """What is at a point is that window itself, or Skyhand's own (its orb: clicks go through it)."""
+        if root in (h, 0) or self._pid(root) == os.getpid():
+            return True
+        return self._class(root).startswith("Skyhand")
 
     def _root_at(self, x: int, y: int) -> int:
         u = self.user32

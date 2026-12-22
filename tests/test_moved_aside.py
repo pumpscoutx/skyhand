@@ -21,6 +21,7 @@ def test_a_window_on_top_of_the_click_is_moved_aside_first(monkeypatch):
         calls.append((round(x), round(y), looked_at))
         return "minimized “Task Manager”, which was in the way (one click on the taskbar brings it back)"
     monkeypatch.setattr(focus, "clear_cover", clear)
+    monkeypatch.setattr(focus, "elsewhere", lambda *a: "")
     ex = Executor(DryRunBackend(), SessionClock(), live=True)
     res = asyncio.run(ex.execute(parse_line("click 200 100", width=1000, height=500), frame_with_front(4242)))
     assert res.error is None and calls == [(200, 100, 4242)]

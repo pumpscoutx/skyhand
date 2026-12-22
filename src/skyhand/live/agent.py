@@ -54,6 +54,7 @@ Tools:
     press right 5 times (a key, that many times)
     sort @"C1" descending (puts the table you filled in into order by that column)
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
+    window "words of its title" (brings a window that is already open to the front, as listed under [Where things stand]: when the request is about a window behind the one in front; it never opens anything)
     media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
     run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
     read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
@@ -226,6 +227,7 @@ SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re
 DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
 ROUNDS = 2  # the same batch this often in a request: going in circles
 PLAY_KEY = re.compile(r"^\s*press\s+(up|down|left|right)\s*$", re.I)  # the keys games and viewers are moved with
+WINDOW_LINE = re.compile(r'^\s*window\s+["\u201c]([^"\u201d]+)["\u201d]\s*$', re.I)  # an open window to the front, by its title
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
@@ -2661,6 +2663,14 @@ class LiveAgent:
                     self._reads.append(await self._read_here(was))
                     done.append("read (ok)")
                     continue
+                if WINDOW_LINE.match(line):
+                    status, err = await self._window(WINDOW_LINE.match(line).group(1))
+                    if err:
+                        return {"ok": False, "done": done, "error": err}
+                    done.append(f"{line.strip()[:80]} ({status})")
+                    self.acted.append(f"{line.strip()[:120]} -> ({status})")
+                    self.last_act_t = self.s.clock.now()
+                    continue
                 if MEDIA_LINE.match(line) or RUN_LINE.match(line):
                     status, err = await (self._media(line) if MEDIA_LINE.match(line) else self._run(line))
                     if err:
@@ -3655,7 +3665,8 @@ class LiveAgent:
             except Exception:
                 where = ""
             if where:
-                text += f"\n\n[Where things stand] {where} Act in the window this request is about; leave the others as they are."
+                text += (f"\n\n[Where things stand] {where} Act in the window this request is about (window \"its title\" "
+                         "brings one from behind to the front); leave the others as they are.")
         if body:
             text += f"\n\n[Screen text now, top to bottom]\n{body}"
             if CHOOSING.search(request):  # the one asked for may be anywhere in the list, not just in view
@@ -3925,6 +3936,19 @@ class LiveAgent:
         if isinstance(got, dict) and got.get("ok"):
             return f"{resolved} (ok: {got.get('did')} in {name!r}, in the page)"
         return ""
+
+    async def _window(self, words: str) -> tuple[str, str]:
+        """window "title words": a window that is already open, brought to the front (never opens anything)."""
+        bring = getattr(self.s, "bring_window", None)
+        if bring is None:
+            return "", "windows can't be switched here"
+        title, err = await bring(words)
+        if err:
+            return "", err
+        self._screen_cache = None
+        self._screen_text_cache = None
+        await self._prefetch_screen(fresh=True)
+        return f"“{title[:80]}” is in front now", ""
 
     async def _media(self, line: str) -> tuple[str, str]:
         """media seek 1:23 / play / pause / speed 1.5 ...: the player in front, directly (act/media.py)."""

@@ -104,12 +104,60 @@ def _scene(elements: list[dict] | None) -> str:
     return said + "."
 
 
+def _windows_titled(words: str) -> list[tuple[int, str]]:
+    """Open windows (titled, shown, not Skyhand's own) whose title holds all these words, front to back; a title
+    that is exactly these words comes first."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.GetWindow.restype = wintypes.HWND
+    want = [w for w in re.findall(r"\w+", words.casefold())]
+    me, found = os.getpid(), []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        if user32.IsWindowVisible(h) and not user32.GetWindow(h, 4) and _pid_of(h) != me:
+            b = ctypes.create_unicode_buffer(200)
+            user32.GetWindowTextW(h, b, 200)
+            t = " ".join(b.value.split())
+            if t and want and all(w in t.casefold() for w in want):
+                found.append((int(h), t))
+        return True
+
+    user32.EnumWindows(each, 0)
+    found.sort(key=lambda ht: ht[1].casefold().strip() != words.casefold().strip())  # (stable: front to back otherwise)
+    return found
+
+
 def _along(x: float, w: float) -> list[float]:
     """Places across the whole of a field, the left part first (where its text starts), its ends left out."""
     if w <= 48:
         return [x + w / 2]
     n = max(2, min(16, int((w - 48) // 40) + 1))
     return [x + 24 + i * (w - 48) / (n - 1) for i in range(n)]
+
+
+def _front_of(frame) -> int:
+    front = (getattr(frame, "meta", None) or {}).get("front") or ()
+    return int(front[0]) if front else 0
+
+
+def _own_window(h: int) -> bool:
+    """Skyhand's own (its orb, its pill): a click goes through them to what is underneath."""
+    import ctypes
+
+    cls = ctypes.create_unicode_buffer(64)
+    ctypes.windll.user32.GetClassNameW(h, cls, 64)
+    return bool(h) and (_pid_of(h) == os.getpid() or cls.value.startswith("Skyhand"))
+
+
+def _window_name(h: int) -> str:
+    import ctypes
+
+    cls = ctypes.create_unicode_buffer(64)
+    ctypes.windll.user32.GetClassNameW(h, cls, 64)
+    return f"{cls.value or 'nothing'}#{h}"
 
 
 def _root_at(gx: float, gy: float) -> int:
@@ -328,8 +376,9 @@ class WindowsLiveHost:
                     t0 = self.clock.now()
                     if await asyncio.to_thread(bring_forward, h):
                         target, known = h, got
-                        try:
-                            await self.ring.wait_for(lambda f: f.t > t0, timeout=1.0)
+                        self._own_focus(front_window)
+                        try:  # a picture that shows it in front: what the next click is checked against
+                            await self.ring.wait_for(lambda f: f.t > t0 and _front_of(f) == h, timeout=1.0)
                         except Exception:
                             pass
                     break
@@ -342,9 +391,11 @@ class WindowsLiveHost:
             f = now_bar[1] or known[1]
             frame = self.ring.newest()
             # a place on the address bar that is that window's own (a pop-up may lie over part of it)
-            spot = None
+            spot, under = None, set()
             for gx in _along(f.x, f.w):
-                if frame and await asyncio.to_thread(_root_at, gx, f.y + f.h / 2) == target:
+                root = await asyncio.to_thread(_root_at, gx, f.y + f.h / 2)
+                under.add(root)
+                if frame and (root == target or _own_window(root)):
                     spot = Mapping.for_frame(frame).to_shot(gx, f.y + f.h / 2)
                     break
             out, got = [], None
@@ -354,12 +405,13 @@ class WindowsLiveHost:
             if not (got and got[1] is not None and got[1].focused):
                 # covered, or the click didn't take: the browser's own key for its address bar, checked the same way
                 if await asyncio.to_thread(lambda: (front_window() or (0,))[0]) != target:
-                    await asyncio.to_thread(bring_forward, target)
+                    if await asyncio.to_thread(bring_forward, target):
+                        self._own_focus(front_window)
                 out += await self.live_act(["press ctrl+l"])
                 got = await bar_soon(lambda b: b[1] is not None and b[1].focused, 8, 0.04)
             if not (got and got[1] is not None and got[1].focused):
                 raise RuntimeError(f"could not open {url}: the browser's address bar didn't take the click or the keys"
-                                   f" (under the bar: {'free' if spot else 'covered'})")
+                                   f" (under the bar: {'free' if spot else 'covered by ' + ', '.join(map(_window_name, under - {target}))})")
             out += await self.live_act(["press ctrl+a", f'type "{url}"'])
             got = await bar_soon(lambda b: b[1] is not None and typed.lower() in b[1].value.lower(), 6, 0.04)
             if not (got and got[1] is not None and typed.lower() in got[1].value.lower()):
@@ -383,6 +435,35 @@ class WindowsLiveHost:
                 raise RuntimeError(f"could not open {url}: the address bar shows "
                                    f"{(got[1].value if got[1] is not None else 'nothing')[:80]!r}")
         self._last_open_url, self._last_open_t = url, time.monotonic()
+
+    def _own_focus(self, front_window) -> None:
+        """Skyhand itself brought this window forward: its next keys and clicks may go there (the check that
+        stops them when another window came to the front counts this one as Skyhand's own doing)."""
+        brain = getattr(self, "brain", None)
+        if brain is not None:
+            brain._own_focus_t = self.clock.now()
+            brain._own_front = front_window()
+
+    async def bring_window(self, words: str) -> tuple[str, str]:
+        """An open window whose title has these words, brought to the front: (its title, "") or ("", why not)."""
+        if sys.platform != "win32" or not self.live:
+            return "", "windows can't be switched here"
+        from ..act.focus import bring_forward, front_window
+
+        hits = await asyncio.to_thread(_windows_titled, words)
+        if not hits:
+            return "", f"no open window has {words!r} in its title: look at [Where things stand] for the titles"
+        h, title = hits[0]
+        if not await asyncio.to_thread(bring_forward, h):
+            return "", f"Windows didn't let “{title[:60]}” come to the front"
+        self._own_focus(front_window)
+        t0 = self.clock.now()
+        try:
+            await self.ring.wait_for(lambda f: f.t > t0 and _front_of(f) == h, timeout=1.0)
+        except Exception:
+            pass
+        self.invalidate_elements()
+        return title, ""
 
     async def scene(self, elements: list[dict] | None = None) -> str:
         """One line on where things stand, for a new request: the window in front and what kind it is (a dialog

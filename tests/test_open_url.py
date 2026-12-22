@@ -156,3 +156,53 @@ def test_a_popups_read_only_address_is_listed_as_text_not_a_field():
     tabbed = [Element("tabitem", "Main", "", 0, 0, 90, 30, True, True), field("example.org/main")]
     uia_win.fixed_address(tabbed)
     assert tabbed[1].role == "textfield"
+
+
+def test_window_brings_an_open_window_forward_and_reads_it_again():
+    from skyhand.live.agent import LiveAgent
+
+    a = LiveAgent.__new__(LiveAgent)
+    asked, read = [], []
+
+    async def bring(words):
+        asked.append(words)
+        return ("Order settings - Browser", "") if "order" in words.lower() else ("", "no open window has that")
+
+    async def prefetch(fresh=False):
+        read.append(fresh)
+        return []
+
+    a.s = type("S", (), {"bring_window": staticmethod(bring)})()
+    a._prefetch_screen = prefetch
+    status, err = asyncio.run(a._window("Order settings"))
+    assert not err and "in front now" in status and read == [True]
+    status, err = asyncio.run(a._window("Nothing like it"))
+    assert err and not status
+
+
+def test_the_window_line_is_read_as_a_command():
+    from skyhand.live.agent import WINDOW_LINE
+
+    assert WINDOW_LINE.match('window "Order settings"').group(1) == "Order settings"
+    assert WINDOW_LINE.match("window \u201cMail\u201d").group(1) == "Mail"
+    assert not WINDOW_LINE.match('click @"window"')
+
+
+def test_a_click_never_lands_in_another_programs_window(monkeypatch):
+    from skyhand.act import executor as ex_mod
+    from skyhand.act.executor import Executor
+    from skyhand.commands import parse_line
+
+    class Backend:
+        def __init__(self):
+            self.posted = []
+
+        def post(self, e):
+            self.posted.append(e.kind)
+
+    monkeypatch.setattr(focus, "clear_cover", lambda x, y, pid: "")
+    monkeypatch.setattr(focus, "elsewhere", lambda x, y, pid: "Someone's notes - Editor")
+    frame = type("F", (), {"width": 1920, "height": 1080, "display": None, "meta": {"front": (1, "w", 7)}})()
+    e = Executor(Backend(), Clock(), live=True)
+    res = asyncio.run(e.execute(parse_line("click 100 100", width=1920, height=1080), frame))
+    assert res.error and "another window" in res.error and "mouse_down" not in e.backend.posted
