@@ -12,6 +12,7 @@
 
 import { describeStep } from "./ui/format.js";
 import { readPage } from "./page_read.js";
+import { controlMedia } from "./page_media.js";
 
 const DEFAULTS = {
   brainUrl: "ws://127.0.0.1:8765/v1/extension",
@@ -168,6 +169,9 @@ async function onBrainMessage(msg) {
     case "page.read":
       answerPageRead(msg.id);
       break;
+    case "page.media":
+      answerPageMedia(msg.id, msg.cmd);
+      break;
     case "task.event":
       if (task) applyEvent(msg);
       break;
@@ -229,6 +233,13 @@ let front = { tabId: null, focused: true };
 
 async function findFront() {
   try {
+    // The quick way first: asking for the whole last-focused window can stall for seconds while a page loads
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab) { front = { ...front, tabId: tab.id }; return; }
+  } catch {
+    // (fall through)
+  }
+  try {
     const win = await chrome.windows.getLastFocused({ populate: true, windowTypes: ["normal"] });
     const tab = win && win.tabs && win.tabs.find((t) => t.active);
     if (tab) front = { tabId: tab.id, focused: !!win.focused };
@@ -243,6 +254,8 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
   front = { ...front, focused: true };
   chrome.tabs.query({ active: true, windowId }).then(([t]) => { if (t) front = { ...front, tabId: t.id }; }).catch(() => {});
 });
+// (A tab that was already open when this started gets no activation event: its first change tells us.)
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => { if (front.tabId == null && tab && tab.active) front = { ...front, tabId }; });
 chrome.tabs.onRemoved.addListener((tabId) => { if (front.tabId === tabId) front = { ...front, tabId: null }; });
 findFront();
 
@@ -255,6 +268,27 @@ async function answerPageRead(id) {
     const got = res && res.result;
     if (!got) throw new Error("the page gave nothing");
     send({ type: "page.result", id, result: { ...got, tabTitle: got.title || "", focused: front.focused } });
+  } catch (e) {
+    send({ type: "page.result", id, error: String((e && e.message) || e) });
+  }
+}
+
+// The front tab's player, controlled directly (page_media.js), in whichever frame has it: an embedded player counts.
+async function answerPageMedia(id, cmd) {
+  try {
+    if (front.tabId == null) await findFront();
+    if (front.tabId == null) throw new Error("no page in front");
+    // First where the players are (every frame, nothing changed), then the change in that one frame only.
+    const looked = await chrome.scripting.executeScript({ target: { tabId: front.tabId, allFrames: true }, func: controlMedia, args: [{ op: "state" }], injectImmediately: true });
+    const seen = looked.filter((r) => r && r.result);
+    const pick = seen.find((r) => r.result.ok && r.result.playingNow) || seen.find((r) => r.result.ok && r.result.current > 0) || seen.find((r) => r.result.ok) || seen[0];
+    if (!pick) throw new Error("the page gave nothing");
+    let got = pick.result;
+    if (got.ok && cmd && cmd.op !== "state") {
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: front.tabId, frameIds: [pick.frameId] }, func: controlMedia, args: [cmd], injectImmediately: true });
+      got = (res && res.result) || { ok: false, error: "the player gave nothing" };
+    }
+    send({ type: "page.result", id, result: { ...got, focused: front.focused } });
   } catch (e) {
     send({ type: "page.result", id, error: String((e && e.message) || e) });
   }

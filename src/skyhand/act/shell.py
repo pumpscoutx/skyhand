@@ -1,0 +1,300 @@
+"""Commands run directly in a folder of the user's, instead of typed into a terminal window by sight.
+
+`run "command"` or `run "command" in "folder"`. The command runs in PowerShell (Windows) or sh, in that
+folder, and its output comes back as text. Rules, none naming a program or a site:
+- only folders of the user's: inside their home folder or on another drive, never system folders;
+- what can't be taken back or reaches outside this PC (deleting, moving, overwriting, installing,
+  sending) runs only when the request itself asks for that kind of change;
+- what changes the PC itself (disks, the registry, security, admin rights, shutting down, running text
+  fetched from the internet) never runs.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+LINE = re.compile(r'^\s*run\s+"(.+?)"(?:\s+in\s+"?(.+?)"?)?\s*$', re.I | re.S)
+TIMEOUT_S = 120.0
+OUTPUT_MAX = 2000
+
+NEVER = re.compile(
+    r"\b(format(?![-\w])|format-volume|diskpart|bcdedit|reg(?:\.exe)?\s+(?:add|delete|import)|set-itemproperty\s+.*hk(?:lm|cu)|"
+    r"remove-itemproperty|set-executionpolicy|shutdown|stop-computer|restart-computer|logoff|cipher\s+/w|takeown|icacls|"
+    r"netsh|set-mppreference|add-mppreference|schtasks|new-service|sc(?:\.exe)?\s+(?:create|delete|config)|"
+    r"invoke-expression|iex|runas|vssadmin|wbadmin|mountvol|attrib\s+.*\+s|bitsadmin|certutil)\b"
+    r"|-verb\s+runas|\|\s*(?:sh|bash|iex|powershell|pwsh|cmd)\b|\bdownloadstring\b|\bencodedcommand\b|\s-enc\s",
+    re.I)
+KINDS = {
+    "delete": (re.compile(r"\b(remove-item|rm|rmdir|rd|del|erase|clear-content|clear-recyclebin|git\s+(?:clean|rm)|"
+                          r"git\s+reset\s+--hard|unlink|shred)\b", re.I),
+               re.compile(r"\b(delete|remove|clean|clear|erase|wipe|trash|get rid|empty)\b", re.I)),
+    "move": (re.compile(r"\b(move-item|mv|move|ren|rename|rename-item)\b", re.I),
+             re.compile(r"\b(move|rename|organi[sz]e|sort|put|tidy|reorgani[sz]e|file (?:them|it) )\b", re.I)),
+    "install": (re.compile(r"\b(install|uninstall|winget|choco|scoop|msiexec|add-appxpackage|npm\s+(?:i|install|add)|"
+                           r"pip3?\s+install|cargo\s+install|apt|brew)\b", re.I),
+                re.compile(r"\b(install|uninstall|set up|setup|update|upgrade)\b", re.I)),
+    "send": (re.compile(r"\b(git\s+push|publish|deploy|scp|ftp|send-mailmessage|curl\s+.*(?:-d|--data|-F|--form|-T|"
+                        r"--upload|-X\s*(?:POST|PUT|DELETE|PATCH))|invoke-(?:webrequest|restmethod)\s+.*-method\s+(?:post|put|delete|patch))\b", re.I),
+             re.compile(r"\b(push|upload|send|publish|deploy|post|share)\b", re.I)),
+    "overwrite": (re.compile(r"(?:^|\s)-y(?:\s|$)|\s-force\b|\s/y\b", re.I),
+                  re.compile(r"\b(overwrite|replace|in place|same file|update the file|edit the file|save over)\b", re.I)),
+}
+SYSTEM_DIRS = ("windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information",
+               "recovery", "boot")
+
+
+def home() -> Path:
+    return Path(os.path.expanduser("~")).resolve()
+
+
+KNOWN = {"home": "", "my folder": "", "user folder": "", "downloads": "Downloads", "documents": "Documents",
+         "desktop": "Desktop", "pictures": "Pictures", "music": "Music", "videos": "Videos"}
+
+
+def folder_of(text: str | None) -> tuple[Path | None, str]:
+    """'Downloads', '~/x', 'C:\\work\\site', 'Documents/notes' -> the folder, or (None, why)."""
+    raw = (text or "").strip().strip("'\"")
+    h = home()
+    if raw in ("", ".", "here", "this folder", "the folder", "current folder"):
+        front = folder_in_front()
+        return (front, "") if front is not None and not not_theirs(front) else (h, "")
+    key = raw.lower().rstrip("/\\")
+    if key in KNOWN:
+        p = h / KNOWN[key]
+    else:
+        first, _, rest = raw.replace("\\", "/").partition("/")
+        if first.lower() in KNOWN and not re.match(r"^[a-z]:", raw, re.I):
+            p = h / KNOWN[first.lower()] / rest
+        else:
+            p = Path(os.path.expandvars(os.path.expanduser(raw)))
+            if not p.is_absolute():
+                p = h / p
+    try:
+        p = p.resolve()
+    except OSError:
+        return None, f"no folder {raw!r}"
+    if not p.is_dir():
+        return None, f"no folder {raw!r} ({p})"
+    why = not_theirs(p)
+    return (None, why) if why else (p, "")
+
+
+def folder_in_front() -> Path | None:
+    """The folder shown in the File Explorer window in front, or None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        import pythoncom
+        import win32com.client
+
+        fg = ctypes.windll.user32.GetForegroundWindow()
+        pythoncom.CoInitialize()
+        try:
+            for w in win32com.client.Dispatch("Shell.Application").Windows():
+                try:
+                    if int(w.HWND) == int(fg):
+                        path = w.Document.Folder.Self.Path
+                        return Path(path) if path and Path(path).is_dir() else None
+                except Exception:
+                    continue
+        finally:
+            pythoncom.CoUninitialize()
+    except Exception:
+        return None
+    return None
+
+
+TOOLS = ("ffmpeg", "ffprobe", "python", "py", "git", "node", "npm", "magick", "7z", "sox", "pandoc", "yt-dlp", "curl", "tar")
+_tools_said = [False]
+
+
+def tools_here() -> str:
+    """The command-line tools this PC has, from the usual list."""
+    import shutil
+
+    return ", ".join(t for t in TOOLS if shutil.which(t))
+
+
+def not_theirs(p: Path) -> str:
+    """'' for a folder of the user's; else why not."""
+    h = home()
+    parts = [x.lower() for x in p.parts]
+    if sys.platform == "win32":
+        if len(parts) <= 1:
+            return f"{p} is a whole drive: name a folder in it"
+        if parts[1] in SYSTEM_DIRS:
+            return f"{p} is a system folder: commands run only in your own folders"
+        if p.drive.lower() == h.drive.lower() and parts[1] == "users" and not (p == h or h in p.parents):
+            return f"{p} belongs to another user or to Windows"
+        if p == h or h in p.parents:
+            rel = [x.lower() for x in p.relative_to(h).parts]
+            if rel[:1] == ["appdata"] and rel[:3] != ["appdata", "local", "temp"]:  # (the temp folder holds files, not settings)
+                return f"{p} holds the settings of your apps: commands run only in your own folders"
+    elif p == Path("/") or (not (p == h or h in p.parents) and parts[1:2] in (["etc"], ["usr"], ["bin"], ["sbin"], ["System"], ["Library"])):
+        return f"{p} is a system folder: commands run only in your own folders"
+    return ""
+
+
+def gate(command: str, request: str, folder: Path) -> str:
+    """'' when the command may run for this request; else why not."""
+    if NEVER.search(command):
+        return ("that command changes the PC itself (disks, settings, security, admin rights) or runs text from the "
+                "internet: Skyhand never runs those")
+    for kind, (does, asks) in KINDS.items():
+        if does.search(command) and not asks.search(request or ""):
+            return (f"that command would {kind} something, and the request doesn't ask to {kind}: do it without that "
+                    f"(write results to new files, never over the originals)")
+    targets = re.findall(r"(?<![0-9&])>{1,2}\s*[\"']?([^\s\"'|;&]+)", command)
+    targets += re.findall(r"\b(?:set-content|add-content|out-file)\s+(?:-(?:literal)?(?:file)?path\s+)?[\"']?([^\s\"'|;&]+)", command, re.I)
+    for target in targets:  # > file, Set-Content file: only a new file, or one the request says to change
+        if target.lower() in ("$null", "nul", "/dev/null"):
+            continue
+        tp = (folder / target) if not Path(target).is_absolute() else Path(target)
+        if tp.exists() and not KINDS["overwrite"][1].search(request or ""):
+            return f"that would write over {target}, which already exists: write to a new file instead"
+    for p in re.findall(r"(?<![\\\w])(?:[A-Za-z]:\\|\\\\[A-Za-z0-9][\w.-]*\\)[^\s\"';|&]*", command):  # every other path it names: also the user's own
+        why = not_theirs(Path(p))
+        if why:
+            return why
+    return ""
+
+
+async def run(command: str, folder: Path, timeout: float = TIMEOUT_S) -> tuple[int | None, str]:
+    """-> (exit code, or None when it ran too long and was stopped; the output's last part)."""
+    if sys.platform == "win32":
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; " + command]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        argv, flags = ["/bin/sh", "-c", command], 0
+    proc = await asyncio.create_subprocess_exec(*argv, cwd=str(folder), stdin=asyncio.subprocess.DEVNULL,
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+                                                creationflags=flags)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+        code = proc.returncode
+    except (asyncio.TimeoutError, TimeoutError, asyncio.CancelledError) as exc:
+        _kill_tree(proc.pid)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        return None, f"(still running after {int(timeout)} s, so it was stopped)"
+    text = out.decode("utf-8", "replace").replace("\r\n", "\n").strip()
+    if len(text) > OUTPUT_MAX:
+        text = "…" + text[-OUTPUT_MAX:]
+    return code, text
+
+
+def _kill_tree(pid: int) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=5)
+        else:
+            os.kill(pid, 9)
+    except Exception:
+        pass
+
+
+MEDIA_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
+SNAP_MAX = 2000
+
+
+def snapshot(folder: Path) -> dict[str, tuple[int, float]]:
+    """name -> (size, modified) for what is in the folder (one level), to see what a command made or changed."""
+    got = {}
+    try:
+        for i, e in enumerate(os.scandir(folder)):
+            if i >= SNAP_MAX:
+                break
+            try:
+                st = e.stat()
+                got[e.name + ("/" if e.is_dir() else "")] = (st.st_size if not e.is_dir() else 0, st.st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return got
+
+
+def length_s(path: Path) -> float | None:
+    """How long a sound or video file plays, when the PC has ffprobe to say."""
+    import shutil
+
+    probe = shutil.which("ffprobe")
+    if not probe or path.suffix.lower() not in MEDIA_EXT:
+        return None
+    try:
+        out = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+        return float(out) if out else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def _size(n: int) -> str:
+    return f"{n} B" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1 << 20 else f"{n / (1 << 20):.1f} MB"
+
+
+def what_changed(folder: Path, before: dict, after: dict, command: str) -> str:
+    """'made talk_trimmed.wav (64 KB, plays 2.0 s); talk.wav plays 13.0 s': the outcome to judge the command by."""
+    made = [n for n in after if n not in before]
+    changed = [n for n in after if n in before and after[n] != before[n] and not n.endswith("/")]
+    gone = [n for n in before if n not in after]
+    bits = []
+
+    def one(n: str) -> str:
+        if n.endswith("/"):
+            return n
+        info = [_size(after[n][0])]
+        ln = length_s(folder / n)
+        if ln is not None:
+            info.append(f"plays {ln:.1f} s")
+        return f"{n} ({', '.join(info)})"
+
+    if made:
+        bits.append("made " + ", ".join(one(n) for n in made[:10]) + (f" and {len(made) - 10} more" if len(made) > 10 else ""))
+    if changed:
+        bits.append("changed " + ", ".join(one(n) for n in changed[:10]))
+    if gone:
+        bits.append("removed " + ", ".join(gone[:10]))
+    if made or changed:  # the files it started from, to compare with
+        for n in after:
+            if n not in made and n not in changed and not n.endswith("/") and n.lower() in command.lower():
+                ln = length_s(folder / n)
+                if ln is not None:
+                    bits.append(f"{n} plays {ln:.1f} s")
+    return "; ".join(bits)
+
+
+async def carry_out(line: str, request: str) -> tuple[str, str, str]:
+    """A `run` line -> (status, output for the model, error)."""
+    m = LINE.match(line or "")
+    if not m:
+        return "", "", 'write it as run "command" in "folder" (the folder is optional: your home folder)'
+    command, where = m.group(1).strip(), m.group(2)
+    folder, why = await asyncio.to_thread(folder_of, where)
+    if folder is None:
+        return "", "", f"run: {why}"
+    why = gate(command, request, folder)
+    if why:
+        return "", "", f"run: {why}"
+    before = await asyncio.to_thread(snapshot, folder)
+    code, out = await run(command, folder)
+    change = await asyncio.to_thread(what_changed, folder, before, await asyncio.to_thread(snapshot, folder),
+                                   command + " " + request)
+    shown = f"$ {command}   (in {folder})\n{out or '(no output)'}" + (f"\nIn the folder: {change}." if change else "")
+    if not _tools_said[0]:  # once: what the PC can do from the command line, so the model reaches for a tool
+        _tools_said[0] = True
+        shown += f"\n(Command-line tools on this PC: {await asyncio.to_thread(tools_here) or 'none of the usual ones'}.)"
+    if code is None:
+        return "", shown, f"run: {out}"
+    if code != 0:
+        return "", shown, f"run: exit code {code}: {out[-400:] or 'no output'}"
+    return (f"ok: exit 0; {change}" if change else f"ok: exit 0, {len(out)} characters of output, no file made or changed"), shown, ""

@@ -219,6 +219,22 @@ async def read_page(timeout: float = 0.6) -> dict | None:
     return None
 
 
+async def page_media(cmd: dict, timeout: float = 2.5) -> dict | None:  # (one action, not a read: a cold first call can take a second or two)
+    """The front tab's player, controlled directly (extension/page_media.js): its state after the change,
+    {"ok": False, "error": ...} when the page has none, or None with no extension connected."""
+    for link in reversed(_links):
+        try:
+            fut = asyncio.run_coroutine_threadsafe(link.ask_page(timeout, kind="page.media", cmd=cmd), link.loop)
+            got = await asyncio.wait_for(asyncio.wrap_future(fut), timeout + 0.1)
+        except Exception:
+            got = None
+        if isinstance(got, dict):
+            if "error" in got and "ok" not in got:
+                got = {"ok": False, "error": got["error"]}
+            return got
+    return None
+
+
 PAGE_QUIET_S = 1.0  # (a page in the middle of loading can be slow once; Windows' list stands meanwhile)
 
 
@@ -246,13 +262,13 @@ class ExtensionLink:
         self._page_ids = itertools.count(1)
         self._pages: dict[int, asyncio.Future] = {}
 
-    async def ask_page(self, timeout: float) -> dict | None:
-        """Ask the extension what the front tab shows (page.read -> page.result)."""
+    async def ask_page(self, timeout: float, kind: str = "page.read", **extra) -> dict | None:
+        """Ask the extension about the front tab (page.read / page.media -> page.result)."""
         rid = next(self._page_ids)
         fut = self.loop.create_future()
         self._pages[rid] = fut
         try:
-            await self.send(type="page.read", id=rid)
+            await self.send(type=kind, id=rid, **extra)
             return await asyncio.wait_for(fut, timeout)
         except (asyncio.TimeoutError, TimeoutError):
             return None

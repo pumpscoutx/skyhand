@@ -75,11 +75,12 @@ class WindowsLiveHost:
         self._last_open_url = ""
         self._last_open_t = 0.0
         self._elements_fresh_s = ELEMENTS_FRESH_S
-        from ..server.extension import read_page
+        from ..server.extension import page_media, read_page
 
         # A web page in front, as the page itself lists it (through the Skyhand extension): at once, where Chrome
         # hands a fresh page to Windows only after seconds. None when no extension answers: Windows' list stands.
         self.page_reader = read_page
+        self.page_media = page_media  # the front tab's player, controlled directly (act/media.py)
         self.page_stats = {"used": 0, "none": 0, "ms": 0.0}
         self.read_seen = sys.platform == "win32"  # the words drawn on screen, read on this PC (act/ocr_win.py)
         self._seen: tuple | None = None
@@ -97,11 +98,14 @@ class WindowsLiveHost:
         from ..clock import SessionClock
         from ..decide import get_decider
         from ..providers import get_provider
+        from ..act import media
         from ..safety import KillSwitch, SafetyGate
         from ..tasks import TaskStore
         from .runner import AnnouncingExecutor
         from .voice import task_decider_spec
 
+        if sys.platform == "win32" and self.live:
+            media.warm()  # (Windows' media controls take a moment the first time: ready before they're asked)
         cfg = self.cfg
         self._elements_fresh_s = float(getattr(cfg, "live_elements_cache_s", ELEMENTS_FRESH_S))
         cap_fps = float(getattr(cfg, "live_fps", cfg.fps)) if self.live else cfg.fps

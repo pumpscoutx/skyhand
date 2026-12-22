@@ -54,6 +54,8 @@ Tools:
     press right 5 times (a key, that many times)
     sort @"C1" descending (puts the table you filled in into order by that column)
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
+    media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
+    run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
     read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   Facts and figures come from the page you read, never from memory. To use facts from a page somewhere else (a table, a form, a message, a comparison): open the page and note them, then the next page and note, then go back and write from your notes. When the request sets conditions (open on a day, done by a time, under a price), check each of them on a page and give it in the answer. Notes read the whole page at once, so never scroll for them; say exactly what you need (which items, which values).
@@ -224,6 +226,8 @@ SORT_LINE = re.compile(r'^\s*sort\s+(?:by\s+)?@?"?([A-Z]{1,2})\d*"?\s*(.*)$', re
 DOWNWARDS = re.compile(r"desc|down|high|larg|big|most|z", re.I)
 ROUNDS = 2  # the same batch this often in a request: going in circles
 PLAY_KEY = re.compile(r"^\s*press\s+(up|down|left|right)\s*$", re.I)  # the keys games and viewers are moved with
+MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
+RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
 NOTES_CHARS = 5000
 READ_IN_ACT_CHARS = 2500  # of each page read on the way, at least
@@ -1812,7 +1816,10 @@ class LiveAgent:
         if ASKS_ANSWER.search(self.request or self.user_text):
             res["next"] = "The user asked a question: read the answer in the screen text and call finish with it."
             return res
-        if expect and not await self._shows(expect):
+        reported = " ".join([*(res.get("read") or []), *(str(d) for d in res.get("done") or [])]).casefold()
+        if expect and not (expect.casefold() in reported and any(re.match(r"\s*(?:run|media)\b", str(l), re.I)
+                                                                 for l in (lines.splitlines() if isinstance(lines, str) else lines or ()))) \
+                and not await self._shows(expect):  # (a file a command made is in its report before a window redraws)
             res["next"] = (f"Not finished yet: {expect!r} isn't newly on screen. Look at what is there now, and go on "
                            "(or call finish if the request is done all the same).")
             return res
@@ -2534,6 +2541,14 @@ class LiveAgent:
                 if READ_LINE.match(line):
                     self._reads.append(await self._read_here(was))
                     done.append("read (ok)")
+                    continue
+                if MEDIA_LINE.match(line) or RUN_LINE.match(line):
+                    status, err = await (self._media(line) if MEDIA_LINE.match(line) else self._run(line))
+                    if err:
+                        return {"ok": False, "done": done, "error": err}
+                    done.append(f"{line.strip()[:80]} ({status})")
+                    self.acted.append(f"{line.strip()[:120]} -> ({status[:420]})")  # (whole: the report is the evidence)
+                    self.last_act_t = self.s.clock.now()
                     continue
                 if FILL_LINE.match(line) or SORT_LINE.match(line) or SET_LINE.match(line):
                     status, err = await (self._fill(line) if FILL_LINE.match(line) else self._sort(line) if SORT_LINE.match(line)
@@ -3739,6 +3754,25 @@ class LiveAgent:
         await self.s.ring.wait_for(lambda f: f.t > t, timeout=4)
         return f"{line} (ok)"
 
+    async def _media(self, line: str) -> tuple[str, str]:
+        """media seek 1:23 / play / pause / speed 1.5 ...: the player in front, directly (act/media.py)."""
+        from ..act import media
+
+        cmd, why = media.parse(line)
+        if cmd is None:
+            return "", why
+        asker = getattr(self.s, "page_media", None)
+        return await media.control(cmd, page=asker, front_is_browser=bool(self._address_now()))
+
+    async def _run(self, line: str) -> tuple[str, str]:
+        """run "command" in "folder": a command in a folder of the user's, its output given back (act/shell.py)."""
+        from ..act import shell
+
+        status, shown, err = await shell.carry_out(line, self.request or self.user_text or "")
+        if shown:
+            self._reads.append(shown)
+        return status, err
+
     def _address_now(self) -> str:
         """The page address in front, from the screen already read (no new read)."""
         els = (getattr(self, "_screen_cache", None) or (0, []))[1] or []
@@ -4138,9 +4172,12 @@ class LiveAgent:
         # An action was asked for (no question to answer): look whether the screen shows its result.
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
-                and not any(re.match(r"\s*(?:drag|fill|sort)\b", a) for a in self.acted):  # (those were checked as they were done)
+                and not any(re.match(r"\s*(?:drag|fill|sort|media)\b", a) for a in self.acted):  # (those were checked as they were done)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
+            ran = [m.group(1) for a in self.acted if (m := re.match(r'\s*run\b.*->\s*\(ok: exit 0; (.+)\)\s*$', a, re.S))]
             lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
+                                          + (f" (commands were run; in the folder they {' / '.join(ran)[-600:]}: judge "
+                                             "by those sizes and lengths whether they did what was asked)" if ran else "")
                                           + (" (every part that is named can be recognised in the drawing)" if drew else
                                              " (what a screen can't show, like the inside of a closed folder, counts as done)"))
             if lacking:
