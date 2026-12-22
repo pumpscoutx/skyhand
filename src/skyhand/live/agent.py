@@ -469,6 +469,28 @@ def _square(desc: str, cell: tuple):
     return Square(cell[0], cell[1], f"square {desc}", "grid", 0.0, 1.0, role="square", box=tuple(round(v) for v in cell[2]))
 
 
+# Results whose control itself read back what it was given: a player's state, a slider set directly, a page's
+# dropdown choice.
+PROVEN = re.compile(r"^\s*media\b.*\(ok:|\(directly; it shows |\(ok: chose .* in the page\)", re.S)
+_FILLER = re.compile(
+    r"\b(?:the|a|an|to|and|then|of|for|in|on|at|it|its|this|that|my|me|i|please|can|could|would|you|sky|skyhand|now|"
+    r"set|make|change|put|turn|choose|pick|select|switch|move|slide|drag|adjust|option|dropdown|list|menu|slider|"
+    r"value|field|box|page|form|here|there|as|be|is|so|just|want|like|it's|percent)\b|\d+(?:\.\d+)?%?", re.I)
+
+
+def asks_only_what_was_done(request: str, acted: list[str]) -> bool:
+    """Does every word of the request that names something (not filler) show up in what was done? Then nothing it
+    asks for was left out ("choose Portugal and set the volume to 73", after both were done)."""
+    have = [w.casefold() for w in re.findall(r"[^\W\d_]+", " ".join(acted))]
+    for w in re.findall(r"[^\W\d_]{2,}", _FILLER.sub(" ", request or "")):
+        w = w.casefold()
+        stem = w[:4] if len(w) > 4 else w
+        if not any(h.startswith(stem) for h in have):
+            return False
+    nums = re.findall(r"\d+(?:\.\d+)?", request or "")
+    return all(re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", " ".join(acted)) for n in nums)
+
+
 def _days(request: str) -> str:
     from .dates import named_days
 
@@ -1324,7 +1346,7 @@ class LiveAgent:
                 f = f or await self.resolver.find(
                     desc,
                     wait_s=max(self._patience, self.perf.click_wait_strict_s if strict else self.perf.click_wait_loose_s),
-                    strict=strict,
+                    strict=strict, by_picture=False,  # (further down first: bringing it into view is ~0.1 s, the picture 2-5 s)
                 )
                 if f is None and strict and (day := self._day_meant(desc)):
                     f = await self.resolver.find(day, wait_s=0.0, strict=True)
@@ -1332,6 +1354,8 @@ class LiveAgent:
                 if f is None and (called := await self._reveal(desc)):
                     desc = called
                     f = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
+                elif f is None and strict and getattr(self.resolver, "picture_left", None) == desc:
+                    f = await self.resolver.find(desc, wait_s=0.0, strict=True)  # drawn where the list can't reach
                 if f is None:
                     from .resolve import exact_matches
 
@@ -2928,7 +2952,10 @@ class LiveAgent:
         self._screen_text_cache = None
         if cleared:
             res["dismissed"] = cleared
-        changed = await self._what_changed(before, wait_s=effect_wait_s or None)
+        direct_only = bool(lines) and all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or l.strip().lower() in ("read", "read()")
+                                          for l in lines if l.strip())
+        # (a player or a command reports its own result: reading the whole window again only cost ~0.9 s)
+        changed = "" if direct_only else await self._what_changed(before, wait_s=effect_wait_s or None)
         if changed.startswith("Nothing") and (drew or self._last_found is not None) \
                 and await self._picture_changed(picture, None if drew else self._last_found):
             changed = ("The strokes show on the canvas now." if drew else
@@ -4308,6 +4335,10 @@ class LiveAgent:
                 and only_media(request):
             p = 1.0  # (the player itself read back where it stands, and the request asks nothing else of it)
             summary = f"{summary} (the player shows it)".strip()
+        elif not problems and self.acted and not getattr(self, "failures", policy.FailureLog()).counts \
+                and all(PROVEN.search(a) for a in self.acted) and asks_only_what_was_done(request, self.acted):
+            p = 1.0  # (each control read back the value it was given, and the request names nothing else)
+            summary = f"{summary} (the controls show it)".strip()
         elif not problems and (self._seen_to_work(request, answer) or ASKS_PLAN.search(request) and not has_consequence(request)):
             p = 1.0  # (a plan: its facts were noted from pages and it has its times, see plan_lacks)
         elif not problems and self.decider is not None:

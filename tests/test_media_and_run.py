@@ -246,3 +246,36 @@ def test_a_control_that_cant_be_taken_back_is_clicked_only_when_asked():
     assert forbid_click("Send", "email dana saying I'll be late") == ""
     assert forbid_click("Delete", "delete the draft") == ""
     assert forbid_click("Book now", "book a table for two") == ""
+
+
+def test_controls_that_read_back_prove_the_request_only_when_it_names_nothing_else():
+    from skyhand.live.agent import PROVEN, asks_only_what_was_done
+
+    acted = ['click @"Country" -> (ok: chose "Portugal" in \'Country\', in the page)',
+             'set @"Volume" 73 -> set Volume to 73 (directly; it shows 73)']
+    assert all(PROVEN.search(a) for a in acted)
+    assert asks_only_what_was_done("choose Portugal and set the volume to 73", acted)
+    assert not asks_only_what_was_done("choose Portugal, set volume 73 and turn on gift wrap", acted)
+    assert not asks_only_what_was_done("set volume to 80 and choose Portugal", acted)
+    assert not PROVEN.search('click @"Gift wrap" -> ok')
+
+
+def test_a_name_the_list_lacks_is_not_searched_in_the_picture_when_the_caller_reveals_first():
+    import asyncio
+
+    from skyhand.live.resolve import Resolver
+
+    class G:
+        name = "g"
+        calls = 0
+
+        async def locate(self, *a, **k):
+            G.calls += 1
+            return None
+
+    async def ax(**kw):
+        return [{"role": "AXButton", "title": f"Item {i}", "x": 10, "y": 10 * i, "w": 50, "h": 8} for i in range(3)]
+
+    r = Resolver(ax_query=ax, grounder=G(), frame=lambda: object())
+    assert asyncio.run(r.find("Increase adults", wait_s=0.0, strict=True, by_picture=False)) is None
+    assert G.calls == 0 and r.picture_left == "Increase adults"

@@ -45,7 +45,7 @@ def test_a_made_up_name_is_clicked_as_the_one_it_means():
     els = [b("Add adult", x=100, y=100), b("Done", x=100, y=200)]
     a, _ = session("2 adults", els, els, Judge())
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         return None  # nothing called that
     a.resolver.find = find
     line, why = asyncio.run(a._resolve_line('click @"Plus button"'))
@@ -56,7 +56,7 @@ def test_a_popups_close_is_not_the_windows():
     els = [b("Minimize", x=1100, y=0), b("Close", x=1220, y=0), b("Close", x=600, y=500)]
     a, _ = session("fill in the form", els, els, Judge())
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         from skyhand.live.resolve import Found
 
         return Found(1250, 10, "AXButton 'Close'", "ax", 1.0, 1.2, role="AXButton", box=(1220, 0, 60, 20))
@@ -73,7 +73,7 @@ def test_a_target_further_down_is_scrolled_to_before_the_click():
     a.s.ring = types.SimpleNamespace(newest=lambda: types.SimpleNamespace(width=1280, height=720, display=None))
     spots = iter([(500, 880), (500, 300)])
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         from skyhand.live.resolve import Found
 
         x, y = next(spots)

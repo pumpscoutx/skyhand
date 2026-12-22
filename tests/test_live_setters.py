@@ -84,7 +84,7 @@ def test_set_a_date_turns_the_calendar_and_picks_the_day():
         return screen()
     a._read_elements = read
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         from skyhand.live.resolve import Found
 
         return Found(30, 20, "AXButton 'Check-in'", "ax", 1.0, 1.2, role="AXButton", box=(10, 10, 40, 20))
@@ -140,7 +140,7 @@ def test_a_day_that_lands_in_the_other_date_field_is_not_called_done():
         return screen()
     a._read_elements = read
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         from skyhand.live.resolve import Found
 
         return Found(120, 20, "AXTextField 'Return'", "ax", 1.0, 1.2, role="AXTextField", box=(100, 10, 40, 20))
@@ -158,7 +158,7 @@ def test_a_click_at_a_named_control_is_done_by_its_name():
     a._read_elements = read
     asked = []
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         from skyhand.live.resolve import Found
 
         asked.append(desc)

@@ -128,7 +128,7 @@ def test_enter_after_typing_in_a_box_is_held_back():
     field = {"role": "AXTextField", "title": "Subjects", "value": "", "x": 10, "y": 10, "w": 200, "h": 20}
     a, _ = session("fill in the form from my CV but don't submit it", [field], [field], Judge())
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         from skyhand.live.resolve import Found
 
         return Found(110, 20, "AXTextField 'Subjects'", "ax", 1.0, 1.2, role="AXTextField", box=(10, 10, 200, 20))

@@ -88,7 +88,7 @@ def test_html_select_comboboxes_choose_like_dropdowns():
             return [f"{l} (ok)" for l in lines]
 
     class Res:
-        async def find(self, desc, wait_s=1.5, strict=False):
+        async def find(self, desc, wait_s=1.5, strict=False, **kw):
             if desc == "Guests":
                 return Found(10, 10, "AXComboBox 'Guests'", "ax", 1.0, role="AXComboBox",
                              options=["1", "2", "3", "4"])
@@ -121,7 +121,7 @@ def test_typing_into_a_dropdown_chooses_with_enter():
             return [f"{l} (ok)" for l in lines]
 
     class Res:
-        async def find(self, desc, wait_s=1.5, strict=False):
+        async def find(self, desc, wait_s=1.5, strict=False, **kw):
             role = "AXPopUpButton" if desc == "Day" else "AXTextField"
             return Found(10, 10, desc, "ax", 1.0, role=role)
 
@@ -249,7 +249,7 @@ def _act_agent(request, role_by_name):
             return [f"{l} (ok)" for l in lines]
 
     class Res:
-        async def find(self, desc, wait_s=1.5, strict=False):
+        async def find(self, desc, wait_s=1.5, strict=False, **kw):
             return Found(10, 10, role_by_name.get(desc, desc), "ax", 1.0, role="AXTextField")
 
     a = LiveAgent(Host(), None, Res(), None)
@@ -426,7 +426,7 @@ def _miss_agent(request: str, label: str, *, reply: str | None = None):
         async def ax_query(self, *, fresh: bool = False):
             return els
 
-        async def find(self, desc, wait_s=1.5, strict=False):
+        async def find(self, desc, wait_s=1.5, strict=False, **kw):
             return Found(10, 10, label, "ax", 1.0, role="AXButton")
 
     perf = LivePerf(still_give_up_s=0.01, change_poll_s=0.002, change_wait_s=0.01,

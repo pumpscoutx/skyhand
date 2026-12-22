@@ -356,7 +356,7 @@ def test_several_things_are_selected_then_moved_in_one_go(monkeypatch):
         sent.extend(lines)
         return [f"{l} (ok)" for l in lines]
 
-    async def find(desc, wait_s=0, strict=False):
+    async def find(desc, wait_s=0, strict=False, **kw):
         return types.SimpleNamespace(box=(10, names[desc], 80, 20), x=50, y=names[desc] + 10, role="AXCell", label=desc)
 
     async def nothing(*a, **k):

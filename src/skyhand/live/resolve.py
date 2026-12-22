@@ -535,13 +535,16 @@ class Resolver:
         except TypeError:
             return await self.ax_query()
 
-    async def find(self, target: str, *, wait_s: float = 1.5, strict: bool = False) -> Found | None:
+    async def find(self, target: str, *, wait_s: float = 1.5, strict: bool = False,
+                   by_picture: bool = True) -> Found | None:
         """AX first (retrying briefly: the element may be about to appear),
-        then the grounder."""
+        then the grounder. by_picture=False leaves out looking for a name the list doesn't have in the picture
+        (a model call of 2-5 s): the caller first brings it into view if it is further down."""
         from .ax_enrich import enrich_candidates
         from .click_target import ICON_HINT
 
         t0 = time.perf_counter()
+        self.picture_left = None
         if strict:
             wait_s = max(wait_s, self.ax_strict_wait_s)
         deadline = t0 + wait_s
@@ -618,6 +621,9 @@ class Resolver:
             set(words(target)) <= set(words(str(c.get("title") or c.get("label") or ""))) for c in cands) and len(words(target)) >= 2
         if strict and cands and len(cands) >= READABLE_ITEMS and not ICON_HINT.search(target) and not unlisted:
             return None  # the screen can be read and this isn't on it: the caller hears so at once
+        if unlisted and not by_picture:
+            self.picture_left = target  # (the caller may still ask for it once nothing further down has it)
+            return None
         if unlisted:  # named, and nothing listed has that name: it may be drawn where the list can't reach (a notice in a frame)
             return await self._seen_only(target, frame or self.frame(), cands, t0)
         # Not by name: the model choosing from the list and the vision grounder run at once, and

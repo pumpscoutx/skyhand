@@ -59,7 +59,7 @@ def session(request, before, after, judge=None):
         async def ax_query(self, fresh=False):
             return state["els"]
 
-        async def find(self, desc, wait_s=1.5, strict=False):
+        async def find(self, desc, wait_s=1.5, strict=False, **kw):
             from skyhand.live.resolve import Found
 
             return Found(20, 20, desc, "ax", 1.0, 1.2, role="AXButton")
@@ -152,7 +152,7 @@ def test_a_control_further_down_is_scrolled_to_and_found():
         calls.append(name)
         return True
 
-    async def find(desc, wait_s=1.5, strict=False):
+    async def find(desc, wait_s=1.5, strict=False, **kw):
         from skyhand.live.resolve import Found
 
         return Found(20, 20, desc, "ax", 1.0, 1.2, role="AXButton") if calls else None
