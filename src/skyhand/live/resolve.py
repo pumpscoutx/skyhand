@@ -520,6 +520,15 @@ class Resolver:
         # (no box: Windows can't confirm a drawn word under the pointer, so its check before the click is skipped)
         return Found(x, y, box["text"], "seen", (time.perf_counter() - t0) * 1000, score, "AXStaticText")
 
+    def _not_drawn(self, target: str) -> bool:
+        """Windows' text recognition read the screen just now and most of the name's words are drawn nowhere on it."""
+        seen = getattr(self, "last_seen", None)
+        if not seen:
+            return False
+        drawn = set(words(" ".join(str(w.get("text") or "") for w in seen if isinstance(w, dict))))
+        want = [w for w in words(target) if len(w) >= 3]
+        return len(want) >= 2 and sum(w in drawn for w in want) / len(want) < 0.6
+
     still_s: float | None = None  # how long an unchanging screen is watched for the target (None: the usual)
 
     async def _ax(self, *, fresh: bool = False, max_age: float = 0.0) -> list[dict] | None:
@@ -621,6 +630,8 @@ class Resolver:
             set(words(target)) <= set(words(str(c.get("title") or c.get("label") or ""))) for c in cands) and len(words(target)) >= 2
         if strict and cands and len(cands) >= READABLE_ITEMS and not ICON_HINT.search(target) and not unlisted:
             return None  # the screen can be read and this isn't on it: the caller hears so at once
+        if unlisted and self._not_drawn(target):
+            return None  # (most of its words aren't drawn anywhere on screen: the picture, 2-5 s, would find nothing)
         if unlisted and not by_picture:
             self.picture_left = target  # (the caller may still ask for it once nothing further down has it)
             return None

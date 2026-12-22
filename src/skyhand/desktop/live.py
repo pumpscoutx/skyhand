@@ -106,6 +106,9 @@ class WindowsLiveHost:
 
         if sys.platform == "win32" and self.live:
             media.warm()  # (Windows' media controls take a moment the first time: ready before they're asked)
+            from ..act import shell as _shell
+
+            _shell.warm()
         cfg = self.cfg
         self._elements_fresh_s = float(getattr(cfg, "live_elements_cache_s", ELEMENTS_FRESH_S))
         cap_fps = float(getattr(cfg, "live_fps", cfg.fps)) if self.live else cfg.fps

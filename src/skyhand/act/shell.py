@@ -114,11 +114,33 @@ TOOLS = ("ffmpeg", "ffprobe", "python", "py", "git", "node", "npm", "magick", "7
 _tools_said = [False]
 
 
+_tools: list[str] = []
+
+
 def tools_here() -> str:
-    """The command-line tools this PC has, from the usual list."""
+    """The command-line tools this PC has, from the usual list (looked up once)."""
     import shutil
 
-    return ", ".join(t for t in TOOLS if shutil.which(t))
+    if not _tools:
+        _tools.append(", ".join(t for t in TOOLS if shutil.which(t)))
+    return _tools[0]
+
+
+def warm() -> None:
+    """Start the shell once and look up the tools in the background, so the first command doesn't pay for a cold
+    start (~1 s)."""
+    import subprocess
+    import threading
+
+    def go() -> None:
+        try:
+            tools_here()
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "exit"], capture_output=True,
+                           timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:
+            pass
+
+    threading.Thread(target=go, daemon=True, name="shell-warm").start()
 
 
 def not_theirs(p: Path) -> str:

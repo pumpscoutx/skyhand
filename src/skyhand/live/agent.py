@@ -1161,6 +1161,10 @@ class LiveAgent:
         if ev.kind in ("tool_call", "transcript_out", "audio_out") or \
                 ev.kind == "turn_complete" and self._last_event_t - self._owed_t > SAME_MESSAGE_S:
             self._owed_t = 0.0  # the model has answered the last result
+        if ev.kind in ("tool_call", "transcript_out", "audio_out"):
+            self._mid_turn = True  # (it is still speaking or acting: a nudge now cut a right answer short)
+        elif ev.kind in ("turn_complete", "interrupted"):
+            self._mid_turn = False
         if ev.kind == "tool_call":
             self._spoken = ""
             now = time.monotonic()
@@ -1355,7 +1359,13 @@ class LiveAgent:
                     desc = called
                     f = await self.resolver.find(desc, wait_s=self.perf.click_wait_loose_s, strict=strict)
                 elif f is None and strict and getattr(self.resolver, "picture_left", None) == desc:
-                    f = await self.resolver.find(desc, wait_s=0.0, strict=True)  # drawn where the list can't reach
+                    from .popups import hint as _hint
+
+                    meant_one = _hint(desc, await self._read_elements(recent=True) or [])[0]
+                    # (a name made up for a listed control, "+" for "Increase adults", is found by meaning below in
+                    # milliseconds: the picture, 2-5 s, only for one nothing listed means)
+                    if meant_one is None:
+                        f = await self.resolver.find(desc, wait_s=0.0, strict=True)  # drawn where the list can't reach
                 if f is None:
                     from .resolve import exact_matches
 
@@ -1938,7 +1948,10 @@ class LiveAgent:
         failures = getattr(self, "failures", None) or policy.FailureLog()
         self.failures = failures
         key = policy.batch_key(lines)
-        before = await (self._page_in() if any("@" in l for l in lines) else self._snapshot(fresh=True))
+        direct = all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l) for l in lines)
+        # (a command or a player reports its own result: the window's last reading will do, not a fresh one of ~0.35 s)
+        before = await (self._page_in() if any("@" in l for l in lines)
+                        else self._snapshot(recent=True) if direct else self._snapshot(fresh=True))
         self._seen_before = before
         screen = policy.screen_key(before)
         why = failures.blocked(key, screen)
@@ -3560,7 +3573,17 @@ class LiveAgent:
             self.stop_driving("done directly")
             return
         cached = getattr(self, "_screen_cache", None)
-        if not cached or self._now() - cached[0] > 0.5:
+        cleared = ""
+        if not follow_up and self.may_act:
+            # A cookie banner or sign-up prompt over the page: closed now (the privacy-friendly choice), so the first
+            # turn is spent on the request, not on the banner (it took the model ~5 s with a banner in the picture).
+            try:
+                cleared = await self._clear_blocker([])
+            except Exception:
+                cleared = ""
+            if cleared:
+                text += f"\n\n[Skyhand note] {cleared}"
+        if cleared or not cached or self._now() - cached[0] > 0.5:
             await self._prefetch_screen(fresh=True)
         try:
             body = await self._screen_context(SCREEN_IN_RESULT)
@@ -4149,12 +4172,26 @@ class LiveAgent:
         the progress, so a long task survives the session forgetting its first turns."""
         while not self.closed:
             await asyncio.sleep(self.perf.drive_poll_s)
-            if not self.driving or self.tasks or not self._turn_ended:
+            if not self.driving or self.tasks:
                 continue
             now = self.s.clock.now()
             quiet_need = self.perf.drive_quiet_s + (0.35 if self.drive_steps > 12 else 0.0)
             if now - max(self._last_event_t, self.last_tool_t) < quiet_need:
                 continue
+            if getattr(self, "_mid_turn", False) and now - self._last_event_t < ANSWER_WAIT_S:
+                # Its turn hasn't ended (its voice is still being made): an answer it has said whole is checked now,
+                # and it is never cut short by a nudge.
+                self._spoken_rejected = False
+                if await self._spoken_answer(keep=True):
+                    continue
+                if self._spoken_rejected:  # a wrong or partial answer: told now, not after its voice ends
+                    self.drive_steps += 1
+                    self._turn_ended = False
+                    self._told_t = now
+                    await self._tell(self.next_step_text())
+                continue
+            if not self._turn_ended or now - getattr(self, "_told_t", -99.0) < ANSWER_WAIT_S:
+                continue  # (it is answering what it was just told)
             if self._owed_t and now - self._owed_t < ANSWER_WAIT_S:
                 continue  # it is answering the last result: a nudge now would start a second turn beside it
             if now - self._last_instruction_t < self.perf.drive_after_instruction_s:
@@ -4177,19 +4214,30 @@ class LiveAgent:
             self._turn_ended = False
             await self._tell(self.next_step_text())
 
-    async def _spoken_answer(self) -> bool:
-        """The model said the answer instead of calling finish: check that, rather than ask for it again."""
-        said, self._spoken = (self.agent_text or self._spoken).strip(), ""
-        if not self.acted or not ASKS_ANSWER.search(self.request) or not values(said) or not said.endswith((".", "!")) \
-                or GOING_ON.search(said) or self.finish_rejections:
+    async def _spoken_answer(self, *, keep: bool = False) -> bool:
+        """The model said the answer instead of calling finish: check that, rather than ask for it again.
+        keep: while it is still speaking (the words so far stay; each sentence is checked once)."""
+        said = (self.agent_text or self._spoken).strip()
+        if not keep:
+            self._spoken = ""
+        if said and said == getattr(self, "_spoken_checked", None):
             return False
+        if keep and (not said.rstrip("\"'”’»)]` ").endswith((".", "!", "。")) or GOING_ON.search(said)):
+            return False
+        self._spoken_checked = said
+        if not self.acted or not ASKS_ANSWER.search(self.request) or not (values(said) or len(said.split()) >= 4) \
+                or not said.rstrip("\"'”’»)]` ").endswith((".", "!", "。")) \
+                or GOING_ON.search(said) or self.finish_rejections >= MAX_FINISH_REJECTIONS:
+            return False
+        before = self.finish_rejections
         fin = await self.tool_finish(summary=said, answer=said)
         if fin.get("status") == "confirmed":
             self.stop_driving("finish: confirmed")
             return True
-        self.finish_rejections = 0  # it never claimed to be done
-        if "plan" not in str(fin.get("why")):
-            self.outcome = None
+        self.finish_rejections = before  # (it never claimed to be done: a spoken answer isn't counted)
+        # The check's reason stays, so the next word to the model says what the answer lacks (cleared, it gave the
+        # same answer again).
+        self._spoken_rejected = fin.get("status") == "not_done"
         return False
 
     def next_step_text(self) -> str:
@@ -4374,7 +4422,9 @@ class LiveAgent:
                     # A question: the answer is what is judged, so it is shown, to be held against the evidence.
                     + (f"\nThe answer Skyhand is about to give: {answer.strip()[:600]}\nThis was a question: say it is "
                        "completed only if that answer is right and complete by the evidence above (it leaves out nothing "
-                       "the evidence shows that the question asks for)." if ASKS_ANSWER.search(request) and answer.strip() else ""))
+                       "the evidence shows that the question asks for; asked which or what things, every one the "
+                       "evidence lists that fits the question's words in their everyday sense is named, a new or added "
+                       "one included)." if ASKS_ANSWER.search(request) and answer.strip() else ""))
             evidence = text
             try:
                 answers = await asyncio.wait_for(self.decider.decide([q], text=text, images=[frame] if frame else []),
@@ -4389,7 +4439,8 @@ class LiveAgent:
             if p is not None and p < FINISH_THRESHOLD:
                 ran = getattr(self, "_ran", None)
                 problems.append("the answer leaves out or gets wrong something the screen or the command output shows: "
-                                "read it again, all of it, and answer from it"
+                                "read it again, all of it, and answer from it (asked which or what things: name every one "
+                                "listed that fits the question, new or added ones too; don't give the same answer again)"
                                 + (f". The output was:\n{ran[-1][-900:]}" if ran else "")
                                 if ASKS_ANSWER.search(request) and answer.strip()
                                 else "the screen does not show the request complete yet")
@@ -4483,7 +4534,10 @@ class LiveAgent:
                if (m := re.match(r'(?:click|double)\s+@"([^"]+)"', a)) and m.group(1) not in self._titles):
             return False
         if answer.strip() and ASKS_ANSWER.search(request):
-            return True
+            # A number, checked against the screen already, is the whole answer ("born in 1906"); words ("app.py")
+            # can be right and still leave something out: those go to the judge.
+            return bool(values(answer)) and not re.search(r"\b(which|what)\b.*\b(files?|items?|ones|things|names?)\b|"
+                                                         r"\b(list|all|every)\b", request, re.I)
         return bool(self.acted) and bool(self._changes) and not self._changes[-1].startswith("Nothing")
 
     @staticmethod

@@ -712,7 +712,7 @@ def test_an_answer_that_was_only_said_is_checked_at_once():
     a.agent_text = "I'll look at the 34 rows next."
     assert not asyncio.run(a._spoken_answer())
     a.agent_text = "There are 99 seats left."  # seen nowhere
-    assert not asyncio.run(a._spoken_answer()) and a.outcome is None and not stopped
+    assert not asyncio.run(a._spoken_answer()) and a.outcome["status"] == "not_done" and not stopped  # (its reason goes with the next word)
     a.agent_text = "There are 34 seats left."
     assert asyncio.run(a._spoken_answer()) and stopped
 

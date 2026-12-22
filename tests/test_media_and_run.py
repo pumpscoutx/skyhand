@@ -279,3 +279,33 @@ def test_a_name_the_list_lacks_is_not_searched_in_the_picture_when_the_caller_re
     r = Resolver(ax_query=ax, grounder=G(), frame=lambda: object())
     assert asyncio.run(r.find("Increase adults", wait_s=0.0, strict=True, by_picture=False)) is None
     assert G.calls == 0 and r.picture_left == "Increase adults"
+
+
+def test_a_spoken_answer_ending_in_a_quote_counts_as_said_whole():
+    import asyncio
+    from types import SimpleNamespace
+
+    from skyhand.live.agent import LiveAgent
+
+    a = LiveAgent.__new__(LiveAgent)
+    a.agent_text, a._spoken, a.acted, a.finish_rejections = 'The result says: "Searched for 2 adults."', "", ["x"], 0
+    a.request = "set the adults to 2, then search and tell me what the result says"
+    seen = []
+
+    async def fin(summary="", answer=""):
+        seen.append(answer)
+        return {"status": "confirmed"}
+
+    a.tool_finish, a.stop_driving = fin, lambda why: None
+    assert asyncio.run(a._spoken_answer(keep=True)) and seen
+
+
+def test_a_long_name_mostly_not_drawn_on_screen_is_not_searched_in_the_picture():
+    from skyhand.live.resolve import Resolver
+
+    r = Resolver(ax_query=None, grounder=None, frame=lambda: None)
+    r.last_seen = [{"text": "Grace Hopper"}, {"text": "computer scientist"}, {"text": "Accept all"}]
+    assert r._not_drawn("Grace Hopper U.S. naval officer and computer scientist (1906–1992)")
+    assert not r._not_drawn("Accept all")
+    r.last_seen = None
+    assert not r._not_drawn("Grace Hopper U.S. naval officer")  # (no reading of the screen: nothing is assumed)
