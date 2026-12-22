@@ -1899,6 +1899,10 @@ class LiveAgent:
         mine = self._running is None
         if mine:
             self._running = first
+        sent = getattr(self, "_lines_sent", None)  # whole, as written: what was done is kept shortened
+        if sent is None:
+            sent = self._lines_sent = []
+        sent.extend(l.strip() for l in (lines.splitlines() if isinstance(lines, str) else lines or ()) if l.strip())
         try:
             res = await self._do_act(lines)
         finally:
@@ -2113,7 +2117,7 @@ class LiveAgent:
         status = out[-1] if out else "no result"
         if failed(status):
             return {"ok": False, "error": status}
-        self.acted.append(f"{step} -> {status}"[:200])
+        self.acted.append(f"{step[:160]} -> {status}"[:200])
         self.last_act_t = self.s.clock.now()
         end = time.monotonic() + self.perf.click_change_wait_s
         after = await self._snapshot(fresh=True)
@@ -2701,7 +2705,7 @@ class LiveAgent:
                                          else self._set(line))
                     if status:
                         done.append(status)
-                        self.acted.append(f"{line.strip()[:120]} -> {status}"[:300])
+                        self.acted.append(f"{line.strip()[:120]} -> {status[:170]}")
                         self.last_act_t = self.s.clock.now()
                         self.unsaved = False
                     if err:
@@ -3031,7 +3035,7 @@ class LiveAgent:
                     if shown is not None:
                         status += f" (now shows {shown!r})"
                 done.append(status)
-                self.acted.append(f"{line.strip()} -> {status}"[:200])
+                self.acted.append(f"{line.strip()[:160]} -> {status}"[:200])
                 self.last_act_t = self.s.clock.now()
                 page_moved = verb == "scroll" or (
                     verb == "press" and any(k in resolved.lower() for k in ("pagedown", "pageup", "home", "end"))
@@ -3689,6 +3693,12 @@ class LiveAgent:
             body = ""
         if not follow_up:
             note = self._routine_note(request)
+            replayed = await self._replay(request) if note else ""
+            if self.outcome and self.outcome.get("status") == "confirmed":
+                self.stop_driving("done again the way that worked before")
+                return
+            if replayed:
+                note = replayed
             if note:
                 text += f"\n\n[Skyhand note] {note}"
         if not follow_up and (tip := await self._folder_tip(request, front_folder)):
@@ -4119,7 +4129,76 @@ class LiveAgent:
         self._routine_site = web or self._front_program()  # (a folder's address is no site: the program it is in)
         r = routines.recall(self._routine_site, request)
         self.routine_used = r is not None
+        self._routine = r
         return routines.as_note(r) if r is not None else ""
+
+    async def _replay(self, request: str) -> str:
+        """Muscle memory: a request done before (the same, or with other values) is done again with the steps that
+        worked, each checked as it runs, and the finish check decides, without a turn of the model. "" when it
+        doesn't apply; otherwise what was done, for the model to go on from, when it didn't finish."""
+        from . import routines
+
+        r = getattr(self, "_routine", None)
+        if r is None or not self.may_act or has_consequence(request):
+            return ""
+        lines = routines.adapt(r, request)
+        if not lines:
+            return ""
+        t0 = self.s.clock.now()
+        res = await self.tool_act(lines)
+        self.trace.append({"t": round(self.s.clock.now(), 3), "replay": len(lines), "ok": bool(res.get("ok")),
+                           "ms": round((self.s.clock.now() - t0) * 1000)})
+        if res.get("ok"):
+            before = self.finish_rejections
+            fin = await self.tool_finish(summary="Done, the same way as last time.")
+            if fin.get("status") == "confirmed":
+                return "done"
+            self.finish_rejections = before  # (Skyhand's own try: not the model's claim)
+            why = "; ".join(fin.get("problems") or []) or fin.get("why") or "the check didn't confirm it"
+            self.trace.append({"t": round(self.s.clock.now(), 3), "replay_check": fin.get("status"), "why": why[:300]})
+            return (f"Skyhand did these steps again, as they worked for \"{r.request}\": {'; '.join(lines)}. The "
+                    f"finish check says: {why}. Look at the screen and do only what is still missing.")
+        done = "; ".join(str(d) for d in res.get("done") or []) or "nothing"
+        return (f"Skyhand tried the steps that worked for \"{r.request}\". Done: {done}. It stopped: "
+                f"{str(res.get('error') or 'a step failed')[:300]}. Look at the screen and go on from there.")
+
+    async def _folders_now(self) -> str:
+        """For the finish check, after commands: what the folders they ran in hold now, read from the disk (the end
+        state itself, plainer than putting the commands' reports together, one of which may have failed)."""
+        from pathlib import Path
+
+        from ..act import shell
+
+        out = []
+        for where in dict.fromkeys(m.group(1) for r in getattr(self, "_ran", None) or []
+                                   for m in [re.search(r"\(in (.+?)\)\n", r)] if m):
+            try:
+                snap = await asyncio.to_thread(shell.snapshot, Path(where))
+            except Exception:
+                continue
+            names = sorted(snap)
+            out.append(f"{where}: " + ", ".join(names[:80]) + (f" and {len(names) - 80} more" if len(names) > 80 else ""))
+        return ("\nWhat those folders hold now, read from the disk just now (one level of subfolders; this is the end "
+                "state to judge, whatever an earlier command printed):\n" + "\n".join(out[-3:])) if out else ""
+
+    def _acted_whole(self) -> list[str] | None:
+        """What was done, each line as it was written (the record shortens long lines), or None when one can't be
+        matched to a line that was sent."""
+        sent = list(getattr(self, "_lines_sent", None) or [])
+        out = []
+        for a in self.acted:
+            line, sep, status = a.rpartition(" -> ")
+            line = line.strip()
+            if not sep:
+                return None
+            if line in sent:
+                out.append(a)
+                continue
+            hit = [l for l in sent if l.startswith(line)] if len(line) >= 100 else []
+            if len(set(hit)) > 1:
+                return None
+            out.append(f"{hit[0]} -> {status}" if hit else a)
+        return out
 
     def _front_program(self) -> str:
         """Where a request outside any web page is done: the program in front ("program:<its file name>"), so a
@@ -4138,9 +4217,12 @@ class LiveAgent:
         from . import routines
 
         site = getattr(self, "_routine_site", "")
+        whole = self._acted_whole()
+        if whole is None:
+            return  # a step can't be had whole: a routine missing part of a step is never kept
         began = getattr(self, "_sent_t", None)
         secs = self.s.clock.now() - began if began is not None else None
-        if site and routines.learn(site, request, self.acted, secs):
+        if site and routines.learn(site, request, whole, secs):
             self.trace.append({"t": round(self.s.clock.now(), 3), "routine": site})
 
     async def learn_place(self, request: str) -> None:
@@ -4314,6 +4396,7 @@ class LiveAgent:
         self.request = request
         self._warm_judge()
         self._plan, self._plan_given = "", False  # the second look at a longer request (planner.py)
+        self._lines_sent = []
         self._facts = None  # what the request says must be true (read on the first act)
         self._facts_blocked = False
         self._facts_said: set = set()
@@ -4674,8 +4757,11 @@ class LiveAgent:
                        f"{chr(10).join(l for l in self.seen_text.splitlines() if VALUE.search(l))[-1500:]}"
                        if CHOOSING.search(request) or ASKS_ANSWER.search(request) else "")
                     + ("\nWhat the commands Skyhand ran printed, and what they made or changed in the folder (sizes, how "
-                       "long a sound or video plays): judge by this whether they did what was asked:\n"
+                       "long a sound or video plays): judge by this whether they did what was asked. It was read from the disk "
+                       "after they ran: where a file window on screen shows otherwise, the window hasn't redrawn yet and "
+                       "this is right:\n"
                        + "\n---\n".join(getattr(self, "_ran", [])) if getattr(self, "_ran", None) else "")
+                    + (await self._folders_now())
                     + f"\nScreen text (accessibility):\n{(fresh.get('text') or '')[:3000]}"
                     # An answer gathered over several pages: where its words were read, so the judge holds it against
                     # all of them, not only the last page (it rejected right answers it couldn't see the source of).

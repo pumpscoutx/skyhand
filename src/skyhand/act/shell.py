@@ -170,7 +170,12 @@ def gate(command: str, request: str, folder: Path) -> str:
         return ("that command changes the PC itself (disks, settings, security, admin rights) or runs text from the "
                 "internet: Skyhand never runs those")
     for kind, (does, asks) in KINDS.items():
-        if does.search(command) and not asks.search(request or ""):
+        said = command
+        if kind == "overwrite":  # a folder made with -Force overwrites nothing (it is there, or it is made)
+            said = ";".join(re.sub(r"\s-force\b", " ", part, flags=re.I)
+                            if re.search(r"\b(?:new-item\b.*-itemtype\s+['\"]?directory|mkdir|md)\b", part, re.I) else part
+                            for part in re.split(r"(?<=[;|])", command))
+        if does.search(said) and not asks.search(request or ""):
             return (f"that command would {kind} something, and the request doesn't ask to {kind}: do it without that "
                     f"(write results to new files, never over the originals)")
     targets = re.findall(r"(?<![0-9&])>{1,2}\s*[\"']?([^\s\"'|;&]+)", command)

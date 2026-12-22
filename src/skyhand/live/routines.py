@@ -153,3 +153,40 @@ def as_note(r: Routine) -> str:
     return (f"Done here before: \"{r.request}\" worked with these steps: {steps}. If this request is the "
             "same kind, send those steps in one act with this request's values (names, dates, counts), leave out "
             "any that don't apply, then check the result. Where it says <from the page>, read it from the page now.")
+
+
+TOKEN = re.compile(r"[\w][\w.'-]*[\w]|[\w]")
+MAX_SWAPS = 3
+
+
+def _value(tok: str) -> bool:
+    """A word that is a value (a name, a number, a file), not what the request does."""
+    return bool(re.search(r"\d|\.\w", tok)) or (tok[:1].isupper() and not tok.isupper() or len(tok) > 1 and tok.isupper())
+
+
+def adapt(r: Routine, request: str) -> list[str] | None:
+    """The kept lines, ready to run again for this request without asking the model, or None when that isn't
+    certain: only for the same request, or the same words with a few values swapped one for one ("notes.txt" for
+    "budget.txt", "Lisbon" for "Porto"), each swapped value written in the lines. Never when a line was read from
+    a page (that changes), or when the words that say what to do differ."""
+    if any("<from the page>" in line for line in r.lines):
+        return None
+    old, new = TOKEN.findall(r.request), TOKEN.findall(request)
+    if [t.casefold() for t in old] == [t.casefold() for t in new]:
+        return list(r.lines)
+    if len(old) != len(new):
+        return None
+    swaps = [(a, b) for a, b in zip(old, new) if a.casefold() != b.casefold()]
+    if not swaps or len(swaps) > MAX_SWAPS or not all(_value(a) and _value(b) for a, b in swaps):
+        return None
+    if len({a.casefold() for a, _ in swaps}) != len(swaps):
+        return None
+    joined = "\n".join(r.lines)
+    if not all(re.search(rf"(?<![\w.]){re.escape(a)}(?![\w])", joined, re.I) for a, _ in swaps):
+        return None  # a value the lines don't name: how it was used there isn't known
+    lines = []
+    for line in r.lines:
+        for a, b in swaps:
+            line = re.sub(rf"(?<![\w.]){re.escape(a)}(?![\w])", lambda _m, b=b: b, line, flags=re.I)
+        lines.append(line)
+    return lines
