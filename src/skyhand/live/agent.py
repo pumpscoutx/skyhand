@@ -3475,6 +3475,10 @@ class LiveAgent:
             body = await self._screen_context(SCREEN_IN_RESULT)
         except Exception:
             body = ""
+        if not follow_up:
+            note = self._routine_note(request)
+            if note:
+                text += f"\n\n[Skyhand note] {note}"
         if body:
             text += f"\n\n[Screen text now, top to bottom]\n{body}"
             if CHOOSING.search(request):  # the one asked for may be anywhere in the list, not just in view
@@ -3725,6 +3729,31 @@ class LiveAgent:
             return f"{line} -> error: {str(exc)[:160]}"
         await self.s.ring.wait_for(lambda f: f.t > t, timeout=4)
         return f"{line} (ok)"
+
+    def _address_now(self) -> str:
+        """The page address in front, from the screen already read (no new read)."""
+        els = (getattr(self, "_screen_cache", None) or (0, []))[1] or []
+        return next((str(e.get("value") or e.get("title") or "") for e in els
+                     if ADDRESS_BAR.search(str(e.get("title") or e.get("label") or ""))
+                     or str(e.get("title") or "").startswith("Page address")), "")
+
+    def _routine_note(self, request: str) -> str:
+        """How a request of the same kind was done on this site before (routines.py), and where this one starts."""
+        from . import routines
+        from .policy import site_of
+
+        address = self._address_now()
+        self._routine_site = site_of(address) if address else ""
+        r = routines.recall(self._routine_site, request)
+        self.routine_used = r is not None
+        return routines.as_note(r) if r is not None else ""
+
+    def _learn_routine(self, request: str) -> None:
+        from . import routines
+
+        site = getattr(self, "_routine_site", "")
+        if site and routines.learn(site, request, self.acted):
+            self.trace.append({"t": round(self.s.clock.now(), 3), "routine": site})
 
     async def learn_place(self, request: str) -> None:
         """After a confirmed "open X" that the model worked out: where X is, for next time."""
@@ -4200,6 +4229,7 @@ class LiveAgent:
             status = "confirmed" if p is not None or self.decider is None or downloaded else "unverified"
         if status == "confirmed":
             harness.note_confirmed(getattr(self, "scope", None))
+            self._learn_routine(request)
         if status != "confirmed":
             self.finish_rejections = getattr(self, "finish_rejections", 0) + 1
         provider = getattr(self.decider, "provider", None)
