@@ -54,6 +54,7 @@ Tools:
     press right 5 times (a key, that many times)
     sort @"C1" descending (puts the table you filled in into order by that column)
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
+    circle @"target"   box @"target"   underline @"target"   highlight @"target"   arrow @"target"   label @"target" "a few words"   clear drawing (draws on top of the screen to show the user something: "circle the ...", "point at ...", "show me where ..."; add red, blue, green or yellow at the end for a colour. It changes nothing in the app, is never a click, and fades by itself after a few seconds. Not for making a picture inside a drawing app: that is draw)
     window "words of its title" (brings a window that is already open to the front, as listed under [Where things stand]: when the request is about a window behind the one in front; it never opens anything)
     media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
     run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
@@ -237,6 +238,12 @@ DISK_PATH = re.compile(r"(?:[A-Za-z]:\\|\\\\)[^\"'\n]*")  # a folder on this PC,
 DONE_CLAIM = re.compile(r"\b(?:i'?ve|i have|it'?s (?:done|finished|complete)|(?:has|have) been|(?:is|are) now|all (?:done|set)|"
                         r"done|finished|completed?)\b", re.I)  # said of a request to do something: it is done
 WINDOW_LINE = re.compile(r'^\s*window\s+["\u201c]([^"\u201d]+)["\u201d]\s*$', re.I)  # an open window to the front, by its title
+INK_LINE = re.compile(r'^\s*(circle|box|underline|highlight|arrow|label)\s+@(?:"([^"]+)"|(t\d+))(?:\s+["\u201c]([^"\u201d]*)["\u201d])?'
+                      r'(?:\s+(red|blue|green|yellow))?\s*$', re.I)  # drawn on top of the screen, to show (act/screen_ink.py)
+SHOW_ONLY = re.compile(r"^\s*(?:(?:can you|could you|please)\s+)*(?:circle|box|underline|highlight|mark|label|point (?:at|to)|"
+                       r"show me where|draw (?:a |an )?(?:circle|box|arrow|line) (?:around|under|at|on|to))\b", re.I)
+SHOW_ALSO_DOES = re.compile(r"\b(?:click|open|type|press|search|play|go to|fill|send|buy|delete|move|close|then)\b", re.I)
+INK_CLEAR = re.compile(r"^\s*(?:clear|erase|remove)\s+(?:the\s+|my\s+|all\s+)?(?:drawings?|ink|marks?|circles?)\s*$", re.I)
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
 READ_LINE = re.compile(r"^\s*read(?:\(\))?(?:\s+(?:it|the (?:page|screen|text)))?\s*$", re.I)  # a line of act(): what is there now
@@ -454,6 +461,11 @@ def slider_value(text: str) -> float | None:
 
 def request_short(request: str) -> str:
     return " ".join((request or "").split())[:300]
+
+
+def words_of(text: str) -> list[str]:
+    """Its words of three letters or more, lower case (a slider "Volume" and "the volume slider" share one)."""
+    return [w for w in re.findall(r"[^\W\d_]{3,}", (text or "").casefold())]
 
 
 def has_consequence(request: str) -> bool:
@@ -1943,13 +1955,19 @@ class LiveAgent:
         done, expect = str(done or "").strip(), str(expect or "").strip()
         if UNDER_WAY.search(done):  # "I'm opening the list": a word on the way, not a claim to be finished
             done = ""
+        asked = self.request or self.user_text or ""
+        if not done and res.get("ok") and SHOW_ONLY.search(asked) and not SHOW_ALSO_DOES.search(asked) and lines and all(
+                INK_LINE.match(str(l)) for l in (lines.splitlines() if isinstance(lines, str) else lines)):
+            done = "It's marked on your screen."  # (a request only to show something, shown: no turn to say so)
         if not done or not res.get("ok") or res.get("finished"):
             return res
         if ASKS_ANSWER.search(self.request or self.user_text):
             res["next"] = "The user asked a question: read the answer in the screen text and call finish with it."
             return res
         reported = " ".join([*(res.get("read") or []), *(str(d) for d in res.get("done") or [])]).casefold()
-        if expect and not (expect.casefold() in reported and any(re.match(r"\s*(?:run|media)\b", str(l), re.I)
+        inked = bool(lines) and all(INK_LINE.match(str(l)) or INK_CLEAR.match(str(l))
+                                    for l in (lines.splitlines() if isinstance(lines, str) else lines))
+        if expect and not inked and not (expect.casefold() in reported and any(re.match(r"\s*(?:run|media)\b", str(l), re.I)
                                                                  for l in (lines.splitlines() if isinstance(lines, str) else lines or ()))) \
                 and not await self._shows(expect):  # (a file a command made is in its report before a window redraws)
             res["next"] = (f"Not finished yet: {expect!r} isn't newly on screen. Look at what is there now, and go on "
@@ -2043,7 +2061,8 @@ class LiveAgent:
         failures = getattr(self, "failures", None) or policy.FailureLog()
         self.failures = failures
         key = policy.batch_key(lines)
-        direct = all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l) for l in lines)
+        direct = all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l)
+                     or INK_LINE.match(l) or INK_CLEAR.match(l) for l in lines)
         # (a command or a player reports its own result: the window's last reading will do, not a fresh one of ~0.35 s)
         before = await (self._page_in() if any("@" in l for l in lines)
                         else self._snapshot(recent=True) if direct else self._snapshot(fresh=True))
@@ -2673,7 +2692,8 @@ class LiveAgent:
         )
         if (same_batch and not self._looping and now - last[1] < REPEAT_GUARD_S
                 and not (last[2] and all(STEPPER.match(l) or SCROLL_LINE.match(l) for l in lines) and CALLED_AT.get() - last[1] > SEEN_FIRST_S)
-                and not MORE_THAN_ONCE.search(self.request or self.user_text)):
+                and not MORE_THAN_ONCE.search(self.request or self.user_text)
+                and not all(INK_LINE.match(l) or INK_CLEAR.match(l) for l in lines)):  # (drawn again: it only shows)
             previous_worked = bool(last[2])
             same_screen = (getattr(self, "_last_batch_screen", None) is None
                            or policy.screen_key(before) == getattr(self, "_last_batch_screen", None))
@@ -2718,6 +2738,13 @@ class LiveAgent:
                     done.append(f"{line.strip()[:80]} ({status})")
                     self.acted.append(f"{line.strip()[:120]} -> ({status})")
                     self.last_act_t = self.s.clock.now()
+                    continue
+                if INK_LINE.match(line) or INK_CLEAR.match(line):
+                    status, err = await self._ink(line)
+                    if err:
+                        return {"ok": False, "done": done, "error": err}
+                    done.append(f"{line.strip()[:80]} ({status})")
+                    self.acted.append(f"{line.strip()[:120]} -> ({status})")
                     continue
                 if MEDIA_LINE.match(line) or RUN_LINE.match(line):
                     status, err = await (self._media(line) if MEDIA_LINE.match(line) else self._run(line))
@@ -4077,6 +4104,70 @@ class LiveAgent:
         await self._prefetch_screen(fresh=True)
         return f"“{title[:80]}” is in front now", ""
 
+    async def _ink(self, line: str) -> tuple[str, str]:
+        """circle/box/underline/highlight/arrow/label @"target": drawn on top of the screen around what it names, to
+        show the user; nothing in the app is pressed or changed. clear drawing: all of it away."""
+        from ..act import screen_ink
+        from ..act.mapping import Mapping
+
+        if INK_CLEAR.match(line):
+            return ("cleared the drawing", "") if screen_ink.clear() else ("", "the screen can't be drawn on here")
+        kind, desc, ref, text, color = INK_LINE.match(line).groups()
+        kind = kind.lower()
+        if kind == "label" and not (text or "").strip():
+            return "", 'label needs its words: label @"target" "a few words"'
+        f = (getattr(self, "refs", None) or {}).get(ref) if ref else None
+        if ref and f is None:
+            return "", f"@{ref} isn't a ref Skyhand gave: use the name"
+        if f is None:
+            # its name as the list writes it: the first line, without what it holds now ("Volume: 10")
+            desc = re.split(r"\\n|\n", desc)[0].strip()
+            desc = re.sub(r"\s*[:=]\s*-?[\d.,]+\s*%?$", "", desc).strip() or desc
+            f = await self._one_control(desc) or await self.resolver.find(desc, wait_s=0.6, strict=False)
+        if f is None:
+            near = self._names_like(desc)
+            return "", f"could not find {desc!r} on screen to draw on" + (f". On screen now: {near}" if near else "")
+        frame = self.s.ring.newest()
+        if frame is None:
+            return "", "no screen picture yet"
+        m = Mapping.for_frame(frame)
+        bx, by, bw, bh = f.box or (f.x - 20, f.y - 12, 40, 24)
+        x1, y1 = m.to_global(bx, by)
+        x2, y2 = m.to_global(bx + bw, by + bh)
+        cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        sx, _ = m.scale_delta(1, 1)
+        pad = 8 * sx
+        rgb = screen_ink.COLORS.get((color or "").lower(), screen_ink.YELLOW if kind == "highlight" else screen_ink.RED)
+        until = time.monotonic() + (10.0 if kind in ("label", "arrow") else 8.0)
+        S = screen_ink.Shape
+        if kind == "circle":
+            r = min(max(x2 - x1, y2 - y1) / 2 * 1.2 + pad, 500 * sx)
+            shapes = [S("circle", [(cx, cy), (cx + r, cy)], color=rgb, width=round(5 * sx), until=until)]
+        elif kind == "box":
+            shapes = [S("rect", [(x1 - pad, y1 - pad), (x2 + pad, y2 + pad)], color=rgb, width=round(5 * sx), until=until)]
+        elif kind == "underline":
+            shapes = [S("line", [(x1, y2 + pad / 2), (x2, y2 + pad / 2)], color=rgb, width=round(5 * sx), until=until)]
+        elif kind == "highlight":
+            shapes = [S("marker", [(x1, cy), (x2, cy)], color=rgb, width=max(3, round((y2 - y1) / 4)), until=until)]
+        else:  # an arrow to it from where there is room, with the words at its tail for a label
+            ww, wh = m.origin_x + m.width_pt, m.origin_y + m.height_pt
+            dx = -1 if cx > (m.origin_x + ww) / 2 else 1
+            dy = -1 if cy > (m.origin_y + wh) / 2 else 1
+            span = 130 * sx
+            tail = (cx + dx * span, cy + dy * span * 0.6)
+            tip = (cx + dx * ((x2 - x1) / 2 + 4 * sx), cy + dy * ((y2 - y1) / 2 + 4 * sx))
+            shapes = [S("arrow", [tail, tip], color=rgb, width=round(5 * sx), until=until)]
+            if kind == "label":
+                lx = tail[0] - (0 if dx > 0 else 0) + (6 * sx if dx > 0 else -6 * sx - 14 * sx * len(text.strip()[:60]) * 0.55)
+                shapes.append(S("label", [(lx, tail[1] + (6 * sx if dy > 0 else -40 * sx))], text=text.strip()[:60],
+                                color=rgb, until=until))
+        if not screen_ink.draw(shapes):
+            return "", "the screen can't be drawn on here"
+        what = {"circle": "a circle around", "box": "a box around", "underline": "a line under",
+                "highlight": "a highlight over", "arrow": "an arrow pointing at", "label": "an arrow and a label at"}[kind]
+        return (f"ok: drew {what} {f.label!r} on top of the screen, where the user sees it now (it fades in a few "
+                "seconds; drawing it again is not needed). If that was what the request asked, call finish", "")
+
     async def _media(self, line: str) -> tuple[str, str]:
         """media seek 1:23 / play / pause / speed 1.5 ...: the player in front, directly (act/media.py)."""
         from ..act import media
@@ -4763,9 +4854,13 @@ class LiveAgent:
             summary = f"{summary} (the controls show it)".strip()
         elif not problems and (self._seen_to_work(request, answer) or ASKS_PLAN.search(request) and not has_consequence(request)):
             p = 1.0  # (a plan: its facts were noted from pages and it has its times, see plan_lacks)
+        elif not problems and self.acted and SHOW_ONLY.search(request) and not SHOW_ALSO_DOES.search(request) \
+                and all(INK_LINE.match(a.rpartition(" -> ")[0]) and "(ok: drew" in a for a in self.acted) \
+                and all(set(words_of(m.group(1))) & set(words_of(request))
+                        for a in self.acted for m in [re.search(r"\(ok: drew [a-z ]+? '([^']+)'", a)] if m):
+            p = 1.0  # (only shown, around what the request names: nothing in the app changed)
         elif not problems and getattr(self, "_proven", False):
             p = 1.0  # (a replay whose commands reported the very changes of a confirmed run, with these values)
-            summary = f"{summary} (the same changes as last time)".strip()
         elif not problems and self.decider is not None:
             if self.last_act_t is not None:  # judge a screenshot taken after the last action, not before it
                 await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)
