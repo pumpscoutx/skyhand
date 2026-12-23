@@ -53,6 +53,7 @@ SKYHAND_ENVS = {
     "SKYHAND_DEXTER_URL": "dexter_url",
     "SKYHAND_POINTER_GUARD_BOX": "pointer_guard_box",
     "SKYHAND_DEXTER_ALLOW_CLEARTEXT": "dexter_allow_cleartext",
+    "SKYHAND_PRESS_DIRECT": "live_press_direct",
 }
 
 def settings_path() -> Path:
@@ -121,6 +122,7 @@ class Config:
 
     # live mode — Hyper default (live_perf.HYPER_PERF when live_turbo is true)
     live_turbo: bool = True
+    live_press_direct: bool = False  # press buttons, boxes and items through Windows' accessibility, mouse unmoved (off)
     live_provider: str = "gemini-live:gemini-3.8-live"  # fastest and cheapest in evals/fast_bench.py (Dec 2026)
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 95  # end-of-speech silence before the live model answers (lower = snappier)

@@ -79,6 +79,12 @@ IID_TEXT = "{32eba289-3583-42c9-9c59-3b6d9a1e9b6a}"
 IID_SCROLL_ITEM = "{b488300f-d015-4f19-9c29-bb595e3645ef}"
 UIA_ELEMENT_FROM_POINT, UIA_CONTROL_VIEW_WALKER, WALKER_PARENT = 7, 14, 3
 RANGE_VALUE_PATTERN, IID_RANGE_VALUE = 10003, "{59213f4f-7346-49e5-b120-80555987a148}"
+EL_GET_CURRENT_PROPERTY_VALUE, EL_CURRENT_NAME = 10, 23  # IUIAutomationElement slots
+# (pattern id, interface, its first method's slot: Invoke / Toggle / Select / Expand), most specific first
+PRESS_PATTERNS = ((10015, "{94cf8058-9b8d-4ab9-8bfd-4cd0a33c8c70}", 3, "toggled"),
+                  (10010, "{a8efa66a-0fda-421a-9194-38021f3578ea}", 3, "selected"),
+                  (10000, "{fb377fbe-8ea6-46d5-9c73-6499642d3059}", 3, "pressed"),
+                  (10005, "{619be086-1f4e-4ee4-bafa-210128738730}", 3, "opened"))
 RV_SET, RV_VALUE, RV_READ_ONLY, RV_MAX, RV_MIN = 3, 4, 5, 6, 7
 
 
@@ -564,6 +570,46 @@ class _Reader:
                 return {"ok": True, "before": before, "after": num(RV_VALUE), "min": lo, "max": hi}
             finally:
                 _release(pat)
+                _release(el)
+                _release(walker)
+
+    def press_at(self, x: float, y: float) -> dict:
+        """The button, box, item or list at this point (screen pixels) used as its app offers it to screen readers:
+        no mouse, no keys. {"ok", "did", "name"}; not ok where nothing there offers that (then it is clicked)."""
+        with self._lock:
+            uia = self._uia()
+            el, walker = ctypes.c_void_p(), ctypes.c_void_p()
+            if _call(uia, UIA_ELEMENT_FROM_POINT, wintypes.POINT(round(x), round(y)), ctypes.byref(el),
+                     argtypes=(wintypes.POINT, ctypes.POINTER(ctypes.c_void_p))) != 0 or not el:
+                return {"ok": False, "why": "nothing there"}
+            _call(uia, UIA_CONTROL_VIEW_WALKER, ctypes.byref(walker), argtypes=(ctypes.POINTER(ctypes.c_void_p),))
+            try:
+                for _ in range(3):  # the control itself, or the one holding the text or icon at the point
+                    for pid, iid_s, slot, did in PRESS_PATTERNS:
+                        pat, iid = ctypes.c_void_p(), GUID.parse(iid_s)
+                        if _call(el, EL_GET_CURRENT_PATTERN_AS, pid, ctypes.byref(iid), ctypes.byref(pat),
+                                 argtypes=(ctypes.c_int, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p))) == 0 and pat:
+                            try:
+                                v = VARIANT()  # (read now: this element comes with nothing cached)
+                                if _call(el, EL_GET_CURRENT_PROPERTY_VALUE, P_ENABLED, ctypes.byref(v),
+                                         argtypes=(ctypes.c_int, ctypes.POINTER(VARIANT))) == 0 \
+                                        and v.vt == VT_BOOL and not (v.p or 0) & 0xFFFF:
+                                    return {"ok": False, "why": "it is greyed out"}
+                                name = self._bstr(el, EL_CURRENT_NAME)
+                                return ({"ok": True, "did": did, "name": name} if _call(pat, slot) == 0
+                                        else {"ok": False, "why": "its app refused"})
+                            except OSError as exc:
+                                return {"ok": False, "why": str(exc)}
+                            finally:
+                                _release(pat)
+                    parent = ctypes.c_void_p()
+                    if not walker or _call(walker, WALKER_PARENT, el, ctypes.byref(parent),
+                                           argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))) != 0 or not parent:
+                        break
+                    _release(el)
+                    el = parent
+                return {"ok": False, "why": "nothing there can be pressed directly"}
+            finally:
                 _release(el)
                 _release(walker)
 
@@ -1192,6 +1238,17 @@ def set_range_at(x: float, y: float, value: float | None) -> dict:
         return {"ok": False, "why": "not on Windows"}
     try:
         return r.set_range_at(x, y, value)
+    except OSError as exc:
+        return {"ok": False, "why": str(exc)}
+
+
+def press_at(x: float, y: float) -> dict:
+    """Use the control at this point (screen pixels) without the mouse (see _Reader.press_at)."""
+    r = _the_reader()
+    if r is None:
+        return {"ok": False, "why": "not on Windows"}
+    try:
+        return r.press_at(x, y)
     except OSError as exc:
         return {"ok": False, "why": str(exc)}
 

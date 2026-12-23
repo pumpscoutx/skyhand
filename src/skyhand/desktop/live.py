@@ -271,6 +271,7 @@ class WindowsLiveHost:
         self.killswitch = KillSwitch()
         self.executor = AnnouncingExecutor(live_backend() if self.live else DryRunBackend(), self.clock,
                                            self.killswitch, live=self.live, on_action=self._emit)
+        self.executor.press_direct = bool(getattr(cfg, "live_press_direct", False))  # (off unless switched on)
         decider = get_decider(task_decider_spec(cfg), cfg)
         self._decider = decider
         self.tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", fresh=True)

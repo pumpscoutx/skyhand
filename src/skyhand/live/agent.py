@@ -226,6 +226,7 @@ AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
 MAX_PRESSES = 200  # lines once "press x N times" is counted out
 SET_LINE = re.compile(r'^\s*set\s+(?:@?"(.+?)"|@(t\d+))\s+(?:to\s+)?"?(.+?)"?\s*$', re.I)  # a slider, to this value
+SHOWS_VALUE = {"AXComboBox", "AXPopUpButton", "AXMenuButton", "AXTextField"}  # controls that show what is chosen
 KIND_ROLES = {  # a kind of control as people say it, and the roles the screen's list gives it
     "slider": {"AXSlider"}, "button": {"AXButton", "AXMenuButton", "AXPopUpButton"},
     "list": {"AXComboBox", "AXPopUpButton", "AXList", "AXListBox"}, "dropdown": {"AXComboBox", "AXPopUpButton"},
@@ -1494,6 +1495,9 @@ class LiveAgent:
                 if f is None and strict and labelled:  # "Country: Choose…": written as the page shows it, label first
                     f = await self.resolver.find(labelled.group(1), wait_s=0.0, strict=True)
                     desc = labelled.group(1) if f is not None else desc
+                if f is None and strict:  # a list named by what it shows now ("Choose…", "English"): that control
+                    f = await self._showing(desc)
+                    desc = f.label if f is not None else desc
                 if f is None and strict and re.search(r"(?:\.\.\.|…)\s*$", desc) and len(desc.split()) <= 3:
                     # ("Save As...": short; "Start typing your notes…" is a field's hint, not a command)
                     f = await self._menu_command(desc)  # "Fill...": a command of an opened menu the list may not show
@@ -1926,6 +1930,20 @@ class LiveAgent:
             return ""
         return ", ".join(dict.fromkeys(f'"{e["title"]}"' for e in els if e.get("role") == "AXMenuItem" and e.get("title")
                                        and not any(b.startswith(f"AXMenuItem {e['title']!r}") for b in before)))[:500]
+
+    async def _showing(self, desc: str) -> "Found | None":
+        """The one list, menu button or field whose current value is exactly these words (with no control named so)."""
+        want = " ".join(desc.split()).casefold().rstrip(".… ")
+        if not want:
+            return None
+        els = await self._read_elements(recent=True) or []
+        if any(" ".join(str(e.get("title") or "").split()).casefold().rstrip(".… ") == want for e in els):
+            return None  # (something is called that: the usual search finds it)
+        hits = [e for e in els if e.get("role") in SHOWS_VALUE
+                and " ".join(str(e.get("value") or "").split()).casefold().rstrip(".… ") == want]
+        if len(hits) != 1:
+            return None
+        return self.resolver._found(hits[0], "ax", self.s.clock.now(), 1.0, desc)
 
     async def _of_its_kind(self, desc: str) -> "Found | None":
         """"Volume slider", "Save button", "Country list": the one control of that kind with that name, when there is
@@ -2505,7 +2523,11 @@ class LiveAgent:
         if re.fullmatch(r"\d{1,2}", want.strip()):  # a count behind +/− buttons ("Adults" 2), unless it is a slider
             f0 = given or await self.resolver.find(name, wait_s=0.0, strict=True) or await self._one_control(name)
             if f0 is None or f0.role != "AXSlider":
-                return await self._set_count(name, int(want))
+                status, err = await self._set_count(name, int(want))
+                if f0 is not None or not err.startswith("no + button"):
+                    return status, err
+                # (neither a count nor, a moment ago, a slider by that name: a list just closing can hide it; the
+                # slider is looked for below with the usual wait)
         if (day := wanted_date(want)) is not None:
             return await self._set_date(name, day)
         f = given or await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True) \

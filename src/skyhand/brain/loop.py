@@ -421,6 +421,8 @@ class Brain:
                 self._acted = getattr(self, "_acted", 0) + 1
                 self._acted_since_look = True
         status = "ok" if res.error is None else f"error: {res.error}"
+        if res.error is None and getattr(res, "direct", ""):
+            status = f"ok, {res.direct} without the mouse"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
         if verdict.action == "confirm":

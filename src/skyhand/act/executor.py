@@ -23,10 +23,12 @@ class ExecResult:
     posted_t: float | None = None  # session time the last OS event was posted
     injected: bool = False
     error: str | None = None
+    direct: str = ""  # pressed through Windows' accessibility instead of the mouse: what it did
 
 
 class Executor:
     can_launch = True  # the browser lane can't open apps
+    press_direct = False  # a plain click used through Windows' accessibility first, mouse unmoved (live_press_direct)
     def __init__(self, backend, clock: SessionClock, killswitch: KillSwitch | None = None, live: bool = False):
         self.backend = backend
         self.clock = clock
@@ -69,6 +71,14 @@ class Executor:
         except Exception as exc:
             res.error = str(exc)
             return res
+        if self.press_direct and self.live and mapping is not None and cmd.verb == "click" \
+                and cmd.args.get("button") == "left" and cmd.args.get("count") == 1 \
+                and not self.held.keys and self.held.button is None and not self.killswitch.stopped:
+            gx, gy = mapping.to_global(cmd.args["x"], cmd.args["y"])
+            if await self._press_direct(res, gx, gy):
+                res.posted_t = self.clock.now()
+                res.injected = True
+                return res
         try:
             await self._post_events(res)
         except BaseException:
@@ -79,6 +89,27 @@ class Executor:
         res.posted_t = self.clock.now()
         res.injected = self.live and res.error is None
         return res
+
+    async def _press_direct(self, res: ExecResult, gx: float, gy: float) -> bool:
+        """The control at this screen point pressed, ticked, chosen or opened as its app offers it to screen readers,
+        after the same checks a click gets (another window over the spot or in front of it). False: it is clicked."""
+        import sys
+
+        if sys.platform != "win32":
+            return False
+        from . import uia_win
+        from .focus import elsewhere
+
+        if self._looked_at and await asyncio.to_thread(elsewhere, gx, gy, self._looked_at):
+            return False  # (the click path says why it won't click there)
+        try:
+            got = await asyncio.wait_for(asyncio.to_thread(uia_win.press_at, gx, gy), 1.5)
+        except Exception:
+            return False
+        if got.get("ok"):
+            res.direct = f"{got['did']} {got.get('name') or 'it'!r}"
+            return True
+        return False
 
     async def _post_events(self, res: ExecResult) -> None:
         prev: OSEvent | None = None
