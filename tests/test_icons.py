@@ -28,3 +28,14 @@ def test_a_miss_is_kept_on_this_pc_only(tmp_path, monkeypatch):
     for i in range(35):
         misses.note("click the bell", f"bell {i}", "could not find", [{"role": "AXButton", "title": "Save"}], b"jpg")
     assert len(list(tmp_path.glob("*.json"))) == misses.KEEP
+
+
+def test_an_icon_next_to_a_name_is_looked_for_in_that_row():
+    from skyhand.live.resolve import anchored
+
+    els = [{"role": "AXStaticText", "title": "Pulse Mini", "x": 30, "y": 150, "w": 90, "h": 20},
+           {"role": "AXStaticText", "title": "Pulse Max", "x": 30, "y": 214, "w": 90, "h": 20}]
+    thing, (x, y, w, h) = anchored("heart icon next to Pulse Mini", els, (0, 80, 1280, 600), 1280, 720)
+    assert thing == "heart icon" and y <= 150 and y + h >= 170 and y + h < 214
+    assert anchored("heart icon", els, None, 1280, 720) is None
+    assert anchored("heart icon near Nobody", els, None, 1280, 720) is None

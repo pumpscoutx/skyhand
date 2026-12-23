@@ -5231,7 +5231,9 @@ class LiveAgent:
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
                 and not any(re.match(r"\s*(?:drag|fill|sort|media|run|screen\s?shot|watch|remember|forget)\b", a)
-                            for a in self.acted):  # (those were checked as they were done;
+                            for a in self.acted) \
+                and not all(INK_LINE.match(a.rpartition(" -> ")[0]) or INK_CLEAR.match(a.rpartition(" -> ")[0])
+                            for a in self.acted):  # (Skyhand's own drawing, drawn: its drawing code says so)  # (those were checked as they were done;
             # a command's output and its report of the folder are its evidence, judged below, not a picture)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
             lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
@@ -5302,7 +5304,7 @@ class LiveAgent:
         elif not problems and self.acted and SHOW_ONLY.search(request) and not SHOW_ALSO_DOES.search(request) \
                 and all(INK_LINE.match(a.rpartition(" -> ")[0]) and "(ok: drew" in a for a in self.acted) \
                 and all(set(words_of(m.group(1))) & set(words_of(request))
-                        for a in self.acted for m in [re.search(r"\(ok: drew [a-z ]+? '([^']+)'", a)] if m):
+                        for a in self.acted for m in [re.search(r"\(ok: drew [a-z ]+? [\"'](?:AX\w+ )?'?([^'\"]+)'?[\"']", a)] if m):
             p = 1.0  # (only shown, around what the request names: nothing in the app changed)
         elif not problems and self.acted and MEMO_ASK.search(request) \
                 and all(MEMO_LINE.match(a.rpartition(" -> ")[0]) and "(ok: " in a for a in self.acted):

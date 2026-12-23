@@ -399,6 +399,66 @@ def area_of(cands: list[dict], fw: int, fh: int) -> tuple[int, int, int, int] | 
     return (x, y, w, h) if w > 40 and h > 40 else None
 
 
+ROW_W = 640  # frame pixels of a row looked along, from its name on
+ANCHORED_TO = re.compile(r"^(?P<thing>.+?)\s+(?:near|next to|beside|by|for|of|on|in the row of|in the row with)\s+(?P<anchor>.+)$", re.I)
+
+
+def anchored(target: str, cands: list[dict], region, fw: int, fh: int):
+    """"heart icon next to Pulse Mini": (the thing, the row of the screen that text is on), when exactly one listed
+    text is called that; None otherwise."""
+    m = ANCHORED_TO.match(target.strip())
+    if not m:
+        return None
+    anchor = m.group("anchor").strip().strip("'\"")
+    hits = exact_matches(anchor, cands)
+    if len(hits) != 1:
+        return None
+    a = hits[0]
+    rx, ry, rw, rh = region or (0, 0, fw, fh)
+    h = max(int(a.get("h", 20)), 14)
+    top = max(ry, int(a["y"] + a.get("h", 0) / 2 - h * 0.9))
+    left = max(rx, int(a["x"]) - 40)  # (what belongs to a row's name is beside it, not across the whole page)
+    return m.group("thing").strip(), (left, top, min(ROW_W, rx + rw - left), min(int(h * 1.8), ry + rh - top))
+
+
+def sharp_box(frame: Frame, box):
+    """(a frame of the display's own pixels of this frame box (x, y, w, h), shown big; the box); None where the
+    display can't be grabbed again."""
+    d = frame.display
+    if d is None or not d.width_pt or frame.width <= 0:
+        return None
+    bx, by, bw, bh = (int(v) for v in box)
+    if bw < 8 or bh < 8:
+        return None
+    sx, sy = d.width_pt / frame.width, d.height_pt / frame.height
+    try:
+        from io import BytesIO
+
+        import mss
+        from PIL import Image
+
+        with (mss.MSS() if hasattr(mss, "MSS") else mss.mss()) as grab:
+            shot = grab.grab({"left": int(d.x + bx * sx), "top": int(d.y + by * sy),
+                              "width": max(1, int(bw * sx)), "height": max(1, int(bh * sy))})
+        im = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        grow = CLOSER_EDGE / max(im.size)
+        if grow > 1.05:
+            im = im.resize((round(im.width * grow), round(im.height * grow)), Image.LANCZOS)
+        pad, shown_h = 0, im.height
+        if im.width > 3 * im.height:  # a strip: set on a plain page of an ordinary shape, nothing else on it
+            canvas = Image.new("RGB", (im.width, im.width // 2), (255, 255, 255))
+            pad = (canvas.height - im.height) // 2
+            canvas.paste(im, (0, pad))
+            im = canvas
+        buf = BytesIO()
+        im.save(buf, "JPEG", quality=90)
+    except Exception:
+        return None
+    sub = Frame(buf.getvalue(), im.width, im.height, frame.t, seq=frame.seq)
+    sub.meta["pad"] = (pad, shown_h)
+    return sub, (bx, by, bw, bh)
+
+
 def sharp_crop(frame: Frame, x: int, y: int, w: int = CLOSER_W, h: int = CLOSER_H, region=None):
     """(a frame of the display's own pixels around this frame point, (x, y, w, h) of it in frame pixels); None where
     the display can't be grabbed again (no geometry, not a local screen) or it is no sharper than the frame."""
@@ -541,17 +601,32 @@ class Resolver:
             return None
         # An icon is looked for only in the page or window in front (the taskbar's microphone isn't the page's)
         region = area_of(cands, frame.width, frame.height) if icon else None
-        try:
-            r = await asyncio.wait_for(self.grounder.locate(target, frame, crop_bbox=region), GROUNDER_TIMEOUT_S)
-        except Exception:
-            return None
-        if not r:
-            return None
-        x, y = int(r[0]), int(r[1])
-        if icon:  # a small thing: looked at again, close up and at the screen's own sharpness, around that spot
+        row = None
+        if icon and (row := anchored(target, cands, region, frame.width, frame.height)) is not None:
+            # "the heart next to Pulse Mini": only that row, close up, is looked at (one look, not two)
+            thing, box = row
+            got = await self._look_in(thing, frame, box)
+            looks = self.stats.setdefault("looks", [])
+            looks.append((target[:40], "row", got))
+            del looks[:-50]
+            if got is None:
+                return None
+            x, y = got
+        else:
+            try:
+                r = await asyncio.wait_for(self.grounder.locate(target, frame), GROUNDER_TIMEOUT_S)
+            except Exception:
+                return None
+            if not r:
+                return None
+            x, y = int(r[0]), int(r[1])
+        if icon and region is not None:
+            rx, ry, rw, rh = region
+            x, y = min(max(x, rx), rx + rw - 1), min(max(y, ry), ry + rh - 1)  # (looked for in the page: kept in it)
+        if icon and row is None:  # a small thing: looked at again, close up, around that spot
             closer = await self._closer(target, frame, x, y, region)
             looks = self.stats.setdefault("looks", [])
-            looks.append((target[:40], (x, y), closer))
+            looks.append((target[:40], (x, y), closer))  # (rough, close up)
             del looks[:-50]
             if closer is not None:
                 x, y = closer
@@ -564,6 +639,24 @@ class Resolver:
                 x, y = int(under["x"] + under["w"] / 2), int(under["y"] + under["h"] / 2)
         self.stats["grounder"] += 1
         return Found(x, y, target, f"grounder:{self.grounder.name}+unlisted", (time.perf_counter() - t0) * 1000, GROUNDER_MIN_SCORE)
+
+    async def _look_in(self, target: str, frame, box) -> tuple[int, int] | None:
+        """This part of the screen, at the display's own pixels and shown big, looked at for the target."""
+        crop = await asyncio.to_thread(sharp_box, frame, box)
+        if crop is None:
+            return None
+        sub, (bx, by, bw, bh) = crop
+        self.last_closer = sub
+        try:
+            r = await asyncio.wait_for(self.grounder.locate(target, sub), GROUNDER_TIMEOUT_S)
+        except Exception:
+            return None
+        if not r:
+            return None
+        pad, shown_h = sub.meta.get("pad") or (0, sub.height)
+        if not pad - 4 <= r[1] < pad + shown_h + 4:
+            return None  # (pointed at the blank page around the strip)
+        return int(bx + (r[0] + 0.5) * bw / sub.width), int(by + (min(max(r[1] - pad, 0), shown_h - 1) + 0.5) * bh / shown_h)
 
     async def _closer(self, target: str, frame, x: int, y: int, region=None) -> tuple[int, int] | None:
         """The spot found on the whole, shrunk screen, looked at again in a crop around it taken at the display's
