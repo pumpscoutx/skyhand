@@ -260,15 +260,18 @@ def page_is_in(els: list[dict]) -> bool:
         # (An app with an address bar that isn't a browser, like a file manager, has its content there.)
         below = bar.get("y", 0) + 3 * bar.get("h", 0)
         return sum(bool(e.get("title") or e.get("label")) and _centre(e)[1] > below for e in els) >= 8
-    inside = 0
+    inside = unnamed = 0
     for e in els:
         cx, cy = _centre(e)
+        if e is not page and not (e.get("title") or e.get("label")) and e.get("w", 0) > 0 and e.get("h", 0) > 0 \
+                and page["x"] <= cx <= page["x"] + page["w"] and page["y"] <= cy <= page["y"] + page["h"]:
+            unnamed += 1  # (a page of icons and drawings names little: its controls are there all the same)
         if e.get("role") == "AXStaticText" and len(str(e.get("title") or "")) >= A_TEXT and cy > page["y"]:
             return True  # a page may hold a single text and nothing else
         if e is not page and (e.get("title") or e.get("label")) and page["x"] <= cx <= page["x"] + page["w"] \
                 and page["y"] <= cy <= page["y"] + page["h"]:
             inside += 1
-    return inside >= 2
+    return inside >= 2 or (inside >= 1 and unnamed >= 6)
 
 
 def browsers_own(target: str, c: dict, candidates: list[dict]) -> bool:

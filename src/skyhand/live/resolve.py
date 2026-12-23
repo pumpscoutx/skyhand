@@ -48,6 +48,10 @@ INTERACTIVE = TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "
 RECENT_S = 0.3  # a list read this long ago, with no input since, still shows the screen
 CHOOSE_S = 1.5  # a model picking from the list takes a second, or too long
 LIKE_IT_STILL_S = 0.25
+# A thing named by how it looks, not by words on screen: found in the picture (an icon has no words to read).
+PICTURE = re.compile(r"\b(?:icon|symbol|logo|glyph|picture of|shaped|bell|padlock|lock|magnifying glass|magnifier|"
+                     r"microphone|mic|camera|eye|cross|check ?mark|tick|cog|gear|trash(?: ?can)?|bin|star|heart|bookmark|"
+                     r"flag|cloud|globe|house|bulb|paper ?clip|envelope|speaker|three (?:dots|lines))\b|[^\x00-\u024f]", re.I)
 UNSEEN_UNDER = {"document", "AXGroup", "AXWebArea", "AXScrollArea", "element", "AXStaticText", "AXImage"}
 READABLE_ITEMS = 8  # fewer names than this: the app says little about its screen, so its picture is searched
 
@@ -369,6 +373,65 @@ class ProviderGrounder:
         return None
 
 
+CLOSER_W, CLOSER_H = 360, 220  # frame pixels around a spot looked at again close up
+CLOSER_EDGE = 1000  # the close-up shown this big (its long edge, in pixels)
+
+
+def area_of(cands: list[dict], fw: int, fh: int) -> tuple[int, int, int, int] | None:
+    """The page in front (a browser's page, not its tabs and buttons), else what the window in front spans: where
+    something the request names is looked for in the picture. (x, y, w, h) in frame pixels."""
+    from .click_guard import page_of
+
+    try:
+        _, page = page_of(cands)
+    except Exception:
+        page = None
+    if page is not None and page.get("w", 0) > 40 and page.get("h", 0) > 40:
+        box = (page["x"], page["y"], page["w"], page["h"])
+    else:
+        sized = [c for c in cands if c.get("w", 0) > 0 and c.get("h", 0) > 0]
+        if not sized:
+            return None
+        x0, y0 = min(c["x"] for c in sized), min(c["y"] for c in sized)
+        box = (x0, y0, max(c["x"] + c["w"] for c in sized) - x0, max(c["y"] + c["h"] for c in sized) - y0)
+    x, y = max(0, int(box[0])), max(0, int(box[1]))
+    w, h = min(fw - x, int(box[2])), min(fh - y, int(box[3]))
+    return (x, y, w, h) if w > 40 and h > 40 else None
+
+
+def sharp_crop(frame: Frame, x: int, y: int, w: int = CLOSER_W, h: int = CLOSER_H, region=None):
+    """(a frame of the display's own pixels around this frame point, (x, y, w, h) of it in frame pixels); None where
+    the display can't be grabbed again (no geometry, not a local screen) or it is no sharper than the frame."""
+    d = frame.display
+    if d is None or not d.width_pt or frame.width <= 0:
+        return None
+    scale = d.width_pt / frame.width
+    if scale < 1.2:
+        return None  # (the frame is the screen's own size already)
+    rx, ry, rw, rh = region or (0, 0, frame.width, frame.height)
+    w, h = min(w, rw), min(h, rh)  # (kept inside the page or window: nothing of the browser's own bar or the taskbar)
+    bx, by = max(rx, min(x - w // 2, rx + rw - w)), max(ry, min(y - h // 2, ry + rh - h))
+    bw, bh = w, h
+    try:
+        from io import BytesIO
+
+        import mss
+        from PIL import Image
+
+        with (mss.MSS() if hasattr(mss, "MSS") else mss.mss()) as grab:
+            shot = grab.grab({"left": int(d.x + bx * scale), "top": int(d.y + by * d.height_pt / frame.height),
+                              "width": max(1, int(bw * scale)), "height": max(1, int(bh * d.height_pt / frame.height))})
+        im = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        grow = CLOSER_EDGE / max(im.size)
+        if grow > 1.05:  # (small things are pointed at more surely when they are shown big)
+            im = im.resize((round(im.width * grow), round(im.height * grow)), Image.LANCZOS)
+        buf = BytesIO()
+        im.save(buf, "JPEG", quality=90)
+    except Exception:
+        return None
+    return Frame(buf.getvalue(), im.width, im.height, frame.t, seq=frame.seq), (bx, by, bw, bh)
+
+
 AxQuery = Callable[[], Awaitable[list[dict] | None]]
 
 
@@ -469,25 +532,55 @@ class Resolver:
             return None
         return usable[options.index(a.choice)] if a.choice in options else None
 
-    async def _seen_only(self, target: str, frame, cands: list[dict], t0: float) -> Found | None:
+    async def _seen_only(self, target: str, frame, cands: list[dict], t0: float, icon: bool = False) -> Found | None:
         """Something the picture shows and the list of the screen doesn't (a consent notice inside a frame): found in
         the picture, and taken only where the list has no control of its own at that point."""
         from .click_guard import GROUNDER_MIN_SCORE, element_at_point
 
         if frame is None:
             return None
+        # An icon is looked for only in the page or window in front (the taskbar's microphone isn't the page's)
+        region = area_of(cands, frame.width, frame.height) if icon else None
         try:
-            r = await asyncio.wait_for(self.grounder.locate(target, frame), GROUNDER_TIMEOUT_S)
+            r = await asyncio.wait_for(self.grounder.locate(target, frame, crop_bbox=region), GROUNDER_TIMEOUT_S)
         except Exception:
             return None
         if not r:
             return None
         x, y = int(r[0]), int(r[1])
+        if icon:  # a small thing: looked at again, close up and at the screen's own sharpness, around that spot
+            closer = await self._closer(target, frame, x, y, region)
+            looks = self.stats.setdefault("looks", [])
+            looks.append((target[:40], (x, y), closer))
+            del looks[:-50]
+            if closer is not None:
+                x, y = closer
         under = element_at_point([c for c in cands if c.get("w", 0) and c.get("h", 0)], x, y)
         if under is not None and under.get("role") not in UNSEEN_UNDER:
-            return None  # a listed control is there, and it isn't called that: the picture finder pointed wrongly
+            named = str(under.get("title") or under.get("label") or "").strip()
+            if not (icon and not named):
+                return None  # a listed control is there, and it isn't called that: the picture finder pointed wrongly
+            if under.get("w", 99) <= 64 and under.get("h", 99) <= 64:  # the small unnamed control it is: its middle
+                x, y = int(under["x"] + under["w"] / 2), int(under["y"] + under["h"] / 2)
         self.stats["grounder"] += 1
         return Found(x, y, target, f"grounder:{self.grounder.name}+unlisted", (time.perf_counter() - t0) * 1000, GROUNDER_MIN_SCORE)
+
+    async def _closer(self, target: str, frame, x: int, y: int, region=None) -> tuple[int, int] | None:
+        """The spot found on the whole, shrunk screen, looked at again in a crop around it taken at the display's
+        own pixels (an icon of 7 shrunk pixels is 14-20 sharp ones): its point there, in frame pixels."""
+        crop = await asyncio.to_thread(sharp_crop, frame, x, y, CLOSER_W, CLOSER_H, region)
+        if crop is None:
+            return None
+        sub, (bx, by, bw, bh) = crop
+        self.stats["closer"] = self.stats.get("closer", 0) + 1
+        self.last_closer = sub
+        try:
+            r = await asyncio.wait_for(self.grounder.locate(target, sub), GROUNDER_TIMEOUT_S)
+        except Exception:
+            return None
+        if not r:
+            return None
+        return int(bx + (r[0] + 0.5) * bw / sub.width), int(by + (r[1] + 0.5) * bh / sub.height)
 
     async def _drawn(self, target: str, cands: list[dict], t0: float, ready: asyncio.Future | None = None) -> Found | None:
         """Words that are drawn but not listed (a board or game on a page, an app that draws its own screen, a
@@ -605,6 +698,9 @@ class Resolver:
                 if prefetch is not None:
                     prefetch.cancel()
                 return self._found(c, "ax", t0, s, target, cands)
+            if PICTURE.search(target) and self.grounder is not None and cands and not any(
+                    set(words(target)) & set(words(str(c.get("title") or c.get("label") or ""))) for c in cands):
+                break  # (an icon no listed name shares a word with: waiting for the list to name it finds nothing)
             if prefetch is None and strict and self.seen_text is not None and words(target):
                 # Not listed at first look: the words drawn on screen are read meanwhile (their own process)
                 prefetch = asyncio.ensure_future(self.seen_text())
@@ -628,6 +724,13 @@ class Resolver:
             return drawn
         unlisted = strict and bool(cands) and self.grounder is not None and not any(
             set(words(target)) <= set(words(str(c.get("title") or c.get("label") or ""))) for c in cands) and len(words(target)) >= 2
+        looks = bool(PICTURE.search(target)) and self.grounder is not None and not any(
+            set(words(target)) <= set(words(str(c.get("title") or c.get("label") or ""))) for c in cands or [])
+        if looks:  # an icon: its words are drawn nowhere, the picture is where it is
+            if not by_picture:
+                self.picture_left = target  # (the caller first sees whether something listed means it)
+                return None
+            return await self._seen_only(target, frame or self.frame(), cands or [], t0, icon=True)
         if strict and cands and len(cands) >= READABLE_ITEMS and not ICON_HINT.search(target) and not unlisted:
             return None  # the screen can be read and this isn't on it: the caller hears so at once
         if unlisted and self._not_drawn(target):

@@ -73,7 +73,7 @@ Tools:
   When the text you were given lists everything (names, times, prices), choose from it yourself: sorting and filters are only for lists that go on beyond it.
   Name a field by its name only, not by what it holds now (it changes). wait N ends as soon as something new shows; you rarely need it.
   When these lines complete the whole request, also pass done (one short sentence for the user, "Playing the first video") and expect (a few words that will be on screen once it worked, exactly as the page or app writes them: the title of the page that opens, the new item's name). Skyhand looks for them and ends the request at once, so no other call is needed. Always do this with the last step. Leave done out when steps remain, or when the user asked a question whose answer you haven't read yet.
-  Popups: use the words on the popup (Accept, Cancel, ×). Social feeds: click @"Reply" with post context (e.g. @"Reply under this post" or @"Reply near [unique words from the post]") so Skyhand does not hit Share/Like. Icons: use the accessibility name (Reply, Share, Comment). Many similar items: "near …" or "second …". Skyhand targets leaf controls, not row centres.
+  Popups: use the words on the popup (Accept, Cancel, ×). Social feeds: click @"Reply" with post context (e.g. @"Reply under this post" or @"Reply near [unique words from the post]") so Skyhand does not hit Share/Like. Icons: use the accessibility name (Reply, Share, Comment); an icon with no name in the screen text: say what it looks like, click @"magnifying glass icon", @"bell icon" (Skyhand finds it in a sharp close-up), never its position ("second icon"). Many similar items: "near …" or "second …". Skyhand targets leaf controls, not row centres.
   To fill a field: click @"the field", press cmd+a (it may already hold text), then type "text", then press enter if it should submit. In a chat: type into the message box the user is already in (click @"message field"); don't start a new conversation or change its settings unless they asked. When they say "type here" / "in this chat", click the focused multiline field (or type if it already has focus). To open a site: goto "https://its-address" (one step, from any app; you know the addresses of well-known sites). To open an installed app: launch "its name". The address bar is for addresses: to search within a site, use the site's own search (a Search link or field on the page). Never type a product search or plain words into the address bar. After Skyhand opens a site or search URL for you, do not press ctrl+l or type the site's URL again—read() the page and work there.
   Describe targets with the words shown on screen (their language), never in another language.
 - find(target): check whether an element exists and where; returns a ref like t1.
@@ -1556,6 +1556,7 @@ class LiveAgent:
                     there = self._controls()
                     if there:
                         msg += f". What can be clicked now: {there}"
+                    await self._note_miss(desc, msg)
                     return None, msg
                 frame_v = self.s.ring.newest()
                 if f is not None and frame_v is not None and not (0 <= f.x < frame_v.width and 0 <= f.y < frame_v.height):
@@ -1578,6 +1579,8 @@ class LiveAgent:
                     if not (0 <= f.x < frame_v.width and 0 <= f.y < frame_v.height):
                         return None, (f"{desc!r} is outside the screen (at {f.x},{f.y}): scroll @\"the page\" toward it "
                                       "first, then click it")
+                if strict and f is not None and (why_bar := await self._browsers_bar(f)):
+                    return None, why_bar
                 if strict and f is not None:  # the window's own "Close" when the page has one of that name too
                     from .click_guard import ASKS_TO_CLOSE, closes_the_window, element_at_point
                     from .popups import meant
@@ -1930,6 +1933,32 @@ class LiveAgent:
             return ""
         return ", ".join(dict.fromkeys(f'"{e["title"]}"' for e in els if e.get("role") == "AXMenuItem" and e.get("title")
                                        and not any(b.startswith(f"AXMenuItem {e['title']!r}") for b in before)))[:500]
+
+    async def _note_miss(self, target: str, why: str) -> None:
+        """Kept on this PC to learn from (live/misses.py): off the critical path, nothing waits for it."""
+        from . import misses
+
+        frame = self.s.ring.newest() if getattr(self, "s", None) is not None else None
+        els = (getattr(self, "_screen_cache", None) or (0, None))[1]
+        asyncio.get_running_loop().run_in_executor(None, misses.note, self.request or self.user_text or "", target, why,
+                                                   els, frame.jpeg if frame is not None else None)
+
+    async def _browsers_bar(self, f: "Found") -> str:
+        """A button of the browser's own bar (bookmark star, extensions, tab list) when the request names nothing of
+        it: the request is about the page in front, so the page's own one is meant ("click the star")."""
+        from .click_guard import page_of
+
+        els = await self._read_elements(recent=True) or []
+        bar, page = page_of(els)
+        if bar is None or page is None or f.y >= page.get("y", 0) or f.y < bar.get("y", 0) - bar.get("h", 0) * 3:
+            return ""
+        name = re.sub(r"^\S*AX\w+\s+", "", str(f.label or "")).strip(" '\"")
+        asked = set(words_of(self.request or self.user_text or ""))
+        mine = set(words_of(name)) - {"this", "the", "button"}
+        if not mine or mine & asked or ADDRESS_BAR.search(name) or re.search(r"\b(?:back|forward|reload|refresh|tab|address|url|bookmark)", self.request or self.user_text or "", re.I):
+            return ""
+        return (f"{name!r} is the browser's own button, and the request is about the page: name what is on the page "
+                "(an icon with no name: what it looks like, \"star icon\"); it wasn't clicked")
 
     async def _showing(self, desc: str) -> "Found | None":
         """The one list, menu button or field whose current value is exactly these words (with no control named so)."""
