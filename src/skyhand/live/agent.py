@@ -273,6 +273,9 @@ PARTIAL = (".crdownload", ".part", ".partial", ".download", ".tmp", ".opdownload
 WATCH_POLL_S, WATCH_DEFAULT_MIN, WATCH_MAX_MIN = 1.0, 30, 240
 MEMO_LINE = re.compile(r'^\s*(remember|forget)\s+["\u201c](.+)["\u201d]\s*$', re.I)  # kept across sessions (live/memory.py)
 MEMO_ASK = re.compile(r"^\s*(?:(?:please|hey sky,?|can you|could you)\s+)*(?:remember|forget|don'?t forget|note that|keep in mind)\b", re.I)
+UNDO_ASK = re.compile(r"^\s*(?:(?:please|hey sky,?|can you|could you|now)\s+)*(?:undo|revert|reverse|take back)"
+                      r"(?:\s+(?:that|it|this|what you (?:just )?did|the last (?:thing|step|change)|(?:those|the) changes?|everything))?"
+                      r"\s*(?:please)?\s*[.!?]?\s*$|^\s*(?:please\s+)?put (?:it|them|that|those|everything) back\b\W*$", re.I)
 INK_CLEAR = re.compile(r"^\s*(?:clear|erase|remove)\s+(?:the\s+|my\s+|all\s+)?(?:drawings?|ink|marks?|circles?)\s*$", re.I)
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
@@ -2859,9 +2862,11 @@ class LiveAgent:
                     verb, fact = MEMO_LINE.match(line).groups()
                     if verb.lower() == "remember":
                         kept = memory.add(fact)
+                        self._undo_steps = [*(getattr(self, "_undo_steps", None) or []), ("forget", kept)]
                         status = f"ok: remembered {kept!r}, on this PC, across sessions"
                     else:
                         gone = memory.forget(fact)
+                        self._undo_steps = [*(getattr(self, "_undo_steps", None) or []), *(("remember", g) for g in gone)]
                         status = (f"ok: forgot {len(gone)}: " + "; ".join(repr(g[:60]) for g in gone)) if gone else \
                             f"ok: nothing kept was about {fact!r}"
                     done.append(f"{line.strip()[:80]} ({status})")
@@ -3829,6 +3834,9 @@ class LiveAgent:
                 "Do not repeat or recap what you already finished; work on this only.]\n"
                 + text
             )
+        if not follow_up and UNDO_ASK.search(request) and getattr(self, "_undo_prev", None):
+            await self._undo()
+            return
         front_folder = None
         if not follow_up and FILE_WORK.search(request):  # which folder is in front: asked now, ready when needed
             from ..act import shell as _shell
@@ -4301,6 +4309,7 @@ class LiveAgent:
                                 color=rgb, until=until))
         if not screen_ink.draw(shapes):
             return "", "the screen can't be drawn on here"
+        self._undo_steps = [*(getattr(self, "_undo_steps", None) or []), ("ink", "")]
         what = {"circle": "a circle around", "box": "a box around", "underline": "a line under",
                 "highlight": "a highlight over", "arrow": "an arrow pointing at", "label": "an arrow and a label at"}[kind]
         return (f"ok: drew {what} {f.label!r} on top of the screen, where the user sees it now (it fades in a few "
@@ -4379,6 +4388,43 @@ class LiveAgent:
                 await asyncio.sleep(WATCH_POLL_S)
         except asyncio.CancelledError:
             pass
+
+    async def _undo(self) -> None:
+        """Put back what the request before did, where that is safe: files moved and renamed go back, files and
+        folders it made go to the Recycle Bin or away when empty, a fact kept is let go, a drawing is cleared.
+        Nothing sent, bought or deleted is touched; what can't be put back is said."""
+        from ..act import screen_ink, shell
+        from . import memory
+
+        steps, self._undo_prev = self._undo_prev, []
+        done, not_done, lost = [], [], []
+        for kind, what in reversed(steps):
+            if kind == "files":
+                d, n = await asyncio.to_thread(shell.put_back, what)
+                done += d
+                not_done += n
+                lost += what.get("lost") or []
+            elif kind == "forget":
+                memory.forget(what)
+                done.append(f"let go of {what!r}")
+            elif kind == "remember":
+                memory.add(what)
+                done.append(f"kept {what!r} again")
+            elif kind == "ink":
+                if screen_ink.clear():
+                    done.append("cleared the drawing")
+        said = ("Undone: " + "; ".join(dict.fromkeys(done))[:240] + ".") if done else "There was nothing I could undo."
+        if not_done:
+            said += " Not put back: " + "; ".join(not_done)[:160] + "."
+        if lost:
+            said += " Changed or removed, which I can't put back: " + ", ".join(lost[:6])[:120] + "."
+        self.acted.append(f"undo -> ({said[:200]})")
+        self._proven = True  # (what was put back and what wasn't, from the disk itself: the report is the evidence)
+        try:
+            await self.tool_finish(summary=said)
+        finally:
+            self._proven = False
+        self.stop_driving("undone")
 
     def user_did(self, kind: str, xy: tuple[int, int] | None) -> None:
         """A click or key of the user's own while a step is being shown (from the input monitor's thread)."""
@@ -4507,6 +4553,8 @@ class LiveAgent:
         from ..act import shell
 
         status, shown, err = await shell.carry_out(line, self.request or self.user_text or "")
+        while shell.UNDO:
+            self._undo_steps = [*(getattr(self, "_undo_steps", None) or []), ("files", shell.UNDO.pop(0))]
         if shown:
             self._reads.append(shown)
             self._ran = [*getattr(self, "_ran", []), shown if len(shown) <= 1500 else shown[:300] + " … " + shown[-1200:]][-4:]
@@ -4841,6 +4889,8 @@ class LiveAgent:
 
     def begin(self, request: str) -> None:
         """A new request: what finish checks against, and the state it compares with."""
+        self._undo_prev = getattr(self, "_undo_steps", None) or []  # what the request before can be undone by
+        self._undo_steps = []
         self.request = request
         self._warm_judge()
         self._plan, self._plan_given = "", False  # the second look at a longer request (planner.py)

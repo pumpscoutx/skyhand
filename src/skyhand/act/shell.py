@@ -437,8 +437,70 @@ def _size(n: int) -> str:
 RENAMING = re.compile(r"\b(?:rename(?:-item)?|ren|mv|move(?:-item)?)\b", re.I)
 
 
-def what_changed(folder: Path, before: dict, after: dict, command: str) -> str:
-    """'made talk_trimmed.wav (64 KB, plays 2.0 s); talk.wav plays 13.0 s': the outcome to judge the command by."""
+UNDO: list[dict] = []  # what each command changed, for putting it back (the agent takes them per request)
+
+
+def to_recycle_bin(path: Path) -> bool:
+    """Into the Recycle Bin (it can be restored from there), never deleted outright. False where that can't be done."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+    op = SHFILEOPSTRUCTW(None, 3, str(path) + "\0", None, 0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)
+    # FO_DELETE with FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not op.fAnyOperationsAborted and not path.exists()
+
+
+def put_back(record: dict) -> tuple[list[str], list[str]]:
+    """Undo one command's moves and renames, newest first, and take away the folders it made once they are empty
+    again. Nothing is deleted that has anything in it, and nothing is overwritten. -> (put back, could not)."""
+    folder: Path = record["folder"]
+    done, not_done = [], []
+    for now, was in reversed(record.get("back") or []):
+        src, dst = folder / now.rstrip("/"), folder / was.rstrip("/")
+        if not src.exists():
+            not_done.append(f"{now} (not there any more)")
+        elif dst.exists():
+            not_done.append(f"{now} ({was} is there again)")
+        else:
+            try:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(src, dst)
+                done.append(f"{now} → {was}")
+            except OSError as exc:
+                not_done.append(f"{now} ({exc.strerror or exc})")
+    made = record.get("made_files") or {}
+    for n, info in made.items():  # files it made, untouched since: to the Recycle Bin, where they can be got back
+        p = folder / n
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if (st.st_size, round(st.st_mtime, 1)) != tuple(info) and (st.st_size, st.st_mtime) != tuple(info):
+            not_done.append(f"{n} (changed since: kept)")
+        elif to_recycle_bin(p):
+            done.append(f"{n} to the Recycle Bin")
+        else:
+            not_done.append(f"{n} (kept)")
+    for d in sorted(record.get("made_dirs") or [], key=lambda n: -n.count("/")):
+        try:
+            (folder / d.rstrip("/")).rmdir()  # (only when empty)
+            done.append(f"took away the empty folder {d}")
+        except OSError:
+            pass
+    return done, not_done
+
+
+def what_changed(folder: Path, before: dict, after: dict, command: str, record: dict | None = None) -> str:
+    """'made talk_trimmed.wav (64 KB, plays 2.0 s); talk.wav plays 13.0 s': the outcome to judge the command by.
+    record, when given, gets what undoing it takes: the moves and renames back, the folders it made, and what
+    can't be put back (content changed or removed)."""
     made = [n for n in after if n not in before]
     changed = [n for n in after if n in before and after[n] != before[n] and not n.endswith("/")]
     gone = [n for n in before if n not in after]
@@ -509,6 +571,11 @@ def what_changed(folder: Path, before: dict, after: dict, command: str) -> str:
             info.append(f"plays {ln:.1f} s")
         return f"{n} ({', '.join(info)})"
 
+    if record is not None:
+        pairs = [x.split(" → ") for x in renamed + moved]
+        record.update(folder=folder, back=[(b, a) for a, b in pairs],
+                      made_dirs=[n for n in made if n.endswith("/")], made_files={n: after[n] for n in made if not n.endswith("/")},
+                      lost=changed + gone)
     if made:
         bits.append("made " + ", ".join(one(n) for n in made[:10]) + (f" and {len(made) - 10} more" if len(made) > 10 else ""))
     if changed:
@@ -538,8 +605,11 @@ async def carry_out(line: str, request: str) -> tuple[str, str, str]:
         return "", "", f"run: {why}"
     before = await asyncio.to_thread(snapshot, folder)
     code, out = await run(command, folder)
+    record: dict = {}
     change = await asyncio.to_thread(what_changed, folder, before, await asyncio.to_thread(snapshot, folder),
-                                   command + " " + request)
+                                     command + " " + request, record)
+    if record:
+        UNDO.append(record)
     shown = f"$ {command}   (in {folder})\n{out or '(no output)'}" + (f"\nIn the folder: {change}." if change else "")
     if not _tools_said[0]:  # once: what the PC can do from the command line, so the model reaches for a tool
         _tools_said[0] = True
