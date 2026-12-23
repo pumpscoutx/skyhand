@@ -57,6 +57,7 @@ Tools:
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
     circle @"target"   box @"target"   underline @"target"   highlight @"target"   arrow @"target"   label @"target" "a few words"   clear drawing (draws on top of the screen to show the user something: "circle the ...", "point at ...", "show me where ..."; add red, blue, green or yellow at the end for a colour. It changes nothing in the app, is never a click, and fades by itself after a few seconds. Not for making a picture inside a drawing app: that is draw)
     screenshot   screenshot window   screenshot @"target"   (saves a picture of the whole screen, the window in front or one part of it in the user's Screenshots folder and copies it; what you drew on the screen is in it, so draw first for "screenshot this with ... circled". Add a short name in quotes at the end to name the file)
+    guide @"target" "Click here to ..." (only when the user asks to be SHOWN HOW, to learn it: points at the target with an arrow and those words and waits until the user clicks it themselves, or types into it when the words start with "Type"; one step at a time, then look at the new screen and guide the next step. Never press, type or choose anything for them in a "show me how")
     window "words of its title" (brings a window that is already open to the front, as listed under [Where things stand]: when the request is about a window behind the one in front; it never opens anything)
     media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
     run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
@@ -256,6 +257,11 @@ SNAP_LINE = re.compile(r'^\s*screen\s?shot(?:\s+(?:of\s+)?(?:(window|screen)|@"(
                        r'(?:\s+["\u201c]([^"\u201d]*)["\u201d])?\s*$', re.I)  # a picture of it saved for the user
 SNAP_ONLY = re.compile(r"^\s*(?:(?:can you|could you|please)\s+)*(?:take|grab|make|save|get)\s+(?:me\s+)?(?:a\s+)?screen\s?shot\b"
                        r"|^\s*screen\s?shot\b", re.I)
+GUIDE_LINE = re.compile(r'^\s*guide\s+@(?:"([^"]+)"|(t\d+))\s+["\u201c]([^"\u201d]+)["\u201d]\s*$', re.I)  # pointed at; the user does it
+SHOW_HOW = re.compile(r"^\s*(?:(?:can you|could you|please|hey sky,?)\s+)*(?:show|teach|walk)\s+me\s+(?:how\b|through\b)"
+                      r"|^\s*(?:(?:can you|could you|please)\s+)*guide\s+me\b", re.I)
+GUIDE_WAIT_S = 90.0  # for the user's own click on a step
+TYPES_WORDS = re.compile(r"^\s*(?:type|enter|write|fill in|put)\b", re.I)
 INK_CLEAR = re.compile(r"^\s*(?:clear|erase|remove)\s+(?:the\s+|my\s+|all\s+)?(?:drawings?|ink|marks?|circles?)\s*$", re.I)
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
@@ -931,6 +937,7 @@ CALLED_AT: contextvars.ContextVar[float] = contextvars.ContextVar("called_at", d
 
 
 class LiveAgent:
+    guiding = False  # showing the user how: their own clicks are the steps (desktop/live.py hands them here)
     _owed_t = 0.0  # when a result was sent that the model has not answered yet
     _call_t = _said_t = 0.0  # the last tool call; the last thing the user said or typed
     _calls: set = frozenset()
@@ -2046,6 +2053,13 @@ class LiveAgent:
         else:
             lines = list(lines or ())
         asked = self.request or self.user_text or ""
+        if SHOW_HOW.search(asked):
+            doing = [l for l in lines if not (GUIDE_LINE.match(l) or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l)
+                                              or READ_LINE.match(l) or NOTE_LINE.match(l) or WAIT_LINE.match(l)
+                                              or SCROLL_LINE.match(l))]
+            if doing:  # the user is learning it: they do every step themselves
+                return {"ok": False, "error": f"{doing[0].strip()[:60]!r} would do it for the user, and they asked to be shown "
+                        'how: guide @"target" "Click ..." points at the step and waits for their own click; nothing was done'}
         if (SHOW_ONLY.search(asked) or SNAP_ONLY.search(asked)) and not SHOW_ALSO_DOES.search(asked):
             moving = [l for l in lines if not (INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l)
                                                or READ_LINE.match(l) or NOTE_LINE.match(l) or WAIT_LINE.match(l))]
@@ -2102,7 +2116,7 @@ class LiveAgent:
         self.failures = failures
         key = policy.batch_key(lines)
         direct = all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l)
-                     or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l) for l in lines)
+                     or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l) or GUIDE_LINE.match(l) for l in lines)
         # (a command or a player reports its own result: the window's last reading will do, not a fresh one of ~0.35 s)
         before = await (self._page_in() if any("@" in l for l in lines)
                         else self._snapshot(recent=True) if direct else self._snapshot(fresh=True))
@@ -2733,7 +2747,7 @@ class LiveAgent:
         if (same_batch and not self._looping and now - last[1] < REPEAT_GUARD_S
                 and not (last[2] and all(STEPPER.match(l) or SCROLL_LINE.match(l) for l in lines) and CALLED_AT.get() - last[1] > SEEN_FIRST_S)
                 and not MORE_THAN_ONCE.search(self.request or self.user_text)
-                and not all(INK_LINE.match(l) or INK_CLEAR.match(l) for l in lines)):  # (drawn again: it only shows)
+                and not all(INK_LINE.match(l) or INK_CLEAR.match(l) or GUIDE_LINE.match(l) for l in lines)):  # (it only shows)
             previous_worked = bool(last[2])
             same_screen = (getattr(self, "_last_batch_screen", None) is None
                            or policy.screen_key(before) == getattr(self, "_last_batch_screen", None))
@@ -2779,8 +2793,9 @@ class LiveAgent:
                     self.acted.append(f"{line.strip()[:120]} -> ({status})")
                     self.last_act_t = self.s.clock.now()
                     continue
-                if INK_LINE.match(line) or INK_CLEAR.match(line) or SNAP_LINE.match(line):
-                    status, err = await (self._snap(line) if SNAP_LINE.match(line) else self._ink(line))
+                if INK_LINE.match(line) or INK_CLEAR.match(line) or SNAP_LINE.match(line) or GUIDE_LINE.match(line):
+                    status, err = await (self._snap(line) if SNAP_LINE.match(line) else
+                                         self._guide(line) if GUIDE_LINE.match(line) else self._ink(line))
                     if err:
                         return {"ok": False, "done": done, "error": err}
                     done.append(f"{line.strip()[:80]} ({status})")
@@ -4144,7 +4159,7 @@ class LiveAgent:
         await self._prefetch_screen(fresh=True)
         return f"“{title[:80]}” is in front now", ""
 
-    async def _ink(self, line: str) -> tuple[str, str]:
+    async def _ink(self, line: str, found: "Found | None" = None, ttl: float | None = None) -> tuple[str, str]:
         """circle/box/underline/highlight/arrow/label @"target": drawn on top of the screen around what it names, to
         show the user; nothing in the app is pressed or changed. clear drawing: all of it away."""
         from ..act import screen_ink
@@ -4156,7 +4171,7 @@ class LiveAgent:
         kind = kind.lower()
         if kind == "label" and not (text or "").strip():
             return "", 'label needs its words: label @"target" "a few words"'
-        f = (getattr(self, "refs", None) or {}).get(ref) if ref else None
+        f = found or ((getattr(self, "refs", None) or {}).get(ref) if ref else None)
         if ref and f is None:
             return "", f"@{ref} isn't a ref Skyhand gave: use the name"
         if f is None:
@@ -4179,7 +4194,7 @@ class LiveAgent:
         sx, _ = m.scale_delta(1, 1)
         pad = 8 * sx
         rgb = screen_ink.COLORS.get((color or "").lower(), screen_ink.YELLOW if kind == "highlight" else screen_ink.RED)
-        until = time.monotonic() + (10.0 if kind in ("label", "arrow") else 8.0)
+        until = time.monotonic() + (ttl or (10.0 if kind in ("label", "arrow") else 8.0))
         S = screen_ink.Shape
         if kind == "circle":  # fitted to its shape: a wide slider's ring doesn't take in what is above and below it
             rx, ry = (x2 - x1) / 2 * 1.12 + pad, (y2 - y1) / 2 * 1.35 + pad
@@ -4208,6 +4223,72 @@ class LiveAgent:
                 "highlight": "a highlight over", "arrow": "an arrow pointing at", "label": "an arrow and a label at"}[kind]
         return (f"ok: drew {what} {f.label!r} on top of the screen, where the user sees it now (it fades in a few "
                 "seconds; drawing it again is not needed). If that was what the request asked, call finish", "")
+
+    def user_did(self, kind: str, xy: tuple[int, int] | None) -> None:
+        """A click or key of the user's own while a step is being shown (from the input monitor's thread)."""
+        q, loop = getattr(self, "_guide_q", None), getattr(self, "_guide_loop", None)
+        if q is not None and loop is not None:
+            loop.call_soon_threadsafe(q.put_nowait, (kind, xy))
+
+    async def _guide(self, line: str) -> tuple[str, str]:
+        """guide @"target" "words": an arrow and the words at the target, then the user's own click on it (or their
+        typing, for words that start with "Type"). Nothing is pressed for them."""
+        from ..act import screen_ink
+        from ..act.mapping import Mapping
+
+        desc, ref, words = GUIDE_LINE.match(line).groups()
+        f = (getattr(self, "refs", None) or {}).get(ref) if ref else None
+        if ref and f is None:
+            return "", f"@{ref} isn't a ref Skyhand gave: use the name"
+        if f is None:
+            d = re.split(r"\\n|\n", desc)[0].strip()
+            f = await self._of_its_kind(d) or await self._one_control(d) or await self.resolver.find(d, wait_s=0.6, strict=False)
+        if f is None:
+            near = self._names_like(desc or "")
+            return "", f"could not find {desc!r} on screen to point at" + (f". On screen now: {near}" if near else "")
+        frame = self.s.ring.newest()
+        if frame is None:
+            return "", "no screen picture yet"
+        m = Mapping.for_frame(frame)
+        bx, by, bw, bh = f.box or (f.x - 20, f.y - 12, 40, 24)
+        x1, y1 = m.to_global(bx, by)
+        x2, y2 = m.to_global(bx + bw, by + bh)
+        sx = m.scale_delta(1, 1)[0]
+        typing = bool(TYPES_WORDS.match(words))
+        ttl = GUIDE_WAIT_S + 5
+        await self._ink(f'label @"{f.label}" "{words.strip()[:60]}" blue', found=f, ttl=ttl)
+        pad = 10 * sx
+        self._guide_q, self._guide_loop = asyncio.Queue(), asyncio.get_running_loop()
+        self.guiding = True
+        await self.s.emit("note", text=f"Your turn: {words.strip()[:80]}")
+        misses, keys_t = 0, None
+        try:
+            end = time.monotonic() + GUIDE_WAIT_S
+            while True:
+                left = (keys_t + 1.5 if keys_t else end) - time.monotonic()
+                if left <= 0:
+                    if keys_t:  # typed, then a pause: the words are in
+                        return f"ok: the user typed into {f.label!r} themselves; look at the new screen for the next step", ""
+                    return "", (f"the user hasn't done it in {GUIDE_WAIT_S:.0f} s ({misses} clicks elsewhere): ask whether "
+                                "they want to go on, in a few words")
+                try:
+                    kind, xy = await asyncio.wait_for(self._guide_q.get(), left)
+                except asyncio.TimeoutError:
+                    continue
+                if "key" in kind:
+                    if typing:
+                        keys_t = time.monotonic()
+                    continue
+                if xy is None or (x1 - pad <= xy[0] <= x2 + pad and y1 - pad <= xy[1] <= y2 + pad):
+                    if typing:  # (clicked into the field first: the typing comes next)
+                        continue
+                    await asyncio.sleep(0.5)  # (what the click opens is on screen by then)
+                    return f"ok: the user clicked {f.label!r} themselves; look at the new screen for the next step", ""
+                misses += 1
+        finally:
+            self.guiding = False
+            self._guide_q = None
+            screen_ink.clear()
 
     def _marked_before_shot(self, request: str) -> bool:
         """A screenshot asked for with something marked on it: a drawing was made before the last picture, and not

@@ -107,3 +107,68 @@ def test_a_name_with_its_kind_is_that_control_and_a_ring_fits_it():
     assert asyncio.run(a._of_its_kind("Volume")) is None
     img = screen_ink.render([screen_ink.Shape("ellipse", [(200, 100), (360, 130)])], (400, 200), (0, 0))
     assert img.getpixel((200, 70))[3] > 0 and img.getpixel((200, 40))[3] == 0  # fits the height, not the width
+
+
+def _guide_agent(monkeypatch):
+    from skyhand.live.agent import LiveAgent
+    from skyhand.live.resolve import Found
+
+    monkeypatch.setattr(screen_ink, "draw", lambda shapes: True)
+    monkeypatch.setattr(screen_ink, "clear", lambda: True)
+    a = LiveAgent.__new__(LiveAgent)
+    frame = type("F", (), {"width": 1000, "height": 800, "display": None})()
+
+    async def emit(*x, **k):
+        return None
+
+    a.s = type("S", (), {"clock": _Clock(), "emit": staticmethod(emit),
+                         "ring": type("R", (), {"newest": lambda self: frame})()})()
+
+    async def none(desc):
+        return None
+
+    class Res:
+        async def find(self, desc, **k):
+            return Found(300, 200, "Settings", "ax", 1.0, role="AXButton", box=(250, 190, 100, 20))
+
+    a._one_control, a._of_its_kind, a.resolver = none, none, Res()
+    return a
+
+
+def test_show_me_how_waits_for_the_users_own_click_on_the_step(monkeypatch):
+    import threading
+
+    a = _guide_agent(monkeypatch)
+
+    async def go():
+        task = asyncio.create_task(a._guide('guide @"Settings" "Click Settings"'))
+        await asyncio.sleep(0.05)
+        assert a.guiding
+        threading.Thread(target=a.user_did, args=("left_down", (900, 700))).start()  # elsewhere: not the step
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        threading.Thread(target=a.user_did, args=("left_down", (300, 200))).start()
+        return await task
+
+    status, err = asyncio.run(go())
+    assert not err and "clicked 'Settings' themselves" in status and not a.guiding
+
+
+def test_show_me_how_gives_up_and_asks(monkeypatch):
+    import skyhand.live.agent as agent
+
+    monkeypatch.setattr(agent, "GUIDE_WAIT_S", 0.2)
+    a = _guide_agent(monkeypatch)
+    status, err = asyncio.run(a._guide('guide @"Settings" "Click Settings"'))
+    assert not status and "ask whether" in err and not a.guiding
+
+
+def test_show_me_how_never_does_a_step_for_the_user():
+    from skyhand.live.agent import LiveAgent, SHOW_HOW
+
+    assert SHOW_HOW.search("show me how to turn on dark mode") and SHOW_HOW.search("walk me through adding a printer")
+    assert not SHOW_HOW.search("show me where the volume is")
+    a = LiveAgent.__new__(LiveAgent)
+    a.request, a.user_text = "show me how to open settings", ""
+    res = asyncio.run(a._do_act(['click @"Settings"']))
+    assert not res["ok"] and "asked to be shown how" in res["error"]

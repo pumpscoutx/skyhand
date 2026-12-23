@@ -182,6 +182,18 @@ def _pid_of(hwnd: int) -> int:
     return int(pid.value)
 
 
+def _cursor() -> tuple[int, int] | None:
+    """Where the mouse pointer is, in screen pixels (None where that can't be read)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        pt = wintypes.POINT()
+        return (pt.x, pt.y) if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)) else None
+    except Exception:
+        return None
+
+
 class WindowsLiveHost:
     def __init__(self, cfg, emit: Callable[[dict], Any] | None = None, live: bool = True,
                  on_audio: Callable[[bytes], Any] | None = None):
@@ -299,6 +311,9 @@ class WindowsLiveHost:
         self.user_input_t = time.monotonic()  # (a screen read before this may be out of date)
         agent = self.agent
         if agent is None or not getattr(agent, "may_act", False):
+            return
+        if getattr(agent, "guiding", False):  # showing the user how: their own clicks and keys are the steps
+            agent.user_did(kind, _cursor() if "key" not in kind else None)
             return
         agent.cancel_tools()
         self._emit({"kind": "note", "text": f"Stopped what it was doing: you used the {kind.split('_')[0]}"})
