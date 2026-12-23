@@ -273,6 +273,10 @@ class LiveEngine:
                 begin_follow(text, raw=pill_raw)
             elif begin is not None:
                 begin(pill_raw)
+            undo = getattr(agent, "try_undo", None)
+            undone = await undo(pill_raw, follow) if undo is not None else ""
+            if undone:  # put back from what was recorded: no model, no key press
+                return self._done(started, undone)
             st = strategy.plan(pill_raw, can_delegate=getattr(host, "can_delegate", False))
 
             strategy_ran = False

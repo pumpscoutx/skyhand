@@ -2037,6 +2037,7 @@ class LiveAgent:
             done = ""
         asked = self.request or self.user_text or ""
         given = [str(l) for l in (lines.splitlines() if isinstance(lines, str) else lines or ())]
+        said_by_model = bool(done)
         if not done and res.get("ok") and MEMO_ASK.search(asked) and given and all(MEMO_LINE.match(l) for l in given):
             done = "Done, I'll remember that." if all(MEMO_LINE.match(l).group(1).lower() == "remember" for l in given) \
                 else "Done, I've forgotten it."
@@ -2051,7 +2052,7 @@ class LiveAgent:
             done = "The screenshot is saved in your Screenshots folder and copied."
         if not done or not res.get("ok") or res.get("finished"):
             return res
-        if ASKS_ANSWER.search(self.request or self.user_text):
+        if said_by_model and ASKS_ANSWER.search(self.request or self.user_text):  # (not "tell me when": its watch is the end)
             res["next"] = "The user asked a question: read the answer in the screen text and call finish with it."
             return res
         reported = " ".join([*(res.get("read") or []), *(str(d) for d in res.get("done") or [])]).casefold()
@@ -3834,8 +3835,7 @@ class LiveAgent:
                 "Do not repeat or recap what you already finished; work on this only.]\n"
                 + text
             )
-        if not follow_up and UNDO_ASK.search(request) and getattr(self, "_undo_prev", None):
-            await self._undo()
+        if await self.try_undo(request, follow_up):
             return
         front_folder = None
         if not follow_up and FILE_WORK.search(request):  # which folder is in front: asked now, ready when needed
@@ -4389,6 +4389,15 @@ class LiveAgent:
         except asyncio.CancelledError:
             pass
 
+    async def try_undo(self, request: str, follow_up: bool = False) -> str:
+        """"undo that", with something recorded to undo: done here at once, without the model. -> what it said."""
+        if not UNDO_ASK.search(request or "") or not getattr(self, "_undo_steps" if follow_up else "_undo_prev", None):
+            return ""
+        if follow_up:  # said while the request it undoes is still open: what that one did so far
+            self._undo_prev, self._undo_steps = self._undo_steps, []
+        await self._undo()
+        return (self.outcome or {}).get("summary") or "Undone."
+
     async def _undo(self) -> None:
         """Put back what the request before did, where that is safe: files moved and renamed go back, files and
         folders it made go to the Recycle Bin or away when empty, a fact kept is let go, a drawing is cleared.
@@ -4491,6 +4500,16 @@ class LiveAgent:
             self.guiding = False
             self._guide_q = None
             screen_ink.clear()
+
+    def _disk_proof(self, request: str) -> str | None:
+        """File work done by commands, every part of the request true on disk (live/filecheck.py)."""
+        from .filecheck import proven
+
+        steps = [w for k, w in (getattr(self, "_undo_steps", None) or []) if k == "files"]
+        if not steps or not FILE_WORK.search(request) or not all(
+                re.match(r"\s*run\b", a) and "(ok: exit 0" in a for a in self.acted):
+            return None
+        return proven(request, steps[-1]["folder"])
 
     def _marked_before_shot(self, request: str) -> bool:
         """A screenshot asked for with something marked on it: a drawing was made before the last picture, and not
@@ -5246,6 +5265,9 @@ class LiveAgent:
                 and all(Path(m.group(1)).is_file() for a in self.acted for m in [re.search(r"\(ok: saved (.+?\.png) ", a)] if m) \
                 and any("(ok: saved" in a for a in self.acted) and self._marked_before_shot(request):
             p = 1.0  # (the picture is there, as a file, with what was to be marked drawn on the screen before it)
+        elif not problems and self.acted and (proof := self._disk_proof(request)):
+            p = 1.0  # (every part of the request read and found true on the disk itself)
+            self.trace.append({"t": round(self.s.clock.now(), 3), "disk_proof": proof[:200]})
         elif not problems and getattr(self, "_proven", False):
             p = 1.0  # (a replay whose commands reported the very changes of a confirmed run, with these values)
         elif not problems and self.decider is not None:
