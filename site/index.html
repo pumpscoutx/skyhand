@@ -1,450 +1,593 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="color-scheme" content="light" />
-  <meta name="theme-color" content="#f9f9f9" />
-  <title>Skyhand: say it, Skyhand does it</title>
-  <meta name="description" content="Say “Hey Sky” and what you want. Skyhand reads your screen, clicks and types like a person, checks its own work, and tells you when it’s really done. Free and open source." />
-  <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="Skyhand" />
-  <meta property="og:title" content="Skyhand: say it, Skyhand does it" />
-  <meta property="og:description" content="A voice-first agent for your computer. Reads the screen by name, acts while the model is still writing, checks its own work." />
-  <meta property="og:url" content="https://pumpscoutx.github.io/skyhand/" />
-  <meta property="og:image" content="https://pumpscoutx.github.io/skyhand/media/icon-clear.png" />
-  <meta name="twitter:card" content="summary" />
-  <meta name="twitter:creator" content="@naolgr" />
-  <meta name="twitter:title" content="Skyhand: say it, Skyhand does it" />
-  <meta name="twitter:description" content="A voice-first agent for your computer. Reads the screen by name, acts while the model is still writing, checks its own work." />
-  <link rel="icon" type="image/png" href="favicon.png" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-  <link rel="manifest" href="site.webmanifest" />
-  <link rel="preload" as="image" href="assets/skyhand/icon.png" />
-  <link rel="stylesheet" href="assets/root-CS2DxC5N.css" />
-  <link rel="stylesheet" href="assets/skyhand.css" />
-  <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"Organization","name":"Skyhand","url":"https://pumpscoutx.github.io/skyhand/","logo":"https://pumpscoutx.github.io/skyhand/media/icon-clear.png","sameAs":["https://x.com/naolgr","https://github.com/pumpscoutx/skyhand"]}
-  </script>
-  <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Skyhand","applicationCategory":"UtilitiesApplication","operatingSystem":"Windows 10, Windows 11, macOS 14+","url":"https://pumpscoutx.github.io/skyhand/","description":"Say “Hey Sky” and what you want. Skyhand reads your screen, clicks and types like a person, checks its own work, and tells you when it’s really done. Free and open source.","license":"https://opensource.org/licenses/MIT","downloadUrl":"https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe","offers":{"@type":"Offer","name":"Free and open source","price":"0","priceCurrency":"USD"}}
-  </script>
-  <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-    {"@type":"Question","name":"Windows says “Windows protected your PC”","acceptedAnswer":{"@type":"Answer","text":"Skyhand is new and not yet code-signed, so SmartScreen asks first. Click More info, then Run anyway. Every release lists its SHA-256 checksums so you can check the file."}},
-    {"@type":"Question","name":"Do I need an API key?","acceptedAnswer":{"@type":"Answer","text":"No. Connect your Claude Pro/Max or ChatGPT Plus/Pro plan through the maker’s official app, sign in with OpenRouter, or run a local model."}},
-    {"@type":"Question","name":"Will it take over my mouse?","acceptedAnswer":{"@type":"Answer","text":"On Windows it uses the real mouse and keyboard, like a person, and pauses the moment you touch them. In the browser it works inside your tab without moving your pointer."}},
-    {"@type":"Question","name":"What about CAPTCHAs and “are you human?” checks?","acceptedAnswer":{"@type":"Answer","text":"Skyhand never tries to solve or get around them. It stops and hands control to you."}},
-    {"@type":"Question","name":"How do updates work?","acceptedAnswer":{"@type":"Answer","text":"New versions download in the background and are verified against the release’s published SHA-256 before anything runs. They install the next time Skyhand starts, or right away from Settings → Update now. Turn it off in Settings."}},
-    {"@type":"Question","name":"Can I turn off “Hey Sky”?","acceptedAnswer":{"@type":"Answer","text":"Yes: Settings → Wake on “Hey Sky”. You can still click the pill to type, or press Ctrl+Alt+Space to talk."}},
-    {"@type":"Question","name":"How do I uninstall it?","acceptedAnswer":{"@type":"Answer","text":"Settings → Apps → Installed apps → Skyhand → Uninstall. It removes everything it added."}}
-  ]}
-  </script>
-  <script>
-    // Hide the hero copy for a moment so the intro can play without a flash.
-    (function () {
-      try {
-        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches && window.scrollY < 80) {
-          document.documentElement.classList.add("intro-pending");
-          setTimeout(function () { document.documentElement.classList.remove("intro-pending"); }, 2600);
-        }
-      } catch (e) {}
-    })();
-  </script>
-  <noscript><style>
-    [data-reveal]{opacity:1;transform:none}
-    .sh-bar-fill{transform:scaleX(1)}
-    .sh-about{height:auto;min-height:0}
-    .sh-about-scene{position:relative;height:auto;min-height:0;display:flex;flex-direction:column;align-items:center;gap:34px;padding:90px 20px}
-    .sh-about-cards,.sh-about-halo,.sh-about-cue{display:none}
-    .sh-about-logo{position:relative;left:auto;top:auto;transform:none;width:130px}
-    .sh-about-statement{position:relative;left:auto;top:auto;transform:none;opacity:1;width:min(900px,calc(100% - 40px))}
-    .sh-word{opacity:1}
-    .sh-rail-viewport{overflow-x:auto}
-    .sh-rail-track{transform:none !important}
-  </style></noscript>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyhand: say it, Skyhand does it</title>
+<meta name="description" content="Say “Hey Sky” and what you want. Skyhand reads your screen, clicks and types like a person, checks its own work, and tells you when it’s really done. Free and open source.">
+<meta name="theme-color" content="#f2ede3">
+<meta property="og:title" content="Skyhand: say it, Skyhand does it">
+<meta property="og:description" content="A voice-first agent for your computer. Reads the screen by name, acts while the model is still writing, checks its own work.">
+<meta property="og:image" content="https://pumpscoutx.github.io/skyhand/media/icon-clear.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:creator" content="@naolgr">
+<link rel="icon" href="media/favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap">
+<style>
+:root {
+  --paper: #f2ede3; --paper-2: #e9e3d6; --card: #fbf8f2;
+  --ink: #15120e; --ink-2: #221e18; --ink-3: #2e2922;
+  --text-2: #5d564b; --text-3: #8a8274;
+  --line: rgba(21, 18, 14, .13); --line-2: rgba(21, 18, 14, .24);
+  --on-ink: #efe9dd; --on-ink-2: #a79f91; --line-ink: rgba(239, 233, 221, .12);
+  --accent: #ff5a14; --accent-deep: #d9430a; --ok: #2f9e5b;
+  --sans: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+  --mono: "Geist Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  --wrap: 1280px;
+  --ease: cubic-bezier(.22, .8, .2, 1);
+}
+* { box-sizing: border-box; }
+html { color-scheme: light; scroll-padding-top: 80px; }
+html.lenis, html.lenis body { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: clip; }
+/* paper grain, drawn once */
+body::after { content: ""; position: fixed; inset: 0; z-index: 90; pointer-events: none; opacity: .07; mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+img, video { max-width: 100%; display: block; }
+a { color: inherit; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+::selection { background: var(--accent); color: var(--ink); }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px); }
+.skip { position: absolute; left: 16px; top: -60px; z-index: 100; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 8px; font-weight: 600; text-decoration: none; }
+.skip:focus { top: 12px; }
+kbd { font: 500 12px/1 var(--mono); padding: 4px 7px; border-radius: 6px; background: var(--card); border: 1px solid var(--line-2); border-bottom-width: 2px; white-space: nowrap; }
+.ink kbd { background: var(--ink-3); border-color: var(--line-ink); color: var(--on-ink); }
+.serif { font-family: var(--serif); font-weight: 400; font-style: italic; letter-spacing: -.01em; }
+.label { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.ink .label { color: var(--on-ink-2); }
+.split-line { overflow: hidden; padding-bottom: .06em; margin-bottom: -.06em; }
+
+/* ---------------------------------------------------------------- nav */
+.nav { position: fixed; inset: 0 0 auto; z-index: 60; transition: transform .45s var(--ease), background .3s, border-color .3s; border-bottom: 1px solid transparent; }
+.nav.solid { background: rgba(242, 237, 227, .86); backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); border-color: var(--line); }
+.nav.hide { transform: translateY(-100%); }
+.nav .wrap { display: flex; align-items: center; gap: 28px; height: 68px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 600 18px/1 var(--sans); letter-spacing: -.02em; }
+.brand img { width: 28px; height: 28px; }
+.nav nav { margin-left: auto; }
+.nav ul { display: flex; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.nav ul a { position: relative; display: block; padding: 8px 12px; color: var(--text-2); text-decoration: none; font-size: 14.5px; }
+.nav ul a::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 4px; height: 1px; background: var(--ink); transform: scaleX(0); transform-origin: right; transition: transform .35s var(--ease); }
+.nav ul a:hover { color: var(--ink); }
+.nav ul a:hover::after { transform: scaleX(1); transform-origin: left; }
+.nav-icons { display: flex; gap: 2px; }
+.icon-btn { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--text-2); }
+.icon-btn:hover { color: var(--ink); background: var(--paper-2); }
+.icon-btn svg { width: 18px; height: 18px; }
+
+.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 26px; border-radius: 999px;
+  font: 600 15.5px/1 var(--sans); text-decoration: none; cursor: pointer; border: 0; overflow: hidden; isolation: isolate; transition: color .35s var(--ease); }
+.btn svg { width: 18px; height: 18px; flex: none; }
+.btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; transform: translateY(101%); transition: transform .45s var(--ease); }
+.btn:hover::before { transform: none; }
+.btn.primary { background: var(--ink); color: var(--paper); }
+.btn.primary::before { background: var(--accent); }
+.btn.primary:hover { color: var(--ink); }
+.btn.quiet { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); }
+.btn.quiet::before { background: var(--ink); }
+.btn.quiet:hover { color: var(--paper); }
+.ink .btn.primary { background: var(--accent); color: var(--ink); }
+.ink .btn.primary::before { background: var(--on-ink); }
+.ink .btn.quiet { color: var(--on-ink); box-shadow: inset 0 0 0 1px var(--line-ink); }
+.ink .btn.quiet::before { background: var(--on-ink); }
+.ink .btn.quiet:hover { color: var(--ink); }
+.btn.sm { min-height: 40px; padding: 0 18px; font-size: 14px; }
+.btn > span, .btn > svg { pointer-events: none; }
+
+/* --------------------------------------------------------------- hero */
+.hero { position: relative; padding: 128px 0 0; }
+.hero-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.hero-top a { text-decoration: none; }
+.hero-top a b { color: var(--accent-deep); font-weight: 600; }
+.live { display: inline-flex; align-items: center; gap: 8px; }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 rgba(255, 90, 20, .5); animation: ping 2.2s infinite; }
+@keyframes ping { 70% { box-shadow: 0 0 0 9px rgba(255, 90, 20, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 90, 20, 0); } }
+h1 { font: 600 clamp(56px, 11.4vw, 176px)/.86 var(--sans); letter-spacing: -.055em; margin: 34px 0 0; }
+h1 .serif { font-size: 1.08em; letter-spacing: -.035em; color: var(--accent); }
+h1 .l2 { display: block; padding-left: clamp(0px, 9vw, 150px); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: clamp(32px, 6vw, 90px); align-items: start; margin-top: clamp(40px, 6vw, 72px); }
+.lead { font-size: clamp(18px, 1.6vw, 21px); line-height: 1.5; color: var(--text-2); max-width: 30em; margin: 0 0 32px; }
+.lead strong { color: var(--ink); font-weight: 600; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.meta { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 40px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.meta li { padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--text-2); display: flex; gap: 10px; align-items: baseline; }
+.meta li:nth-child(odd) { padding-right: 16px; }
+.meta li span { font: 500 11px/1 var(--mono); color: var(--text-3); }
+
+/* the live console: a run, as Skyhand writes it */
+.console { position: relative; border-radius: 22px; background: var(--ink); color: var(--on-ink); overflow: hidden;
+  box-shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 50px 90px -40px rgba(40, 24, 8, .55), 0 18px 30px -18px rgba(40, 24, 8, .35); }
+.console-top { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line-ink); }
+.pill { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 7px 14px 7px 7px; border-radius: 999px; background: #0b0a08; border: 1px solid var(--line-ink); }
+.pill img { width: 26px; height: 26px; flex: none; }
+.wave { display: flex; align-items: center; gap: 3px; height: 22px; flex: none; }
+.wave i { width: 3px; height: 30%; border-radius: 2px; background: var(--accent); transition: height .12s; }
+.heard { flex: 1; min-width: 0; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.heard .caret { display: inline-block; width: 2px; height: 1.05em; vertical-align: -2px; margin-left: 2px; background: var(--accent); animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.console-body { padding: 16px 0 8px; min-height: 312px; font: 13.5px/1.8 var(--mono); }
+.row { display: grid; grid-template-columns: 64px 1fr; gap: 6px; padding: 0 18px; opacity: 0; transform: translateY(6px); filter: blur(3px); transition: opacity .35s var(--ease), transform .35s var(--ease), filter .35s var(--ease); }
+.row.in { opacity: 1; transform: none; filter: none; }
+.row .t { color: #6f685c; text-align: right; padding-right: 10px; }
+.row .c { white-space: pre-wrap; word-break: break-word; }
+.row .k { color: var(--accent); }
+.row .s { color: #f1cf9e; }
+.row .n { color: #7e776b; }
+.row.el .c { color: var(--on-ink-2); }
+.row.el .tag { display: inline-block; min-width: 3.2em; color: #9cb8ff; }
+.console-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--line-ink); font-size: 13px; color: var(--on-ink-2); }
+.check { display: inline-flex; align-items: center; gap: 8px; transition: color .3s; }
+.check svg { width: 16px; height: 16px; }
+.check.ok { color: #6be39a; }
+.dots { display: flex; gap: 6px; }
+.dots button { width: 22px; height: 4px; padding: 0; border-radius: 4px; border: 0; background: var(--line-ink); cursor: pointer; position: relative; overflow: hidden; }
+.dots button[aria-current="true"] { background: rgba(255, 90, 20, .35); }
+.dots button[aria-current="true"]::after { content: ""; position: absolute; inset: 0; background: var(--accent); transform-origin: left; animation: fillbar var(--d, 6s) linear forwards; }
+@keyframes fillbar { from { transform: scaleX(0); } }
+.dots button::before { content: ""; position: absolute; inset: -12px -2px; }
+.console-note { margin: 12px 4px 0; font-size: 12.5px; color: var(--text-3); text-align: right; }
+
+/* proof: numbers set like a ledger */
+.proof { display: grid; grid-template-columns: repeat(4, 1fr); margin: clamp(56px, 8vw, 104px) 0 0; border-top: 1px solid var(--ink); }
+.proof div { padding: 22px 22px 0 0; }
+.proof div + div { padding-left: 22px; border-left: 1px solid var(--line); }
+.proof b { display: block; font: 400 clamp(46px, 5.4vw, 76px)/1 var(--serif); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.proof b span { color: var(--accent); }
+.proof b .num { color: inherit; }
+.proof p { margin: 10px 0 0; font-size: 14px; color: var(--text-2); max-width: 15em; }
+
+/* things you can say: two rows drifting apart */
+.say { margin: clamp(64px, 9vw, 120px) 0 0; overflow: hidden; border-block: 1px solid var(--line); padding: 18px 0; }
+.say-track { display: flex; width: max-content; animation: drift 70s linear infinite; }
+.say-track.rev { animation-direction: reverse; animation-duration: 85s; margin-top: 6px; }
+.say:hover .say-track { animation-play-state: paused; }
+.say span { flex: none; padding: 0 28px; font: 400 clamp(26px, 3vw, 42px)/1.3 var(--serif); font-style: italic; color: var(--text-2); white-space: nowrap; transition: color .25s; }
+.say span:hover { color: var(--ink); }
+.say span::after { content: "✳"; font-style: normal; font-size: .5em; color: var(--accent); margin-left: 56px; vertical-align: .3em; }
+.say-track.rev span { color: var(--text-3); }
+@keyframes drift { to { transform: translateX(-50%); } }
+
+/* ---------------------------------------------------------- sections */
+section { position: relative; padding: clamp(96px, 13vw, 168px) 0 0; }
+.ink { background: var(--ink); color: var(--on-ink); }
+section.ink { padding-bottom: clamp(96px, 13vw, 168px); margin-top: clamp(96px, 13vw, 168px); }
+.head { display: grid; grid-template-columns: minmax(160px, .32fr) 1fr; gap: 24px clamp(24px, 5vw, 64px); margin-bottom: clamp(48px, 6vw, 80px); align-items: start; }
+.head .label { padding-top: 14px; border-top: 1px solid currentColor; }
+.ink .head .label { border-color: var(--line-ink); }
+h2 { font: 600 clamp(40px, 6vw, 92px)/.95 var(--sans); letter-spacing: -.048em; margin: 0; max-width: 13em; }
+h2 .serif { color: var(--accent); font-size: 1.07em; letter-spacing: -.02em; }
+.sub { color: var(--text-2); font-size: clamp(17px, 1.4vw, 19px); line-height: 1.55; max-width: 36em; margin: 22px 0 0; }
+.ink .sub { color: var(--on-ink-2); }
+
+/* demo */
+.demo-frame { border-radius: 26px; overflow: hidden; background: #000; box-shadow: 0 60px 120px -50px rgba(0, 0, 0, .9); border: 1px solid var(--line-ink); will-change: transform; }
+.demo-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: var(--ink-2); border-bottom: 1px solid var(--line-ink); }
+.demo-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--ink-3); }
+.demo-bar span { margin-left: 10px; font: 12.5px/1 var(--mono); color: var(--on-ink-2); }
+.demo-frame img { width: 100%; height: auto; }
+.caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 18px 4px 0; font-size: 14px; color: var(--on-ink-2); }
+.caption a { color: var(--on-ink); }
+
+/* the loop: one page, four stages, driven by scroll */
+.story { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(32px, 5vw, 80px); align-items: center; min-height: 100vh; padding-block: 90px 40px; }
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+.steps li { position: relative; padding: 20px 0 20px 64px; border-top: 1px solid var(--line); opacity: .32; transition: opacity .45s var(--ease); }
+.steps li:last-child { border-bottom: 1px solid var(--line); }
+.steps li.on { opacity: 1; }
+.steps li::before { counter-increment: s; content: "0" counter(s); position: absolute; left: 0; top: 24px; font: 500 12.5px/1 var(--mono); color: var(--text-3); }
+.steps li::after { content: ""; position: absolute; left: 0; top: -1px; height: 2px; width: 0; background: var(--accent); transition: width .6s var(--ease); }
+.steps li.on::after { width: 100%; }
+.steps h3 { font: 600 clamp(26px, 2.6vw, 36px)/1.05 var(--sans); letter-spacing: -.035em; margin: 0 0 8px; }
+.steps p { margin: 0; color: var(--text-2); font-size: 15.5px; max-width: 28em; }
+
+.mock { position: relative; border-radius: 20px; background: var(--card); color: #1d1a15; overflow: hidden; font-size: 14px;
+  box-shadow: 0 0 0 1px var(--line), 0 60px 100px -50px rgba(60, 36, 10, .45), 0 20px 30px -20px rgba(60, 36, 10, .25); }
+.mock-bar { display: flex; align-items: center; gap: 8px; padding: 11px 14px; background: var(--paper-2); border-bottom: 1px solid var(--line); }
+.mock-bar i { width: 10px; height: 10px; border-radius: 50%; background: #cfc6b5; }
+.mock-bar span { flex: 0 1 52%; margin-left: 8px; padding: 5px 12px; border-radius: 8px; background: var(--card); font: 12px/1 var(--mono); color: var(--text-2); }
+.mock-page { position: relative; padding: 24px 24px 100px; min-height: 400px; }
+.mock h4 { margin: 0 0 16px; font: 400 30px/1.1 var(--serif); font-style: italic; }
+.m-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.m-field { position: relative; padding: 9px 12px; border: 1px solid #d8cfbf; border-radius: 10px; background: #fff; }
+.m-field small { display: block; font-size: 11px; color: #8a8171; }
+.m-field b { font-weight: 600; transition: color .3s; }
+.m-field b.empty { color: #b9b0a0; font-weight: 500; }
+.m-btn { position: relative; display: inline-block; padding: 10px 18px; border-radius: 10px; background: #1d1a15; color: #fff; font-weight: 600; }
+.cal { position: relative; margin: 12px 0 0; padding: 12px; border: 1px solid #d8cfbf; border-radius: 12px; background: #fff; width: 70%; }
+.cal small { display: block; font-weight: 600; margin-bottom: 8px; }
+.cal-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-days span { position: relative; padding: 5px 0; text-align: center; border-radius: 7px; font-size: 12.5px; font-variant-numeric: tabular-nums; transition: background .3s, color .3s; }
+.banner { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #1d1a15; color: #ebe5d9; font-size: 13px; transition: opacity .4s var(--ease), transform .4s var(--ease); }
+.banner p { flex: 1; margin: 0; }
+.banner em { position: relative; font-style: normal; padding: 6px 10px; border-radius: 8px; background: #3b352c; }
+.under { position: absolute; right: 24px; bottom: 30px; }
+.under .tag, [data-reject] .tag { left: auto; right: 0; }
+.tag { position: absolute; z-index: 3; left: 0; top: -11px; padding: 2px 7px; border-radius: 6px; background: var(--accent); color: var(--ink); font: 500 10.5px/1.4 var(--mono); white-space: nowrap;
+  opacity: 0; transform: translateY(4px) scale(.94); transition: opacity .3s var(--ease), transform .3s var(--ease); pointer-events: none; }
+.tag.off { background: #3b352c; color: #ebe5d9; text-decoration: line-through; }
+[data-ring] { transition: outline-color .3s; outline: 1.5px solid transparent; outline-offset: 2px; }
+.s1 .tag { opacity: 1; transform: none; }
+.s1 [data-ring] { outline-color: rgba(255, 90, 20, .85); }
+.s1 [data-ring="off"] { outline-color: rgba(59, 53, 44, .55); outline-style: dashed; }
+.s1 .m-field:nth-child(2) .tag { transition-delay: .05s; }
+.s4 .banner { opacity: 0; transform: translateY(14px); }
+.s6 [data-day] { background: var(--accent); color: var(--ink); font-weight: 700; }
+.clock { position: absolute; z-index: 4; top: 8px; right: 12px; padding: 6px 10px; border-radius: 8px; background: var(--ink); color: var(--on-ink); font: 500 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.clock b { color: var(--accent); font-weight: 500; }
+.cursor { position: absolute; z-index: 5; left: 70%; top: 85%; width: 22px; height: 22px; transition: left .8s var(--ease), top .8s var(--ease), opacity .3s; opacity: 0; pointer-events: none; filter: drop-shadow(0 3px 6px rgba(0,0,0,.3)); }
+.s3 .cursor { opacity: 1; }
+.stamp { position: absolute; z-index: 6; right: 22px; top: 232px; padding: 10px 14px; border: 2px solid var(--ok); border-radius: 10px; color: var(--ok); font: 600 12px/1.35 var(--mono); text-transform: uppercase; letter-spacing: .06em; background: rgba(255,255,255,.92);
+  transform: rotate(-6deg) scale(1.4); opacity: 0; transition: transform .45s cubic-bezier(.3, 1.6, .5, 1), opacity .25s; }
+.stamp small { display: block; font-weight: 500; text-transform: none; letter-spacing: 0; color: #3d6b4f; }
+.s7 .stamp { opacity: 1; transform: rotate(-6deg) scale(1); }
+.cmds { margin-top: 14px; padding: 14px 18px; border-radius: 14px; background: var(--ink); color: var(--on-ink); font: 13px/1.9 var(--mono); min-height: 118px; }
+.cmds div { opacity: .18; transition: opacity .35s var(--ease), color .35s; }
+.cmds div.on { opacity: 1; }
+.cmds .k { color: var(--accent); }
+.cmds .s { color: #f1cf9e; }
+.cmds .g { color: #6be39a; }
+.cmds .n { color: #7e776b; }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); margin: clamp(40px, 6vw, 72px) 0 0; border-top: 1px solid var(--ink); }
+.stats div { padding: 22px 22px 0 0; }
+.stats div + div { padding-left: 22px; border-left: 1px solid var(--line); }
+.stats b { display: block; font: 400 clamp(36px, 3.8vw, 54px)/1 var(--serif); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stats b span { color: inherit; }
+.stats p { margin: 10px 0 0; font-size: 14px; color: var(--text-2); }
+.stats-note { margin: 16px 0 0; font-size: 12.5px; color: var(--text-3); }
+.loop-foot { margin: 10px 0 0; color: var(--text-3); font-size: 13.5px; }
+
+/* features: an index, not a grid of cards */
+.index { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.index li { position: relative; display: grid; grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 24px; align-items: center; padding: 30px 0; border-bottom: 1px solid var(--line); isolation: isolate; }
+.index li::before { content: ""; position: absolute; inset: 0 calc(-1 * clamp(20px, 4vw, 48px)); z-index: -1; background: var(--ink); clip-path: inset(50% 0 50% 0); transition: clip-path .5s var(--ease); }
+.index .n { font: 500 13px/1 var(--mono); color: var(--text-3); transition: color .4s; }
+.index h3 { font: 600 clamp(24px, 2.6vw, 38px)/1.05 var(--sans); letter-spacing: -.035em; margin: 0; transition: color .4s, transform .5s var(--ease); }
+.index p { margin: 0; color: var(--text-2); font-size: 15.5px; transition: color .4s; }
+.index svg { width: 26px; height: 26px; color: var(--accent); justify-self: end; transform: translateX(-8px) rotate(-20deg); opacity: 0; transition: transform .5s var(--ease), opacity .4s; }
+@media (hover: hover) {
+  .index li:hover::before { clip-path: inset(0 0 0 0); }
+  .index li:hover h3 { color: var(--on-ink); transform: translateX(10px); }
+  .index li:hover p { color: var(--on-ink-2); }
+  .index li:hover .n { color: var(--accent); }
+  .index li:hover svg { transform: none; opacity: 1; }
+}
+
+/* speed */
+.speed { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(32px, 6vw, 96px); align-items: start; }
+.bars { display: grid; gap: 30px; margin: 0; padding: 0; list-style: none; }
+.bar-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-size: 15px; margin-bottom: 12px; }
+.bar-head span:last-child { font: 400 34px/1 var(--serif); color: var(--on-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.track { position: relative; height: 3px; background: var(--line-ink); }
+.fill { position: absolute; top: -1px; bottom: -1px; background: var(--accent); transform-origin: left; }
+.fill.range { background: repeating-linear-gradient(90deg, var(--accent) 0 8px, transparent 8px 12px); }
+.bar-note { font-size: 13px; color: var(--on-ink-2); margin-top: 8px; }
+.scale { display: flex; justify-content: space-between; font: 12px/1 var(--mono); color: var(--on-ink-2); padding-top: 6px; border-top: 1px dashed var(--line-ink); }
+details.method { margin-top: 30px; border-top: 1px solid var(--line-ink); padding-top: 18px; }
+details.method summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+details.method ul { color: var(--on-ink-2); font-size: 14.5px; padding-left: 18px; margin: 12px 0 0; }
+details.method li + li { margin-top: 6px; }
+
+/* models */
+.models { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.models li { display: grid; grid-template-columns: 110px minmax(0, 1fr) minmax(0, .8fr); gap: 24px; align-items: baseline; padding: 22px 0; border-bottom: 1px solid var(--line); }
+.models small { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.models b { font: 400 clamp(30px, 3.6vw, 52px)/1.05 var(--serif); letter-spacing: -.015em; transition: color .3s, padding .5s var(--ease); }
+.models li.hi b::after { content: " ●"; font-size: .3em; vertical-align: .9em; color: var(--accent); }
+.models p { margin: 0; color: var(--text-2); font-size: 15px; }
+@media (hover: hover) { .models li:hover b { color: var(--accent-deep); padding-left: 12px; } }
+
+/* privacy */
+.privacy { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: clamp(32px, 6vw, 96px); align-items: start; }
+.rules { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line-ink); }
+.rules li { display: grid; grid-template-columns: 34px 1fr; gap: 14px; padding: 22px 0; border-bottom: 1px solid var(--line-ink); color: var(--on-ink-2); font-size: 16px; }
+.rules li svg { width: 22px; height: 22px; color: var(--accent); margin-top: 2px; }
+.rules b { color: var(--on-ink); font-weight: 600; }
+.privacy .sticky { position: sticky; top: 110px; }
+
+/* get it */
+.get { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 0; border-top: 1px solid var(--ink); }
+.plat { display: flex; flex-direction: column; padding: 32px 30px 34px 0; }
+.plat + .plat { padding-left: 30px; border-left: 1px solid var(--line); }
+.plat svg.logo { width: 28px; height: 28px; }
+.plat h3 { font: 600 28px/1.1 var(--sans); letter-spacing: -.035em; margin: 20px 0 10px; }
+.plat p { margin: 0 0 20px; color: var(--text-2); font-size: 15px; }
+.plat ol { margin: 0 0 26px; padding-left: 20px; color: var(--text-2); font-size: 15px; }
+.plat ol li + li { margin-top: 8px; }
+.plat ol b { color: var(--ink); font-weight: 600; }
+.plat .spacer { flex: 1; }
+.plat .fine { font-size: 13px; color: var(--text-3); margin: 16px 0 0; }
+.soon { display: inline-block; font: 500 11.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 7px 10px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); align-self: flex-start; }
+.update { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; margin-top: 8px; padding: 22px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 15px; }
+.update svg { width: 22px; height: 22px; color: var(--ok); }
+.update b { color: var(--ink); }
+
+/* faq */
+.faq { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(32px, 6vw, 96px); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq details:first-child { border-top: 1px solid var(--ink); }
+.faq summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 22px 0; cursor: pointer; font: 600 17px/1.4 var(--sans); letter-spacing: -.01em; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary i { position: relative; flex: none; width: 14px; height: 14px; }
+.faq summary i::before, .faq summary i::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1.5px; margin-top: -.75px; background: currentColor; transition: transform .4s var(--ease); }
+.faq summary i::after { transform: rotate(90deg); }
+.faq details[open] summary i::after { transform: rotate(0); }
+.faq .ans { overflow: hidden; }
+.faq .ans p { margin: 0 0 22px; color: var(--text-2); font-size: 15.5px; max-width: 42em; }
+
+/* closing */
+.closing { padding: clamp(110px, 16vw, 220px) 0 clamp(60px, 8vw, 100px); text-align: center; overflow: hidden; }
+.closing h2 { margin: 0 auto; max-width: none; font-size: clamp(56px, 12vw, 190px); line-height: .86; letter-spacing: -.06em; }
+.closing h2 span { display: block; }
+.closing .sub { margin: 30px auto 36px; }
+.closing .cta { justify-content: center; }
+
+footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; padding-top: 28px; border-top: 1px solid var(--line); }
+.foot nav { display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.foot a { text-decoration: none; color: var(--text-2); }
+.foot a:hover { color: var(--ink); }
+.x-link { display: inline-flex; align-items: center; gap: 8px; }
+.x-link svg { width: 14px; height: 14px; }
+
+@media (max-width: 1080px) {
+  .hero-grid, .speed, .privacy, .faq, .story { grid-template-columns: minmax(0, 1fr); }
+  .story { min-height: 0; padding-block: 0; }
+  .privacy .sticky { position: static; }
+  .index li { grid-template-columns: 50px minmax(0, 1fr); gap: 8px 16px; }
+  .index li p { grid-column: 2; }
+  .index svg { display: none; }
+  .get { grid-template-columns: 1fr 1fr; }
+  .plat.main { grid-column: 1 / -1; padding-right: 0; border-bottom: 1px solid var(--line); }
+  .plat.main + .plat { border-left: 0; padding-left: 0; }
+  .nav ul { display: none; }
+  .nav-icons { margin-left: auto; }
+  .stats, .proof { grid-template-columns: 1fr 1fr; }
+  .stats div:nth-child(3), .proof div:nth-child(3) { border-left: 0; padding-left: 0; }
+  .stats div:nth-child(n+3), .proof div:nth-child(n+3) { border-top: 1px solid var(--line); margin-top: 22px; }
+  .steps li { opacity: 1; }
+}
+@media (max-width: 720px) {
+  .hero { padding-top: 100px; }
+  h1 .l2 { padding-left: 0; }
+  .head { grid-template-columns: 1fr; }
+  .meta { grid-template-columns: 1fr; }
+  .get { grid-template-columns: 1fr; }
+  .plat + .plat { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
+  .models li { grid-template-columns: 1fr; gap: 6px; }
+  .nav .btn.sm span { display: none; }
+  .console-body { min-height: 340px; font-size: 12.5px; }
+  .row { grid-template-columns: 50px 1fr; padding: 0 12px; }
+  .cta .btn { flex: 1 1 100%; }
+  .nav .wrap { gap: 12px; }
+  .cal { width: 100%; }
+  .mock-page { min-height: 420px; }
+  .stats b { font-size: 32px; }
+  .hero-top .label:last-child { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; animation: none !important; }
+  .row { opacity: 1; transform: none; filter: none; }
+  .say-track { flex-wrap: wrap; width: auto; }
+}
+@media (forced-colors: active) { .btn, .console, .mock { border: 1px solid CanvasText; } }
+</style>
 </head>
 <body>
-  <a class="sh-sr-only" href="#top">Skip to content</a>
+<a class="skip" href="#main">Skip to content</a>
 
-  <!-- ================= Header ================= -->
-  <header class="sh-header" data-menu="closed">
-    <div class="sh-nav">
-      <a class="sh-brand" href="#top" aria-label="Skyhand, home">
-        <img src="assets/skyhand/icon.png" alt="" width="30" height="30" />
-        <span>Skyhand</span>
-      </a>
-      <nav aria-label="Primary">
-        <ul class="sh-links">
-          <li><a href="#how">How it works</a></li>
-          <li><a href="#sees">What it sees</a></li>
-          <li><a href="#speed">Speed</a></li>
-          <li><a href="#privacy">Privacy</a></li>
-          <li><a href="#faq">FAQ</a></li>
-        </ul>
-      </nav>
-      <a class="sh-btn sh-btn-ink sh-btn-sm sh-nav-cta" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
-        Download
-      </a>
-      <button class="sh-burger" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      </button>
-    </div>
-    <nav id="mobile-menu" class="sh-mobile" aria-label="Mobile">
-      <a href="#how">How it works</a>
-      <a href="#sees">What it sees</a>
-      <a href="#speed">Speed</a>
-      <a href="#privacy">Privacy</a>
-      <a href="#faq">FAQ</a>
-      <a href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">Download for Windows</a>
-    </nav>
-  </header>
-
-  <main id="top">
-    <!-- ================= Hero ================= -->
-    <section id="hero" class="sh-hero" aria-labelledby="hero-title">
-      <div class="sh-hero-inner">
-        <p class="sh-release" data-intro style="--intro-delay: 520ms"><span class="sh-release-dot" aria-hidden="true"></span><b>0.3</b> Reads the screen by name · updates itself</p>
-        <img class="sh-hero-icon" data-intro src="assets/skyhand/icon.png" alt="" width="84" height="84" />
-        <h1 id="hero-title" class="sh-display" data-intro style="--intro-delay: 620ms"><span class="sh-line"><span>Say it.</span></span><span class="sh-line"><span><span class="sh-grad">Skyhand</span> does it.</span></span></h1>
-        <p class="sh-lead" data-intro style="--intro-delay: 800ms">Say <strong>“Hey Sky”</strong> and what you want. Skyhand reads your screen, clicks and types like a person, checks its own work, and tells you when it’s <strong>really</strong> done, while you get on with yours.</p>
-        <div class="sh-cta-row" data-intro style="--intro-delay: 920ms">
-          <a class="sh-btn sh-btn-ember" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
-            Download for Windows
-          </a>
-          <a class="sh-btn sh-btn-quiet" href="#demo">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
-            Watch it work
-          </a>
-        </div>
-        <ul class="sh-perks" data-intro style="--intro-delay: 1020ms">
-          <li>Free and open source</li>
-          <li>Windows 10 and 11</li>
-          <li>No admin prompt</li>
-          <li>Use your Claude or ChatGPT plan</li>
-        </ul>
-      </div>
-
-      <div id="demo" class="sh-wallpaper" data-intro style="--intro-delay: 1120ms">
-        <div class="sh-stage">
-          <div class="sh-demo-pill"><span class="sh-listen" aria-hidden="true"></span><span>Hey Sky, how many folders are on my desktop?</span></div>
-          <div class="sh-frame">
-            <img data-demo-gif src="media/demo.gif" width="960" height="508" alt="Skyhand hears Hey Sky, works out 15% of 2,340 in Calculator, then books two window seats on a flight, in real time" />
-          </div>
-        </div>
-      </div>
-      <div class="sh-demo-meta" data-intro style="--intro-delay: 1220ms">
-        <span class="sh-demo-tag">skyhand · windows 11</span>
-        <span>Calculator: 15% of 2,340. Then a flight for two, window seats. Checked by the page itself: both right. <a href="media/demo.mp4">Watch with sound →</a></span>
-      </div>
-
-      <ul class="sh-stats">
-        <li data-reveal style="--d: 0ms"><span class="sh-stat-num"><span data-count="6">6</span> <em>s</em></span><span class="sh-stat-label">a typed Calculator task, start to answer</span></li>
-        <li data-reveal style="--d: 70ms"><span class="sh-stat-num"><span data-count="4">4</span>/4</span><span class="sh-stat-label">spoken flight bookings exactly right</span></li>
-        <li data-reveal style="--d: 140ms"><span class="sh-stat-num">0</span><span class="sh-stat-label">telemetry. Timing logs stay on your computer</span></li>
-        <li data-reveal style="--d: 210ms"><span class="sh-stat-num">MIT</span><span class="sh-stat-label">open source, built in the open</span></li>
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Skyhand, back to top"><img src="media/icon-clear.png" alt="" width="28" height="28">Skyhand</a>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="#demo">Demo</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#speed">Speed</a></li>
+        <li><a href="#privacy">Privacy</a></li>
+        <li><a href="#faq">FAQ</a></li>
       </ul>
+    </nav>
+    <div class="nav-icons">
+      <a class="icon-btn" href="https://x.com/naolgr" aria-label="Skyhand’s maker on X: @naolgr" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg></a>
+      <a class="icon-btn" href="https://github.com/pumpscoutx/skyhand" aria-label="Source code on GitHub" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.58 9.58 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg></a>
+    </div>
+    <a class="btn primary sm mag" href="#get"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3v11.17l3.59-3.58L17 12l-6 6-6-6 1.41-1.41L11 14.17V3h1ZM5 19h14v2H5z"/></svg><span>Download</span></a>
+  </div>
+</header>
 
-      <div class="sh-ticker" aria-hidden="true">
-        <div class="sh-ticker-track">
-          <span class="sh-chip">Find a nonstop flight to Paris for March 12</span>
-          <span class="sh-chip">How many folders are on my desktop?</span>
-          <span class="sh-chip">Reply to Dana that Friday works</span>
-          <span class="sh-chip">Work out 15% of 2,340</span>
-          <span class="sh-chip">Open YouTube and play lo-fi beats</span>
-          <span class="sh-chip">Set the return date to March 14</span>
-          <span class="sh-chip">Book a table for 4 on Friday at 7:30</span>
-          <span class="sh-chip">Close every pop-up and accept nothing</span>
-          <span class="sh-chip">Rename these photos by date</span>
-          <span class="sh-chip">What’s the cheapest hotel near the Eiffel Tower?</span>
-          <span class="sh-chip">Mute the meeting and turn my camera off</span>
-          <span class="sh-chip">Start a new game in the puzzle app</span>
-          <span class="sh-chip">Find a nonstop flight to Paris for March 12</span>
-          <span class="sh-chip">How many folders are on my desktop?</span>
-          <span class="sh-chip">Reply to Dana that Friday works</span>
-          <span class="sh-chip">Work out 15% of 2,340</span>
-          <span class="sh-chip">Open YouTube and play lo-fi beats</span>
-          <span class="sh-chip">Set the return date to March 14</span>
-          <span class="sh-chip">Book a table for 4 on Friday at 7:30</span>
-          <span class="sh-chip">Close every pop-up and accept nothing</span>
-          <span class="sh-chip">Rename these photos by date</span>
-          <span class="sh-chip">What’s the cheapest hotel near the Eiffel Tower?</span>
-          <span class="sh-chip">Mute the meeting and turn my camera off</span>
-          <span class="sh-chip">Start a new game in the puzzle app</span>
-        </div>
+<main id="main">
+  <div class="hero" id="top">
+    <div class="wrap">
+      <div class="hero-top">
+        <a class="label live" href="#how"><span>Skyhand <b>0.3</b> · reads the screen by name · updates itself</span></a>
+        <span class="label">Voice agent for Windows</span>
       </div>
-    </section>
+      <h1 data-split="hero"><span class="l1">Say it.</span> <span class="l2"><span class="serif">Sky</span> does it.</span></h1>
 
-    <!-- ================= About — pinned scroll scene ================= -->
-    <section id="about" class="sh-about" aria-labelledby="about-statement">
-      <div class="sh-about-scene">
-        <div class="sh-about-bg" aria-hidden="true"></div>
-
-        <div class="sh-about-cards" aria-hidden="true">
-          <div class="sh-acard sh-acard-prompt" data-card="prompt" style="--w:310px">
-            <span class="sh-acard-listen"><span class="sh-listen"></span>Listening</span>
-            <p>“How many folders are on my desktop?”</p>
-            <span class="sh-acard-note">say it, don’t click it</span>
+      <div class="hero-grid">
+        <div data-fade>
+          <p class="lead">Say <strong>“Hey Sky”</strong> and what you want. Skyhand reads your screen, clicks and types like a person,
+            checks its own work, and tells you when it’s <strong>really</strong> done, while you get on with yours.</p>
+          <div class="cta">
+            <a class="btn primary mag" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+              <span>Download for Windows</span></a>
+            <a class="btn quiet" href="#demo">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5.14v13.72a1 1 0 0 0 1.52.85l11-6.86a1 1 0 0 0 0-1.7l-11-6.86A1 1 0 0 0 8 5.14Z"/></svg>
+              <span>Watch it work</span></a>
           </div>
-
-          <div class="sh-acard" data-card="release" style="--w:232px">
-            <div class="sh-acard-head"><span class="sh-tag sh-tag-ember">New in 0.3</span><span>v0.3.4</span></div>
-            <b class="sh-acard-title">Reads the screen by name.</b>
-            <span class="sh-acard-note">Updates itself, verified before it runs.</span>
-          </div>
-
-          <div class="sh-acard" data-card="update" style="--w:220px">
-            <div class="sh-acard-head"><span>Update</span><b class="sh-ok">verified</b></div>
-            <code class="sh-hash">SHA-256 · 9f2c…a41d</code>
-            <span class="sh-acard-note">Installs at the next start, never mid-task.</span>
-          </div>
-
-          <div class="sh-acard" data-card="plan" style="--w:232px">
-            <span class="sh-acard-kicker">Bring your own model</span>
-            <div class="sh-plan">
-              <span class="sh-plan-logo">C</span>
-              <span class="sh-plan-copy"><b>Claude Pro or Max</b><span>Connected in one click</span></span>
-              <b class="sh-ok">✓</b>
-            </div>
-          </div>
-
-          <div class="sh-acard sh-acard-dark" data-card="privacy" style="--w:238px">
-            <span class="sh-acard-kicker">Privacy</span>
-            <b class="sh-acard-big">0 telemetry</b>
-            <span class="sh-acard-note">Timing logs stay on your computer.</span>
-          </div>
-
-          <div class="sh-acard" data-card="call" style="--w:244px">
-            <div class="sh-acard-head"><span>Incoming call</span><span class="sh-muted">Dana</span></div>
-            <div class="sh-acard-row"><span>Skyhand</span><b class="sh-muted">ignored</b></div>
-            <span class="sh-acard-note">You weren’t talking to it.</span>
-          </div>
-
-          <div class="sh-acard" data-card="check" style="--w:236px">
-            <div class="sh-acard-head"><span>Check</span><span class="sh-tag sh-tag-green">Confirmed</span></div>
-            <code class="sh-check-code">done “15% of 2,340 is 351”</code>
-            <span class="sh-acard-note">“Done” is verified on a fresh screenshot.</span>
-          </div>
-
-          <div class="sh-acard" data-card="calc" style="--w:216px">
-            <div class="sh-acard-head"><span>Calculator</span><span class="sh-dot-ok" aria-hidden="true"></span></div>
-            <div class="sh-calc-mini"><span>2340 × 15%</span><b>351</b></div>
-            <div class="sh-acard-row"><span>checked on screen</span><b class="sh-ok">✓</b></div>
-          </div>
-
-          <div class="sh-acard" data-card="flight" style="--w:246px">
-            <div class="sh-acard-head"><span>flights.example</span><span class="sh-tag">Booked</span></div>
-            <div class="sh-flight"><b>Lisbon → Paris</b><span>Fri 12 Mar · 2 window seats</span></div>
-            <div class="sh-acard-row"><span>Total</span><b>€248</b></div>
-          </div>
-
-          <div class="sh-acard sh-acard-stat" data-card="speed" style="--w:194px">
-            <b>6 s</b>
-            <span>a typed Calculator task, start to answer</span>
-          </div>
-        </div>
-
-        <div class="sh-about-halo" aria-hidden="true"></div>
-        <div class="sh-about-logo" aria-hidden="true"><img src="assets/skyhand/icon.png" alt="" width="240" height="240" /></div>
-
-        <p id="about-statement" class="sh-about-statement">
-          <span class="sh-about-line"><span class="sh-word">Say</span> <span class="sh-word">what</span> <span class="sh-word">you</span> <span class="sh-word">want.</span></span>
-          <span class="sh-about-line"><span class="sh-word">Skyhand</span> <span class="sh-word">sees</span> <span class="sh-word">the</span> <span class="sh-word">screen,</span> <span class="sh-word">acts,</span> <span class="sh-word">and</span> <span class="sh-word">checks</span> <span class="sh-word">its</span> <span class="sh-word">own</span> <span class="sh-word">work.</span></span>
-        </p>
-        <span class="sh-about-cue" aria-hidden="true">Scroll to see it work</span>
-      </div>
-    </section>
-
-    <!-- ================= How it works ================= -->
-    <section id="how" class="sh-section" aria-labelledby="how-title">
-      <div class="sh-wrap sh-center">
-        <p class="sh-eyebrow" data-reveal>How it works</p>
-        <h2 id="how-title" class="sh-h2" data-split>A closed loop, built so every stage starts early.</h2>
-        <p class="sh-section-lead" data-reveal>See, decide, act, check. Each stage begins before the one before it has finished, which is where the speed comes from.</p>
-        <ol class="sh-steps">
-          <li class="sh-step" data-reveal style="--d: 0ms">
-            <span class="sh-step-num">01</span>
-            <h3>See</h3>
-            <p>Only frames that changed are kept. Each turn pairs the screenshot with a numbered list of what’s on screen, by name.</p>
-            <pre class="sh-code"><b>#3</b>  File folder "Projects"
-<b>#4</b>  File folder "Taxes 2026"
-<b>#9</b>  Button      "Save"</pre>
-          </li>
-          <li class="sh-step" data-reveal style="--d: 80ms">
-            <span class="sh-step-num">02</span>
-            <h3>Decide</h3>
-            <p>One model writes plain commands. Quick yes-or-no questions go to a second, faster model.</p>
-            <pre class="sh-code">press <b>#9</b>
-type "2340*15%"
-press enter</pre>
-          </li>
-          <li class="sh-step" data-reveal style="--d: 160ms">
-            <span class="sh-step-num">03</span>
-            <h3>Act</h3>
-            <p>Each line runs the moment it’s complete, after a check: right window in front? allowed? stop pressed?</p>
-            <pre class="sh-code">gate   <b>ok</b>  window
-gate   <b>ok</b>  policy
-input  sent</pre>
-          </li>
-          <li class="sh-step" data-reveal style="--d: 240ms">
-            <span class="sh-step-num">04</span>
-            <h3>Check</h3>
-            <p>“Done” is confirmed on a fresh screenshot by a second model. Not shown on screen means not done.</p>
-            <pre class="sh-code">done "15% of 2,340 is 351"
-verify <b>✓ confirmed</b></pre>
-          </li>
-        </ol>
-        <p class="sh-note" data-reveal>The element list comes from UI Automation on Windows, Accessibility on the Mac, and the page itself in the browser extension.</p>
-      </div>
-    </section>
-
-    <!-- ================= What makes it different (auto-advancing rail) ================= -->
-    <section id="features" class="sh-section" aria-labelledby="features-title">
-      <div class="sh-wrap">
-        <div class="sh-rail-head">
-          <div>
-            <p class="sh-eyebrow" data-reveal>What makes it different</p>
-            <h2 id="features-title" class="sh-h2" data-split>Built to act, not to chat.</h2>
-          </div>
-          <div class="sh-rail-controls">
-            <div class="sh-rail-dots" role="group" aria-label="Feature pages"></div>
-            <button class="sh-rail-toggle" type="button" aria-label="Pause automatic scrolling" aria-pressed="false">
-              <svg class="sh-ico-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
-              <svg class="sh-ico-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="sh-rail" data-rail aria-roledescription="carousel" aria-label="What makes Skyhand different">
-          <div class="sh-rail-viewport" data-rail-viewport>
-            <ul class="sh-rail-track" data-rail-track>
-              <li class="sh-card sh-rail-card">
-                <span class="sh-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>
-                <h3>Reads the screen by name</h3>
-                <p>Asked how many folders are on your desktop, it counts them from the list, not from pixels. In the browser, it reads the page’s words.</p>
-              </li>
-              <li class="sh-card sh-rail-card">
-                <span class="sh-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
-                <h3>Keep talking while it works</h3>
-                <p>Say or type more mid-task: “…and play the first one.” Your words join the running task, and the plan changes at once.</p>
-              </li>
-              <li class="sh-card sh-rail-card">
-                <span class="sh-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l20 20M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v3"/></svg></span>
-                <h3>Knows when you’re not talking to it</h3>
-                <p>A phone call, someone beside you, reading aloud: ignored. The bar is higher still while a task is running.</p>
-              </li>
-              <li class="sh-card sh-rail-card">
-                <span class="sh-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
-                <h3>Acts while the model is still writing</h3>
-                <p>The first click happens while the second command is still being written. No waiting for a whole plan.</p>
-              </li>
-              <li class="sh-card sh-rail-card">
-                <span class="sh-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3.5 10.8 19l2.3-6.7 6.6-2.3L4 3.5z"/></svg></span>
-                <h3>Keys only go where it looked</h3>
-                <p>Every screenshot records which window was in front. If something else jumps in front, the keystroke is refused.</p>
-              </li>
-              <li class="sh-card sh-rail-card">
-                <span class="sh-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/></svg></span>
-                <h3>Updates itself, safely</h3>
-                <p>New versions download in the background, are checked against their published SHA-256, and install at the next start.</p>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ================= New in 0.3 ================= -->
-    <section id="sees" class="sh-section" aria-labelledby="sees-title">
-      <div class="sh-wrap">
-        <div class="sh-sees-panel">
-          <div data-reveal>
-            <p class="sh-eyebrow">New in 0.3</p>
-            <h2 id="sees-title" class="sh-h2" data-split>It sees the page the way it’s built.</h2>
-            <p class="sh-section-lead">Most agents squint at a screenshot. Skyhand asks the page itself: every field, button and calendar day, with its exact spot, what’s on top, and what’s hidden behind a pop-up. So the click lands on the thing you meant.</p>
-            <ul class="sh-mini-stats">
-              <li data-reveal style="--d: 0ms"><span class="sh-mini-num">0–0 ms</span><span class="sh-mini-label">to read a whole web page</span></li>
-              <li data-reveal style="--d: 70ms"><span class="sh-mini-num">0</span><span class="sh-mini-label">missed clicks in 87 on real tasks</span></li>
-              <li data-reveal style="--d: 140ms"><span class="sh-mini-num">0.01–0.25 s</span><span class="sh-mini-label">to read drawn text in apps and games, on your PC</span></li>
-              <li data-reveal style="--d: 210ms"><span class="sh-mini-num">1 step</span><span class="sh-mini-label">to set a date, then checked in the field</span></li>
-            </ul>
-            <p class="sh-caption">Measured on our test runs, Windows 11, Chrome.</p>
-          </div>
-          <div data-reveal style="--d: 120ms">
-            <div class="sh-browser" data-tilt role="img" aria-label="A browser page read by Skyhand: field From Lisbon, field To Paris, Departure Add date, Return Add date, a March 2027 calendar, a covered Search button behind a cookie banner, and the command Hey Sky, depart Friday March 12">
-              <div class="sh-browser-bar">
-                <span class="sh-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="sh-url">flights.example/search</span>
-                <span class="sh-read">page read 0 ms</span>
-              </div>
-              <div class="sh-browser-body">
-                <h4>Where to?</h4>
-                <div class="sh-fields">
-                  <div><span class="sh-field-cap">field · From</span><div class="sh-field"><span>From</span><b>Lisbon</b></div></div>
-                  <div><span class="sh-field-cap">field · To</span><div class="sh-field"><span>To</span><b>Paris</b></div></div>
-                  <div><span class="sh-field-cap">field · Departure</span><div class="sh-field muted"><span>Departure</span><b>Add date</b></div></div>
-                  <div><span class="sh-field-cap">field · Return</span><div class="sh-field muted"><span>Return</span><b>Add date</b></div></div>
-                </div>
-                <div class="sh-cal">
-                  <div class="sh-cal-head"><span>calendar</span><b>March 2027</b></div>
-                  <div class="sh-cal-days"><span>8</span><span>9</span><span>10</span><span>11</span><span class="picked">12</span><span>13</span><span>14</span></div>
-                </div>
-                <div class="sh-search-btn">Search</div>
-                <div class="sh-cookie">
-                  <p>button · Search (covered)</p>
-                  <p>We use cookies to improve your trip.</p>
-                  <b>Accept all</b><span>Reject all</span>
-                </div>
-              </div>
-            </div>
-            <div class="sh-command">
-              <span><span class="sh-listen" aria-hidden="true"></span>Hey Sky, depart Friday March 12</span>
-              <button type="button" data-replay>Replay</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ================= Speed ================= -->
-    <section id="speed" class="sh-section" aria-labelledby="speed-title">
-      <div class="sh-wrap sh-speed-grid">
-        <div data-reveal>
-          <p class="sh-eyebrow">Speed</p>
-          <h2 id="speed-title" class="sh-h2" data-split>Seconds, not minutes.</h2>
-          <p class="sh-section-lead">Measured live on a real Windows desktop, from the request to Skyhand’s last step.</p>
-          <p class="sh-section-lead" style="margin-top:12px">Long, many-step tasks want a stronger model; short ones fly on the fastest.</p>
-        </div>
-        <div data-reveal style="--d: 100ms">
-          <ul class="sh-bars">
-            <li class="sh-bar-row">
-              <div class="sh-bar-top"><span class="sh-bar-label">“What’s 15% of 2,340” in Calculator, typed</span><span class="sh-bar-time">6 s</span></div>
-              <div class="sh-bar-track"><div class="sh-bar-fill" style="--w:10%;--d:0ms"></div></div>
-            </li>
-            <li class="sh-bar-row">
-              <div class="sh-bar-top"><span class="sh-bar-label">Buy the cheapest headphones, express delivery</span><span class="sh-bar-time">7.4 s</span></div>
-              <div class="sh-bar-track"><div class="sh-bar-fill" style="--w:13%;--d:90ms"></div></div>
-            </li>
-            <li class="sh-bar-row">
-              <div class="sh-bar-top"><span class="sh-bar-label">Book a table for 4, Friday 7:30, window seat</span><span class="sh-bar-time">4–19 s</span></div>
-              <div class="sh-bar-track"><div class="sh-bar-fill" style="--w:32%;--d:180ms"></div></div>
-              <div class="sh-bar-note">depends on the network</div>
-            </li>
-            <li class="sh-bar-row">
-              <div class="sh-bar-top"><span class="sh-bar-label">“Hey Sky, work out 15% of 2,340”, spoken</span><span class="sh-bar-time">14 s</span></div>
-              <div class="sh-bar-track"><div class="sh-bar-fill" style="--w:24%;--d:270ms"></div></div>
-              <div class="sh-bar-note">from the first word</div>
-            </li>
-            <li class="sh-bar-row">
-              <div class="sh-bar-top"><span class="sh-bar-label">“Hey Sky, book the cheapest nonstop flight to Lisbon for two, window seats”</span><span class="sh-bar-time">29–54 s</span></div>
-              <div class="sh-bar-track"><div class="sh-bar-fill" style="--w:90%;--d:360ms"></div></div>
-              <div class="sh-bar-note">flight, seats, name and total right in 4 of 4 runs</div>
-            </li>
+          <ul class="meta">
+            <li><span>01</span>Free and open source</li>
+            <li><span>02</span>Windows 10 and 11</li>
+            <li><span>03</span>No admin prompt</li>
+            <li><span>04</span>Use your Claude or ChatGPT plan</li>
           </ul>
-          <div class="sh-axis" aria-hidden="true"><span>0 s</span><span>15</span><span>30</span><span>45</span><span>54 s</span></div>
-          <details class="sh-measure">
+        </div>
+
+        <div data-fade>
+          <div class="console" role="group" aria-roledescription="animation" aria-label="Example runs: what Skyhand hears, and the commands it writes">
+            <div class="console-top">
+              <div class="pill">
+                <img src="media/icon-clear.png" alt="" width="26" height="26">
+                <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                <div class="heard" aria-live="off"><span class="heard-text">Hey Sky, how many folders are on my desktop?</span><span class="caret" aria-hidden="true"></span></div>
+              </div>
+            </div>
+            <div class="console-body" aria-hidden="true"></div>
+            <div class="console-foot">
+              <span class="check"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5 10 17l9-10"/></svg><span class="check-text">Checked against a fresh screenshot</span></span>
+              <div class="dots" role="group" aria-label="Choose an example"></div>
+            </div>
+          </div>
+          <p class="console-note">Illustrative runs in Skyhand’s real command language.</p>
+        </div>
+      </div>
+
+      <div class="proof" aria-label="In numbers" data-rise>
+        <div><b><span data-to="6" class="num">6</span> s</b><p>a typed Calculator task, start to answer</p></div>
+        <div><b>4<span>/</span>4</b><p>spoken flight bookings exactly right</p></div>
+        <div><b>0</b><p>telemetry. Timing logs stay on your computer</p></div>
+        <div><b>MIT</b><p>open source, built in the open</p></div>
+      </div>
+    </div>
+
+    <div class="say" aria-label="Things you can say">
+      <div class="say-track"><span>Find a nonstop flight to Paris for March 12</span><span>How many folders are on my desktop?</span><span>Reply to Dana that Friday works</span><span>Work out 15% of 2,340</span><span>Open YouTube and play lo-fi beats</span><span>Set the return date to March 14</span><span aria-hidden="true">Find a nonstop flight to Paris for March 12</span><span aria-hidden="true">How many folders are on my desktop?</span><span aria-hidden="true">Reply to Dana that Friday works</span><span aria-hidden="true">Work out 15% of 2,340</span><span aria-hidden="true">Open YouTube and play lo-fi beats</span><span aria-hidden="true">Set the return date to March 14</span></div>
+      <div class="say-track rev"><span>Book a table for 4 on Friday at 7:30</span><span>Close every pop-up and accept nothing</span><span>Rename these photos by date</span><span>What’s the cheapest hotel near the Eiffel Tower?</span><span>Mute the meeting and turn my camera off</span><span>Start a new game in the puzzle app</span><span aria-hidden="true">Book a table for 4 on Friday at 7:30</span><span aria-hidden="true">Close every pop-up and accept nothing</span><span aria-hidden="true">Rename these photos by date</span><span aria-hidden="true">What’s the cheapest hotel near the Eiffel Tower?</span><span aria-hidden="true">Mute the meeting and turn my camera off</span><span aria-hidden="true">Start a new game in the puzzle app</span></div>
+    </div>
+  </div>
+
+  <section id="demo" class="ink">
+    <div class="wrap">
+      <div class="head">
+        <p class="label">Demo</p>
+        <div>
+          <h2 data-split>Two real runs, <span class="serif">in real time.</span></h2>
+          <p class="sub" data-fade>Each request is spoken. The pill at the top appears when Skyhand hears “Hey Sky”, then shows what it is doing, then the result.</p>
+        </div>
+      </div>
+      <figure style="margin:0">
+        <div class="demo-frame" data-grow>
+          <div class="demo-bar" aria-hidden="true"><i></i><i></i><i></i><span>skyhand · windows 11</span></div>
+          <img src="media/demo.gif" width="960" height="508" loading="lazy" alt="Skyhand hears Hey Sky, works out 15% of 2,340 in Calculator, then books two window seats on a flight, in real time">
+        </div>
+        <figcaption class="caption"><span>Calculator: 15% of 2,340. Then a flight for two, window seats. Checked by the page itself: both right.</span><a href="media/demo.mp4">Watch with sound →</a></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="how" style="padding-top:clamp(72px,9vw,120px)">
+    <div class="wrap">
+      <div class="head">
+        <p class="label">How it works</p>
+        <div>
+          <h2 data-split>A closed loop, <span class="serif">every stage starts early.</span></h2>
+          <p class="sub" data-fade>See, decide, act, check. Each stage begins before the one before it has finished, which is where the speed comes from. Most agents squint at a screenshot; Skyhand asks the page itself.</p>
+        </div>
+      </div>
+    </div>
+    <div class="pin" id="pin">
+      <div class="wrap story">
+        <ol class="steps">
+          <li data-step="0"><h3>See</h3><p>Each turn pairs the screenshot with a list of what’s on screen, by name: every field, button and calendar day, with its exact spot, what’s on top, and what’s hidden behind a pop-up.</p></li>
+          <li data-step="1"><h3>Decide</h3><p>One model writes plain commands. Quick yes-or-no questions go to a second, faster model.</p></li>
+          <li data-step="2"><h3>Act</h3><p>Each line runs the moment it’s complete, after a check: right window in front? allowed? stop pressed? A button under a banner is skipped until the banner is gone.</p></li>
+          <li data-step="3"><h3>Check</h3><p>“Done” is confirmed on the page or a fresh screenshot. Not shown on screen means not done.</p></li>
+        </ol>
+        <div>
+          <div class="mock" id="mock" role="img" aria-label="A flight search page. Skyhand labels each field and button it reads, skips a button hidden behind a cookie banner, closes the banner, picks Friday the 12th in the calendar and confirms it in the field.">
+            <div class="mock-bar"><i></i><i></i><i></i><span>flights.example/search</span></div>
+            <div class="mock-page">
+              <div class="clock">page read <b data-clock>0</b> ms</div>
+              <h4>Where to?</h4>
+              <div class="m-row">
+                <div class="m-field" data-ring><span class="tag">field · From</span><small>From</small><b>Lisbon</b></div>
+                <div class="m-field" data-ring><span class="tag">field · To</span><small>To</small><b>Paris</b></div>
+              </div>
+              <div class="m-row">
+                <div class="m-field" data-ring data-depf><span class="tag">field · Departure</span><small>Departure</small><b class="empty" data-dep>Add date</b></div>
+                <div class="m-field" data-ring><span class="tag">field · Return</span><small>Return</small><b class="empty">Add date</b></div>
+              </div>
+              <div class="cal" data-ring><span class="tag">calendar · March 2027</span><small>March 2027</small>
+                <div class="cal-days"><span>8</span><span>9</span><span>10</span><span>11</span><span data-day>12</span><span>13</span><span>14</span></div>
+              </div>
+              <span class="m-btn under" data-ring="off" data-search><span class="tag off">button · Search (covered)</span>Search</span>
+              <div class="banner" data-banner><p>We use cookies to improve your trip.</p><em>Accept all</em><em data-ring data-reject><span class="tag">button · Reject all</span>Reject all</em></div>
+              <div class="stamp">✓ Confirmed<small>Departure: Fri, Mar 12</small></div>
+              <svg class="cursor" data-cursor viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5 20 12l-7 1.6L9.4 21z" fill="#ff5a14" stroke="#15120e" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            </div>
+          </div>
+          <div class="cmds" aria-hidden="true">
+            <div data-at="1"><span class="n"># 24 ms · 9 things read · “Search” is covered</span></div>
+            <div data-at="2"><span class="k">click</span> @<span class="s">"Reject all"</span></div>
+            <div data-at="2"><span class="k">pick</span> <span class="s">"12"</span> in @<span class="s">"March 2027"</span></div>
+            <div data-at="7"><span class="k">done</span> <span class="s">"Departure set to Fri, Mar 12"</span>  <span class="g">✓ confirmed</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="wrap">
+      <div class="stats" data-rise>
+        <div><b><span data-to="4">4</span>–<span data-to="50">50</span> ms</b><p>to read a whole web page</p></div>
+        <div><b><span data-to="0">0</span></b><p>missed clicks in 87 on real tasks</p></div>
+        <div><b>0.01–0.25 s</b><p>to read drawn text in apps and games, on your PC</p></div>
+        <div><b>1 step</b><p>to set a date, then checked in the field</p></div>
+      </div>
+      <p class="stats-note">Measured on our test runs, Windows 11, Chrome. The element list comes from UI Automation on Windows, Accessibility on the Mac, and the page itself in the browser extension.</p>
+    </div>
+  </section>
+
+  <section id="new">
+    <div class="wrap">
+      <div class="head">
+        <p class="label">What makes it different</p>
+        <h2 data-split>Built to act, <span class="serif">not to chat.</span></h2>
+      </div>
+      <ol class="index" data-list>
+        <li><span class="n">01</span><h3>Reads the screen by name</h3><p>Asked how many folders are on your desktop, it counts them from the list, not from pixels. In the browser, it reads the page’s words.</p>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/><path d="m20.2 18.2 1.8 1.8"/></svg></li>
+        <li><span class="n">02</span><h3>Keep talking while it works</h3><p>Say or type more mid-task: “…and play the first one.” Your words join the running task, and the plan changes at once.</p>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="12" rx="4"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></li>
+        <li><span class="n">03</span><h3>Knows when you’re not talking to it</h3><p>A phone call, someone beside you, reading aloud: ignored. The bar is higher still while a task is running.</p>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="m16 8 5 5M21 8l-5 5"/></svg></li>
+        <li><span class="n">04</span><h3>Acts while the model is still writing</h3><p>The first click happens while the second command is still being written. No waiting for a whole plan.</p>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg></li>
+        <li><span class="n">05</span><h3>Keys only go where it looked</h3><p>Every screenshot records which window was in front. If something else jumps in front, the keystroke is refused.</p>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m9 10.5 2 2 4-4"/></svg></li>
+        <li><span class="n">06</span><h3>Updates itself, safely</h3><p>New versions download in the background, are checked against their published SHA-256, and install at the next start.</p>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="speed" class="ink">
+    <div class="wrap">
+      <div class="speed">
+        <div>
+          <p class="label">Speed</p>
+          <h2 data-split style="margin-top:22px">Seconds, <span class="serif">not minutes.</span></h2>
+          <p class="sub" data-fade>Measured live on a real Windows desktop, from the request to Skyhand’s last step. Long, many-step tasks want a stronger model; short ones fly on the fastest.</p>
+          <details class="method" data-fade>
             <summary>How these numbers are measured</summary>
             <ul>
               <li>The release check runs Skyhand’s real prompt on small task pages that record what was submitted: a run passes only if the order or booking is exactly right.</li>
@@ -453,203 +596,180 @@ verify <b>✓ confirmed</b></pre>
             </ul>
           </details>
         </div>
-      </div>
-    </section>
-
-    <!-- ================= Bring your own model ================= -->
-    <section id="models" class="sh-section" aria-labelledby="models-title">
-      <div class="sh-wrap sh-center">
-        <p class="sh-eyebrow" data-reveal>Bring your own model</p>
-        <h2 id="models-title" class="sh-h2" data-split>Use the plan you already pay for.</h2>
-        <p class="sh-section-lead" data-reveal>No API key needed. Skyhand opens the maker’s own sign-in; your sign-in stays with the official app and Skyhand never sees it.</p>
-        <ul class="sh-models">
-          <li class="sh-model" data-reveal style="--d: 0ms"><span class="sh-model-tag">Plan</span><h3>Claude Pro or Max</h3><p>Connect in one click.</p></li>
-          <li class="sh-model" data-reveal style="--d: 60ms"><span class="sh-model-tag">Plan</span><h3>ChatGPT Plus or Pro</h3><p>Connect in one click.</p></li>
-          <li class="sh-model" data-reveal style="--d: 120ms"><span class="sh-model-tag">Account</span><h3>OpenRouter</h3><p>Sign in for hundreds of models.</p></li>
-          <li class="sh-model" data-reveal style="--d: 180ms"><span class="sh-model-tag">Key</span><h3>OpenAI, Anthropic, Gemini</h3><p>Paste a key. Gemini has a free tier.</p></li>
-          <li class="sh-model" data-reveal style="--d: 240ms"><span class="sh-model-tag">Local</span><h3>Ollama, LM Studio</h3><p>Private, on your GPU.</p></li>
+        <ul class="bars" aria-label="Time per task, in seconds">
+          <li><div class="bar-head"><span>“What’s 15% of 2,340” in Calculator, typed</span><span>6 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:11.1%"></div></div></li>
+          <li><div class="bar-head"><span>Buy the cheapest headphones, express delivery</span><span>7.4 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:13.7%"></div></div></li>
+          <li><div class="bar-head"><span>Book a table for 4, Friday 7:30, window seat</span><span>4–19 s</span></div>
+            <div class="track"><div class="fill range" style="left:7.4%;width:27.8%"></div></div>
+            <div class="bar-note">depends on the network</div></li>
+          <li><div class="bar-head"><span>“Hey Sky, work out 15% of 2,340”, spoken</span><span>14 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:25.9%"></div></div>
+            <div class="bar-note">from the first word</div></li>
+          <li><div class="bar-head"><span>“Hey Sky, book the cheapest nonstop flight to Lisbon for two, window seats”</span><span>29–54 s</span></div>
+            <div class="track"><div class="fill range" style="left:53.7%;width:46.3%"></div></div>
+            <div class="bar-note">flight, seats, name and total right in 4 of 4 runs</div></li>
+          <li aria-hidden="true"><div class="scale"><span>0 s</span><span>15</span><span>30</span><span>45</span><span>54 s</span></div></li>
         </ul>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- ================= Privacy ================= -->
-    <section id="privacy" class="sh-section" aria-labelledby="privacy-title">
-      <div class="sh-wrap">
-        <div class="sh-privacy-panel">
-          <div class="sh-privacy-grid">
-            <div data-reveal>
-              <p class="sh-eyebrow">Privacy and control</p>
-              <h2 id="privacy-title" class="sh-h2" data-split>Your computer. Your call.</h2>
-              <p class="sh-privacy-intro"><strong>“Hey Sky”</strong> is recognised on your computer. Until you say it, nothing you say leaves it or appears on screen.</p>
-            </div>
-            <ul class="sh-privacy-list">
-              <li data-reveal><span><strong>Only what the task needs leaves your computer:</strong> screenshots, your request and, in the browser, up to 2,000 characters of visible page text, sent only to the model you connected.</span></li>
-              <li data-reveal style="--d: 70ms"><span><strong>No telemetry.</strong> Timing logs stay on your computer.</span></li>
-              <li data-reveal style="--d: 140ms"><span><strong>You’re in charge.</strong> Press Esc twice to stop at any moment. Touch the mouse or keyboard and it pauses.</span></li>
-              <li data-reveal style="--d: 210ms"><span><strong>Hard limits.</strong> Destructive shell commands are refused, and Skyhand never goes off on its own to buy, book or send. Want a prompt before risky steps? One switch in Settings.</span></li>
-              <li data-reveal style="--d: 280ms"><span><strong>Keys stay locked away</strong> in Windows Credential Manager or the macOS Keychain, never in files or logs.</span></li>
-            </ul>
-          </div>
+  <section id="models" style="padding-top:clamp(72px,9vw,120px)">
+    <div class="wrap">
+      <div class="head">
+        <p class="label">Bring your own model</p>
+        <div>
+          <h2 data-split>Use the plan <span class="serif">you already pay for.</span></h2>
+          <p class="sub" data-fade>No API key needed. Skyhand opens the maker’s own sign-in; your sign-in stays with the official app and Skyhand never sees it.</p>
         </div>
       </div>
-    </section>
+      <ul class="models" data-list>
+        <li class="hi"><small>Plan</small><b>Claude Pro or Max</b><p>Connect in one click.</p></li>
+        <li class="hi"><small>Plan</small><b>ChatGPT Plus or Pro</b><p>Connect in one click.</p></li>
+        <li><small>Account</small><b>OpenRouter</b><p>Sign in for hundreds of models.</p></li>
+        <li><small>Key</small><b>OpenAI, Anthropic, Gemini</b><p>Paste a key. Gemini has a free tier.</p></li>
+        <li><small>Local</small><b>Ollama, LM Studio</b><p>Private, on your GPU.</p></li>
+      </ul>
+    </div>
+  </section>
 
-    <!-- ================= Get Skyhand ================= -->
-    <section id="get" class="sh-section" aria-labelledby="get-title">
-      <div class="sh-wrap sh-center">
-        <p class="sh-eyebrow" data-reveal>Get Skyhand</p>
-        <h2 id="get-title" class="sh-h2" data-split>Up and running in a minute.</h2>
-        <ul class="sh-get-grid">
-          <li class="sh-get-card sh-featured" data-reveal style="--d: 0ms">
-            <div class="sh-get-head"><h3>Windows 10 and 11</h3><span class="sh-badge">Available now</span></div>
-            <ol class="sh-steps-ol">
-              <li>Run <strong>SkyhandSetup.exe</strong>. It installs for you alone, no admin prompt.</li>
-              <li>Connect a model: your Claude or ChatGPT plan, OpenRouter, or a key.</li>
-              <li>Say <strong>“Hey Sky”</strong>, or click the pill and type.</li>
-            </ol>
-            <a class="sh-btn sh-btn-ember" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
-              Download for Windows
-            </a>
-            <p class="sh-fine">About 39 MB · x64 · <a href="https://github.com/pumpscoutx/skyhand/releases/latest">Release notes and SHA-256 checksums</a></p>
-          </li>
-          <li class="sh-get-card" data-reveal style="--d: 90ms">
-            <div class="sh-get-head"><h3>Chrome, Edge, Brave</h3><span class="sh-badge">Extension</span></div>
-            <p class="sh-fine" style="margin-top:-4px">The listening pill on every tab, a command bar on <span class="sh-kbd">Alt</span>+<span class="sh-kbd">K</span>, and a side panel. Pick a way in:</p>
-            <ul class="sh-bullets">
-              <li><strong>From the app:</strong> Settings → Browser → Set up. Updates with the app.</li>
-              <li><strong>From a release:</strong> unzip <a href="https://github.com/pumpscoutx/skyhand/releases/latest/download/Skyhand-extension.zip" style="color:var(--sh-ink);font-weight:600;border-bottom:1px solid var(--sh-line-strong)">Skyhand-extension.zip</a>, then Load unpacked.</li>
-              <li><strong>Web Store:</strong> on its way.</li>
-            </ul>
-          </li>
-          <li class="sh-get-card" data-reveal style="--d: 180ms">
-            <div class="sh-get-head"><h3>macOS 14+</h3><span class="sh-badge">Coming soon</span></div>
-            <p class="sh-fine" style="margin-top:-4px">Apple silicon, with Background mode: Skyhand works inside an app without moving your pointer.</p>
-            <ul class="sh-bullets">
-              <li>Uses Accessibility instead of UI Automation to read the screen by name.</li>
-              <li>Keys stay in the macOS Keychain.</li>
-            </ul>
-          </li>
+  <section id="privacy" class="ink">
+    <div class="wrap">
+      <div class="privacy">
+        <div class="sticky">
+          <p class="label">Privacy and control</p>
+          <h2 data-split style="margin-top:22px">Your computer. <span class="serif">Your call.</span></h2>
+          <p class="sub" data-fade>“Hey Sky” is recognised on your computer. Until you say it, nothing you say leaves it or appears on screen.</p>
+        </div>
+        <ul class="rules" data-list>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+            <span><b>Only what the task needs leaves your computer:</b> screenshots, your request and, in the browser, up to 2,000 characters of visible page text, sent only to the model you connected.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-2.9 4.1M6.6 6.6C4.4 8 2.8 10.2 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+            <span><b>No telemetry.</b> Timing logs stay on your computer.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></svg>
+            <span><b>You’re in charge.</b> Press <kbd>Esc</kbd> twice to stop at any moment. Touch the mouse or keyboard and it pauses.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span><b>Hard limits.</b> Destructive shell commands are refused, and Skyhand never goes off on its own to buy, book or send. Want a prompt before risky steps? One switch in Settings.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2M17 6l2 2M15 8l2 2"/></svg>
+            <span><b>Keys stay locked away</b> in Windows Credential Manager or the macOS Keychain, never in files or logs.</span></li>
         </ul>
-        <p class="sh-stay" data-reveal><b>Install once, stay current.</b><span>Skyhand checks for new versions in the background, verifies each download against its published checksum, and updates at its next start, never mid-task. Settings → Update automatically.</span></p>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <!-- ================= FAQ ================= -->
-    <section id="faq" class="sh-section" aria-labelledby="faq-title">
-      <div class="sh-wrap sh-faq-grid">
-        <div class="sh-faq-side" data-reveal>
-          <p class="sh-eyebrow">FAQ</p>
-          <h2 id="faq-title" class="sh-h2" data-split>Questions, answered.</h2>
-          <p class="sh-section-lead">Something else? Ask on <a href="https://x.com/naolgr">X, @naolgr</a>.</p>
-        </div>
-        <div class="sh-faq-list" data-reveal style="--d: 90ms">
-          <div class="sh-faq-item">
-            <h3><button type="button" class="sh-faq-q" id="faq-q-1" aria-expanded="false" aria-controls="faq-a-1"><span>Windows says “Windows protected your PC”</span><span class="sh-faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="sh-faq-a" id="faq-a-1" role="region" aria-labelledby="faq-q-1" inert><div><p>Skyhand is new and not yet code-signed, so SmartScreen asks first. Click <strong>More info</strong>, then <strong>Run anyway</strong>. Every release lists its SHA-256 checksums so you can check the file.</p></div></div>
-          </div>
-          <div class="sh-faq-item">
-            <h3><button type="button" class="sh-faq-q" id="faq-q-2" aria-expanded="false" aria-controls="faq-a-2"><span>Do I need an API key?</span><span class="sh-faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="sh-faq-a" id="faq-a-2" role="region" aria-labelledby="faq-q-2" inert><div><p>No. Connect your Claude Pro/Max or ChatGPT Plus/Pro plan through the maker’s official app, sign in with OpenRouter, or run a local model.</p></div></div>
-          </div>
-          <div class="sh-faq-item">
-            <h3><button type="button" class="sh-faq-q" id="faq-q-3" aria-expanded="false" aria-controls="faq-a-3"><span>Will it take over my mouse?</span><span class="sh-faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="sh-faq-a" id="faq-a-3" role="region" aria-labelledby="faq-q-3" inert><div><p>On Windows it uses the real mouse and keyboard, like a person, and pauses the moment you touch them. In the browser it works inside your tab without moving your pointer.</p></div></div>
-          </div>
-          <div class="sh-faq-item">
-            <h3><button type="button" class="sh-faq-q" id="faq-q-4" aria-expanded="false" aria-controls="faq-a-4"><span>What about CAPTCHAs and “are you human?” checks?</span><span class="sh-faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="sh-faq-a" id="faq-a-4" role="region" aria-labelledby="faq-q-4" inert><div><p>Skyhand never tries to solve or get around them. It stops and hands control to you.</p></div></div>
-          </div>
-          <div class="sh-faq-item">
-            <h3><button type="button" class="sh-faq-q" id="faq-q-5" aria-expanded="false" aria-controls="faq-a-5"><span>How do updates work?</span><span class="sh-faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="sh-faq-a" id="faq-a-5" role="region" aria-labelledby="faq-q-5" inert><div><p>New versions download in the background and are verified against the release’s published SHA-256 before anything runs. They install the next time Skyhand starts, or right away from Settings → Update now. Turn it off in Settings.</p></div></div>
-          </div>
-          <div class="sh-faq-item">
-            <h3><button type="button" class="sh-faq-q" id="faq-q-6" aria-expanded="false" aria-controls="faq-a-6"><span>Can I turn off “Hey Sky”?</span><span class="sh-faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="sh-faq-a" id="faq-a-6" role="region" aria-labelledby="faq-q-6" inert><div><p>Yes: Settings → Wake on “Hey Sky”. You can still click the pill to type, or press Ctrl+Alt+Space to talk.</p></div></div>
-          </div>
-          <div class="sh-faq-item">
-            <h3><button type="button" class="sh-faq-q" id="faq-q-7" aria-expanded="false" aria-controls="faq-a-7"><span>How do I uninstall it?</span><span class="sh-faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="sh-faq-a" id="faq-a-7" role="region" aria-labelledby="faq-q-7" inert><div><p>Settings → Apps → Installed apps → Skyhand → Uninstall. It removes everything it added.</p></div></div>
-          </div>
-        </div>
+  <section id="get" style="padding-top:clamp(72px,9vw,120px)">
+    <div class="wrap">
+      <div class="head">
+        <p class="label">Get Skyhand</p>
+        <h2 data-split>Up and running <span class="serif">in a minute.</span></h2>
       </div>
-    </section>
-
-    <!-- ================= Closing CTA ================= -->
-    <section id="get-started" class="sh-section" aria-labelledby="closing-title">
-      <div class="sh-wrap">
-        <div class="sh-closing-panel" data-reveal="scale">
-          <canvas class="sh-dotfield" aria-hidden="true"></canvas>
-          <div class="sh-closing-inner">
-            <img class="sh-closing-icon" src="assets/skyhand/icon.png" alt="" width="74" height="74" />
-            <h2 id="closing-title" data-split>Stop clicking. Start saying.</h2>
-            <p>Free, open source, and yours in a minute.</p>
-            <div class="sh-cta-row">
-              <a class="sh-btn sh-btn-ember" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
-                Download for Windows
-              </a>
-              <a class="sh-btn sh-btn-ink" href="https://x.com/naolgr">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg>
-                Follow @naolgr
-              </a>
-            </div>
-            <p class="sh-version">SKYHAND 0.3.4 · MIT</p>
+      <div class="get" data-rise>
+        <div class="plat main">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+          <h3>Windows 10 and 11</h3>
+          <ol>
+            <li>Run <b>SkyhandSetup.exe</b>. It installs for you alone, no admin prompt.</li>
+            <li>Connect a model: your Claude or ChatGPT plan, OpenRouter, or a key.</li>
+            <li>Say <b>“Hey Sky”</b>, or click the pill and type.</li>
+          </ol>
+          <div class="spacer"></div>
+          <div class="cta">
+            <a class="btn primary mag" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3v11.17l3.59-3.58L17 12l-6 6-6-6 1.41-1.41L11 14.17V3h1ZM5 19h14v2H5z"/></svg>
+              <span>Download for Windows</span></a>
           </div>
+          <p class="fine">About 39 MB · x64 · <a href="https://github.com/pumpscoutx/skyhand/releases/latest">Release notes and SHA-256 checksums</a></p>
+        </div>
+        <div class="plat">
+          <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.4M8.97 13.75 4.77 6.5M15.03 13.75 10.8 21"/></svg>
+          <h3>Chrome, Edge, Brave</h3>
+          <p>The listening pill on every tab, a command bar on <kbd>Alt</kbd>+<kbd>K</kbd>, and a side panel. Pick a way in:</p>
+          <ol>
+            <li><b>From the app:</b> Settings → Browser → Set up. Updates with the app.</li>
+            <li><b>From a release:</b> unzip <a href="https://github.com/pumpscoutx/skyhand/releases/latest/download/Skyhand-extension.zip">Skyhand-extension.zip</a>, then Load unpacked.</li>
+            <li><b>Web Store:</b> on its way.</li>
+          </ol>
+        </div>
+        <div class="plat">
+          <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8s2 .8 3.4.8c1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2.1 1.1-3.3-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.2 1.1.1 2.3-.6 3-1.5z"/></svg>
+          <h3>macOS 14+</h3>
+          <p>Apple silicon, with Background mode: Skyhand works inside an app without moving your pointer.</p>
+          <div class="spacer"></div>
+          <span class="soon">Coming soon</span>
         </div>
       </div>
-    </section>
-  </main>
+      <div class="update" data-fade>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span><b>Install once, stay current.</b> Skyhand checks for new versions in the background, verifies each download against its published checksum, and updates at its next start, never mid-task. Settings → Update automatically.</span>
+      </div>
+    </div>
+  </section>
 
-    <!-- ================= Footer ================= -->
-    <footer class="sh-footer">
-      <div class="sh-wrap">
-        <div class="sh-footer-top">
-          <div class="sh-footer-brand">
-            <a class="sh-brand" href="#top"><img src="assets/skyhand/icon.png" alt="" width="30" height="30" /><span>Skyhand</span></a>
-            <p>Say it. Skyhand does it. Free, open source, and yours in a minute.</p>
-          </div>
-          <div class="sh-footer-cols">
-            <div>
-              <h3>Product</h3>
-              <ul>
-                <li><a href="#how">How it works</a></li>
-                <li><a href="#features">What makes it different</a></li>
-                <li><a href="#sees">New in 0.3</a></li>
-                <li><a href="#speed">Speed</a></li>
-                <li><a href="#models">Bring your own model</a></li>
-                <li><a href="#privacy">Privacy and control</a></li>
-                <li><a href="#faq">FAQ</a></li>
-              </ul>
-            </div>
-            <div>
-              <h3>Get Skyhand</h3>
-              <ul>
-                <li><a href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">Download for Windows</a></li>
-                <li><a href="https://github.com/pumpscoutx/skyhand/releases/latest/download/Skyhand-extension.zip">Chrome extension</a></li>
-                <li><a href="https://github.com/pumpscoutx/skyhand/releases/latest">Releases</a></li>
-                <li><a href="https://github.com/pumpscoutx/skyhand">Source</a></li>
-                <li><a href="https://github.com/pumpscoutx/skyhand/blob/main/LICENSE">MIT License</a></li>
-              </ul>
-            </div>
-            <div>
-              <h3>Connect</h3>
-              <ul>
-                <li><a href="https://x.com/naolgr">X · @naolgr</a></li>
-                <li><a href="https://github.com/pumpscoutx/skyhand">GitHub · pumpscoutx/skyhand</a></li>
-              </ul>
-            </div>
-          </div>
+  <section id="faq">
+    <div class="wrap">
+      <div class="faq">
+        <div>
+          <p class="label">FAQ</p>
+          <h2 data-split style="margin-top:22px">Questions, <span class="serif">answered.</span></h2>
+          <p class="sub" data-fade>Something else? Ask on <a href="https://x.com/naolgr">X, @naolgr</a>.</p>
         </div>
-        <div class="sh-footer-bottom">
-          <span>Skyhand 0.3.4</span>
-          <span>Windows 10 and 11 · macOS 14+ coming soon · MIT License</span>
+        <div data-fade>
+          <details><summary>Windows says “Windows protected your PC”<i></i></summary>
+            <div class="ans"><p>Skyhand is new and not yet code-signed, so SmartScreen asks first. Click <b>More info</b>, then <b>Run anyway</b>. Every release lists its SHA-256 checksums so you can check the file.</p></div></details>
+          <details><summary>Do I need an API key?<i></i></summary>
+            <div class="ans"><p>No. Connect your Claude Pro/Max or ChatGPT Plus/Pro plan through the maker’s official app, sign in with OpenRouter, or run a local model.</p></div></details>
+          <details><summary>Will it take over my mouse?<i></i></summary>
+            <div class="ans"><p>On Windows it uses the real mouse and keyboard, like a person, and pauses the moment you touch them. In the browser it works inside your tab without moving your pointer.</p></div></details>
+          <details><summary>What about CAPTCHAs and “are you human?” checks?<i></i></summary>
+            <div class="ans"><p>Skyhand never tries to solve or get around them. It stops and hands control to you.</p></div></details>
+          <details><summary>How do updates work?<i></i></summary>
+            <div class="ans"><p>New versions download in the background and are verified against the release’s published SHA-256 before anything runs. They install the next time Skyhand starts, or right away from Settings → Update now. Turn it off in Settings.</p></div></details>
+          <details><summary>Can I turn off “Hey Sky”?<i></i></summary>
+            <div class="ans"><p>Yes: Settings → Wake on “Hey Sky”. You can still click the pill to type, or press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> to talk.</p></div></details>
+          <details><summary>How do I uninstall it?<i></i></summary>
+            <div class="ans"><p>Settings → Apps → Installed apps → Skyhand → Uninstall. It removes everything it added.</p></div></details>
         </div>
       </div>
-      <div class="sh-watermark" aria-hidden="true">skyhand</div>
-    </footer>
+    </div>
+  </section>
 
-  <script src="assets/skyhand.js" defer></script>
+  <div class="closing">
+    <div class="wrap">
+      <h2 data-close><span>Stop clicking.</span><span class="serif">Start saying.</span></h2>
+      <p class="sub">Free, open source, and yours in a minute.</p>
+      <div class="cta">
+        <a class="btn primary mag" href="https://github.com/pumpscoutx/skyhand/releases/latest/download/SkyhandSetup.exe">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.4 1.2L21 21v-8.4h-9.6zm0-15.4v7.2H21V3z"/></svg>
+          <span>Download for Windows</span></a>
+        <a class="btn quiet" href="https://x.com/naolgr">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg>
+          <span>Follow @naolgr</span></a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <a class="brand" href="#top"><img src="media/icon-clear.png" alt="" width="26" height="26" style="width:26px;height:26px">Skyhand</a>
+      <nav aria-label="Footer">
+        <a href="https://github.com/pumpscoutx/skyhand/releases/latest">Releases</a>
+        <a href="https://github.com/pumpscoutx/skyhand">Source</a>
+        <a href="LICENSE">MIT License</a>
+        <a class="x-link" href="https://x.com/naolgr"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg>Contact @naolgr</a>
+      </nav>
+      <span>Skyhand 0.3.4</span>
+    </div>
+  </div>
+</footer>
+
+<script src="vendor/gsap.min.js" defer></script>
+<script src="vendor/ScrollTrigger.min.js" defer></script>
+<script src="vendor/SplitText.min.js" defer></script>
+<script src="vendor/lenis.min.js" defer></script>
+<script src="site.js" defer></script>
 </body>
 </html>
