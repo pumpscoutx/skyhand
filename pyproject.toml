@@ -86,7 +86,7 @@ skyhand-app = "skyhand.desktop.win_shell:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"skyhand.desktop" = ["web/*"]
+"skyhand.desktop" = ["web/*", "web/fonts/*", "web/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

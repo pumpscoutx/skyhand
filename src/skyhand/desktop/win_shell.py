@@ -249,6 +249,10 @@ _sig(gdiplus, "GdipCreateLineBrush", I, ctypes.c_void_p, ctypes.c_void_p, wintyp
 _sig(gdiplus, "GdipCreateFontFamilyFromName", I, wintypes.LPCWSTR, P, ctypes.POINTER(P))
 _sig(gdiplus, "GdipCreateFont", I, P, F, I, I, ctypes.POINTER(P))
 _sig(gdiplus, "GdipDeleteFont", I, P)
+_sig(gdiplus, "GdipDeleteFontFamily", I, P)
+_sig(gdiplus, "GdipDeleteStringFormat", I, P)
+_sig(gdiplus, "GdipNewPrivateFontCollection", I, ctypes.POINTER(P))
+_sig(gdiplus, "GdipPrivateAddFontFile", I, P, wintypes.LPCWSTR)
 _sig(gdiplus, "GdipCreateStringFormat", I, I, wintypes.LANGID, ctypes.POINTER(P))
 _sig(gdiplus, "GdipSetStringFormatTrimming", I, P, I)
 _sig(gdiplus, "GdipSetStringFormatAlign", I, P, I)
@@ -428,6 +432,22 @@ def log_error(where: str) -> None:
 
 
 # --------------------------------------------------------------- the card
+UI_FONT = "Segoe UI Variable Text"  # what text asks for; drawn in the bundled Geist when it is there
+FONT_DIR = Path(__file__).with_name("web") / "fonts"
+_fonts: list = []
+
+
+def bundled_fonts():
+    """The app's own faces (web/fonts, OFL), loaded once into a private collection; None when missing."""
+    if not _fonts:
+        col = P()
+        ok = gdiplus.GdipNewPrivateFontCollection(ctypes.byref(col)) == 0
+        if ok:
+            ok = sum(gdiplus.GdipPrivateAddFontFile(col, str(f)) == 0 for f in sorted(FONT_DIR.glob("Geist-*.ttf"))) > 0
+        _fonts.append(col if ok else None)
+    return _fonts[0]
+
+
 class Canvas:
     """A GDI+ graphics on a premultiplied-alpha bitmap, for UpdateLayeredWindow."""
 
@@ -522,26 +542,35 @@ class Canvas:
             gdiplus.GdipDeletePen(pen)
         gdiplus.GdipDeletePath(path)
 
+    @staticmethod
+    def _font(size, bold, family):
+        """(family, font) for text: the bundled face when there is one (Geist; its SemiBold for bold), else the
+        system's; both to be freed by the caller."""
+        fam, style = P(), 1 if bold else 0
+        private = bundled_fonts()
+        names = ([("Geist SemiBold", 0), ("Geist", style)] if bold else [("Geist", 0)]) if family == UI_FONT else []
+        for name, st in names + [(family, style), ("Segoe UI", style)]:
+            for col in ((private,) if private and name.startswith("Geist") else ()) + (None,):
+                if gdiplus.GdipCreateFontFamilyFromName(name, col, ctypes.byref(fam)) == 0:
+                    font = P()
+                    gdiplus.GdipCreateFont(fam, size, st, 2, ctypes.byref(font))  # UnitPixel
+                    return fam, font
+        return fam, None
+
     def measure(self, s, size, bold=False, family="Segoe UI Variable Text") -> float:
-        fam = P()
-        if gdiplus.GdipCreateFontFamilyFromName(family, None, ctypes.byref(fam)) != 0:
-            gdiplus.GdipCreateFontFamilyFromName("Segoe UI", None, ctypes.byref(fam))
-        font = P()
-        gdiplus.GdipCreateFont(fam, size, 1 if bold else 0, 2, ctypes.byref(font))
+        fam, font = self._font(size, bold, family)
         fmt = P()
         gdiplus.GdipCreateStringFormat(0x1000, 0, ctypes.byref(fmt))
         box = RECTF()
         gdiplus.GdipMeasureString(self.g, s, -1, font, ctypes.byref(RECTF(0, 0, 4000, 200)), fmt, ctypes.byref(box), None, None)
+        gdiplus.GdipDeleteStringFormat(fmt)
         gdiplus.GdipDeleteFont(font)
+        gdiplus.GdipDeleteFontFamily(fam)
         return box.Width
 
     def text(self, s, x, y, w, h, size, color, bold=False, align=0, family="Segoe UI Variable Text", valign=1,
              trim=3):
-        fam = P()
-        if gdiplus.GdipCreateFontFamilyFromName(family, None, ctypes.byref(fam)) != 0:
-            gdiplus.GdipCreateFontFamilyFromName("Segoe UI", None, ctypes.byref(fam))
-        font = P()
-        gdiplus.GdipCreateFont(fam, size, 1 if bold else 0, 2, ctypes.byref(font))  # UnitPixel
+        fam, font = self._font(size, bold, family)
         fmt = P()
         gdiplus.GdipCreateStringFormat(0x1000, 0, ctypes.byref(fmt))  # NoWrap
         gdiplus.GdipSetStringFormatTrimming(fmt, trim)  # 3: EllipsisCharacter
@@ -551,7 +580,9 @@ class Canvas:
         rect = RECTF(x, y, w, h)
         gdiplus.GdipDrawString(self.g, s, -1, font, ctypes.byref(rect), fmt, b)
         gdiplus.GdipDeleteBrush(b)
+        gdiplus.GdipDeleteStringFormat(fmt)
         gdiplus.GdipDeleteFont(font)
+        gdiplus.GdipDeleteFontFamily(fam)
 
     def image(self, img, x, y, w, h) -> None:
         gdiplus.GdipSetInterpolationMode(self.g, 7)  # HighQualityBicubic
@@ -787,7 +818,7 @@ class Orb:
                 c.arc(cx, cy, R + 5 * s, 0, 360, argb("ffb25c", 40), 2.4 * s)
             elif mode in {"failed", "error"}:
                 c.arc(cx, cy, R + 4 * s, 0, 360, argb("ff5a4a", 200), 2 * s)
-            c.circle(cx, cy, R + 1.2 * s, argb("0b1018"))
+            c.circle(cx, cy, R + 1.2 * s, argb("15120e"))
             if self.logo:
                 c.image(self.logo, cx - R, cy - R, 2 * R, 2 * R)
             else:
@@ -798,38 +829,76 @@ class Orb:
                 self._draw_typing(c, cx, pill_y, pill_h, W, now)
                 self._present(c, W, H)
                 return
-            # the pill: one line, and Stop
+            # the pill: dark glass, a live mark on the left, one line, and Stop
             text = view["text"]
-            size = 13 * s
-            tw = min(c.measure(text, size, bold=text in {"Listening", "Needs your OK", "Done", "Stopped"}), W - 80 * s)
+            size = 13.5 * s
+            strong = text in {"Listening", "Needs your OK", "Done", "Stopped"}
+            tw = min(c.measure(text, size, bold=strong), W - 96 * s)
             btn = 26 * s
-            pw = self._ease_width(max(150 * s, 16 * s + tw + 12 * s + btn + 6 * s), dt)
+            mark = 22 * s  # room for the live mark
+            pw = self._ease_width(max(160 * s, 12 * s + mark + 8 * s + tw + 12 * s + btn + 6 * s), dt)
             px = cx - pw / 2
 
             def paint_shadow(p: Canvas) -> None:
-                for i in range(8, 0, -1):  # a soft drop shadow, mostly below
-                    g = i * 1.1 * s
-                    p.rounded(px - g, pill_y - g + 3 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
-                              fill=argb("000000", round(1 + (8 - i) * 0.8)))
+                for i in range(10, 0, -1):  # a soft, warm drop shadow, mostly below
+                    g = i * 1.2 * s
+                    p.rounded(px - g, pill_y - g + 5 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
+                              fill=argb("140a02", round(1 + (10 - i) * 0.9)))
 
             if self.settled:
                 self._layer(c, ("shadow", pw), W, H, 0, 0, paint_shadow)
             else:
                 paint_shadow(c)  # a new width every frame: nothing to reuse
-            c.rounded(px, pill_y, pw, pill_h, pill_h / 2, fill=argb("ffffff", 248), stroke=argb("000000", 18), width=1 * s)
-            ink = {"failed": "c0392b", "error": "c0392b"}.get(mode, "1d2129")
-            c.text(text, px + 16 * s, pill_y, pw - 16 * s - btn - 14 * s, pill_h, size, argb(ink),
-                   bold=text in {"Listening", "Needs your OK", "Done", "Stopped"}, trim=3 if self.settled else 0)
+            # glass: warm ink, a lighter top edge, a hairline
+            c.rounded(px, pill_y, pw, pill_h, pill_h / 2,
+                      fill=(argb("2a251f", 246), argb("15120e", 250), 0, pill_y, 0, pill_y + pill_h),
+                      stroke=argb("efe9dd", 26), width=1 * s)
+            c.rounded(px + pill_h / 2, pill_y + 0.8 * s, pw - pill_h, 1 * s, 0.5 * s, fill=argb("ffffff", 22))
+            self._draw_mark(c, mode, px + 12 * s, pill_y + pill_h / 2, mark, level, now)
+            ink = {"failed": "ff8a7a", "error": "ff8a7a"}.get(mode, "efe9dd")
+            tx = px + 12 * s + mark + 8 * s
+            c.text(text, tx, pill_y - 0.5 * s, pw - (tx - px) - btn - 12 * s, pill_h, size, argb(ink),
+                   bold=strong, trim=3 if self.settled else 0)
             bx, by = px + pw - btn - 5 * s, pill_y + (pill_h - btn) / 2
             hov = self.hover == "stop"
-            c.circle(bx + btn / 2, by + btn / 2, btn / 2, argb("33373f" if hov else "111317"))
-            q = 8.5 * s
-            c.rounded(bx + btn / 2 - q / 2, by + btn / 2 - q / 2, q, q, 1.6 * s, fill=argb("ffffff"))
+            # Stop: a paper button with an ink square; on hover it warms to orange and the square rounds
+            c.circle(bx + btn / 2, by + btn / 2, btn / 2 + (1 * s if hov else 0), argb("ff5a14" if hov else "efe9dd"))
+            q = (7.5 if hov else 8.5) * s
+            c.rounded(bx + btn / 2 - q / 2, by + btn / 2 - q / 2, q, q, (2.6 if hov else 1.8) * s, fill=argb("15120e"))
             self.buttons["stop"] = (bx, by, btn, btn)
             self.buttons["pill"] = (px, pill_y, pw - btn - 8 * s, pill_h)
             self._present(c, W, H)
         finally:
             c.close()
+
+    def _draw_mark(self, c: Canvas, mode: str, x: float, cy: float, w: float, level: float, now: float) -> None:
+        """The live mark at the pill's left: voice bars while listening, a turning arc while working, a check
+        once done, a cross on failure, a soft dot otherwise."""
+        s = self.s
+        if mode == "listening":
+            bars, gap = 5, 2.2 * s
+            bw = (w - gap * (bars - 1)) / bars
+            for i in range(bars):
+                shape = (0.55, 0.85, 1.0, 0.85, 0.55)[i]
+                idle = 0.22 + 0.1 * math.sin(now * 3.1 + i * 0.9)
+                h = (5 + 13 * shape * max(idle, min(1.0, level * 1.6 * (0.75 + 0.25 * math.sin(now * 9 + i * 1.7))))) * s
+                c.rounded(x + i * (bw + gap), cy - h / 2, bw, h, bw / 2, fill=argb("ff5a14", 255 if level > 0.05 else 200))
+        elif mode == "working":
+            r = 7 * s
+            c.arc(x + w / 2, cy, r, 0, 360, argb("efe9dd", 36), 2.2 * s)
+            c.arc(x + w / 2, cy, r, (now * 300) % 360, 110, argb("ff5a14"), 2.2 * s)
+        elif mode == "done":
+            mx = x + w / 2
+            c.circle(mx, cy, 9 * s, argb("2f9e5b"))
+            c.line(mx - 4 * s, cy + 0.2 * s, mx - 1.2 * s, cy + 3 * s, argb("ffffff"), 1.8 * s)
+            c.line(mx - 1.2 * s, cy + 3 * s, mx + 4.2 * s, cy - 3 * s, argb("ffffff"), 1.8 * s)
+        elif mode in {"failed", "error"}:
+            mx, a = x + w / 2, 3.4 * s
+            c.circle(mx, cy, 9 * s, argb("d64533"))
+            c.line(mx - a, cy - a, mx + a, cy + a, argb("ffffff"), 1.8 * s)
+            c.line(mx + a, cy - a, mx - a, cy + a, argb("ffffff"), 1.8 * s)
+        else:
+            c.circle(x + w / 2, cy, 3.5 * s, argb("ff5a14", round(150 + 100 * (0.5 + 0.5 * math.sin(now * 3)))))
 
     def _present(self, c: Canvas, W: int, H: int) -> None:
         if self.pos is None:
@@ -851,30 +920,32 @@ class Orb:
         btn = 26 * s
         pw = self._ease_width(min(W - 24 * s, 380 * s), 1 / 60)
         px = cx - pw / 2
-        for i in range(8, 0, -1):
-            g = i * 1.1 * s
-            c.rounded(px - g, pill_y - g + 3 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
-                      fill=argb("000000", round(1 + (8 - i) * 0.8)))
-        c.rounded(px, pill_y, pw, pill_h, pill_h / 2, fill=argb("ffffff", 250), stroke=argb("ff7a1a", 90), width=1.2 * s)
+        for i in range(10, 0, -1):
+            g = i * 1.2 * s
+            c.rounded(px - g, pill_y - g + 5 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
+                      fill=argb("140a02", round(1 + (10 - i) * 0.9)))
+        c.rounded(px, pill_y, pw, pill_h, pill_h / 2, fill=(argb("2a251f", 248), argb("15120e", 252), 0, pill_y, 0, pill_y + pill_h),
+                  stroke=argb("ff5a14", 150), width=1.2 * s)
         room = pw - 16 * s - btn - 16 * s
         shown = self.draft
         while shown and c.measure(shown, size) > room:  # the end of what you typed stays in view
             shown = shown[1:]
         tx = px + 16 * s
         if shown:
-            c.text(shown, tx, pill_y, room, pill_h, size, argb("1d2129"))
+            c.text(shown, tx, pill_y, room, pill_h, size, argb("efe9dd"))
         else:
-            c.text("Type what Skyhand should do", tx, pill_y, room, pill_h, size, argb("1d2129", 110))
+            c.text("Type what Skyhand should do", tx, pill_y, room, pill_h, size, argb("efe9dd", 110))
         if int(now * 1.8) % 2 == 0:  # the caret
             x = tx + (c.measure(shown, size) if shown else 0) + 1 * s
-            c.line(x, pill_y + 10 * s, x, pill_y + pill_h - 10 * s, argb("ff7a1a"), 1.4 * s)
+            c.line(x, pill_y + 10 * s, x, pill_y + pill_h - 10 * s, argb("ff5a14"), 1.6 * s)
         bx, by = px + pw - btn - 5 * s, pill_y + (pill_h - btn) / 2
         ready = bool(self.draft.strip())
-        c.circle(bx + btn / 2, by + btn / 2, btn / 2, argb("ff7a1a" if ready else "d9dbe0"))
+        c.circle(bx + btn / 2, by + btn / 2, btn / 2, argb("ff5a14" if ready else "3a342c"))
         mx, my, a = bx + btn / 2, by + btn / 2, 5.5 * s  # an up arrow
-        c.line(mx, my + a, mx, my - a, argb("ffffff"), 1.8 * s)
-        c.line(mx - a * 0.8, my - a * 0.2, mx, my - a, argb("ffffff"), 1.8 * s)
-        c.line(mx + a * 0.8, my - a * 0.2, mx, my - a, argb("ffffff"), 1.8 * s)
+        tip = argb("ffffff" if ready else "8a8274")
+        c.line(mx, my + a, mx, my - a, tip, 1.8 * s)
+        c.line(mx - a * 0.8, my - a * 0.2, mx, my - a, tip, 1.8 * s)
+        c.line(mx + a * 0.8, my - a * 0.2, mx, my - a, tip, 1.8 * s)
         self.buttons["stop"] = (bx, by, btn, btn)
         self.buttons["pill"] = (px, pill_y, pw - btn - 8 * s, pill_h)
 

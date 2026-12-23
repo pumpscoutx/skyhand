@@ -1,3 +1,10 @@
+/* Bundled type (OFL, see fonts/): the same faces as the website, so the window never falls back. */
+@font-face { font-family: "Geist"; src: url("fonts/Geist-Regular.ttf") format("truetype"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Geist"; src: url("fonts/Geist-Medium.ttf") format("truetype"); font-weight: 500; font-display: block; }
+@font-face { font-family: "Geist"; src: url("fonts/Geist-SemiBold.ttf") format("truetype"); font-weight: 600 700; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Medium.ttf") format("truetype"); font-weight: 400 600; font-display: block; }
+@font-face { font-family: "Instrument Serif"; src: url("fonts/InstrumentSerif-Italic.ttf") format("truetype"); font-style: italic; font-weight: 400; font-display: block; }
+
 /* Skyhand desktop window: design tokens. The single source of truth for colour,
    type, radius, spacing and motion. desktop.css uses only these variables.
    "Calm precision": layered surfaces, hairlines, one accent (#FF6A1F) used only
@@ -5,19 +12,19 @@
    Every text colour here meets WCAG AA (4.5:1) on every surface it sits on. */
 :root {
   /* accent: identical in both themes */
-  --accent: #FF6A1F;
-  --accent-hover: #FF7F3F;
-  --accent-pressed: #E85A12;
+  --accent: #FF5A14;
+  --accent-hover: #FF6F33;
+  --accent-pressed: #E04B0B;
   --accent-soft: rgba(255, 106, 31, .12);
   --accent-ring: rgba(255, 106, 31, .45);
   --accent-glow: rgba(255, 106, 31, .10);
   --accent-focus: rgba(255, 106, 31, .25);  /* the soft 4px ring round a focused composer */
   --on-accent: #FFFFFF;                     /* icons on the orange send button */
   --accent-ink: #1A0B02;              /* text on orange: 5.9:1 or more across the button gradient */
-  --btn-top: #FF7A33;
-  --btn-bottom: #F2600F;
-  --btn-top-hover: #FF8A4A;
-  --btn-bottom-hover: #FF6A1F;
+  --btn-top: #FF6A26;
+  --btn-bottom: #F2530C;
+  --btn-top-hover: #FF7A3D;
+  --btn-bottom-hover: #FF5A14;
   --btn-highlight: rgba(255, 255, 255, .28);
   --btn-shadow: 0 1px 2px rgba(0, 0, 0, .25);
   --ink-key-bg: rgba(26, 11, 2, .10);   /* keycap printed on the orange button */
@@ -25,22 +32,23 @@
   --ink-key-edge: rgba(26, 11, 2, .30);
   --thumb-shadow: 0 1px 2px rgba(0, 0, 0, .30);
   /* Appearance tiles: small pictures of each theme, the same in both themes */
-  --preview-dark-bg: #0A0D12;
-  --preview-dark-line: #1D2330;
-  --preview-light-bg: #F6F7F9;
-  --preview-light-line: #E8EBF0;
+  --preview-dark-bg: #12100D;
+  --preview-dark-line: #2B2620;
+  --preview-light-bg: #F2EDE3;
+  --preview-light-line: #E6DFD1;
   --preview-auto-line: rgba(127, 135, 150, .35);
 
   /* type */
-  --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px; --fs-16: 16px; --fs-20: 20px; --fs-28: 28px;
   --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600;
-  --tracking-title: -.01em;
+  --tracking-title: -.025em;
 
   /* radius */
-  --r-control: 8px; --r-key: 6px; --r-card: 12px; --r-overlay: 14px; --r-hero: 16px; --r-pill: 999px;
+  --r-control: 10px; --r-key: 6px; --r-card: 16px; --r-overlay: 16px; --r-hero: 20px; --r-pill: 999px;
 
   /* spacing: 4pt scale */
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px;
@@ -50,7 +58,8 @@
   --target: 32px;
 
   /* motion */
-  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease: cubic-bezier(.22, .8, .2, 1);
+  --spring: linear(0, .006, .025 2.8%, .101 6.1%, .539 18.9%, .721 25.3%, .849 31.5%, .937 38.1%, .968 41.8%, .991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);
   --t-hover: 120ms; --t-toggle: 160ms; --t-tab: 200ms; --t-page: 180ms; --t-ripple: 350ms;
 
   color-scheme: dark light;
@@ -58,21 +67,21 @@
 
 /* ------------------------------------------------------------------ dark */
 :root, :root[data-theme="dark"] {
-  --bg-0: #0A0D12;      /* window */
-  --bg-1: #10141B;      /* surface */
-  --bg-2: #161B24;      /* raised */
-  --bg-3: #1D2330;      /* hover */
-  --line: rgba(255, 255, 255, .06);
-  --line-strong: rgba(255, 255, 255, .10);
+  --bg-0: #12100D;      /* window: warm ink */
+  --bg-1: #1A1713;      /* surface */
+  --bg-2: #221E19;      /* raised */
+  --bg-3: #2B2620;      /* hover */
+  --line: rgba(239, 233, 221, .07);
+  --line-strong: rgba(239, 233, 221, .12);
   --key-edge: rgba(0, 0, 0, .55);
-  --tab-track: #10141B;
+  --tab-track: #1A1713;
   --line-focus: rgba(255, 255, 255, .22);
   --shadow-focus: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 8px 28px rgba(0, 0, 0, .45);
-  --tab-thumb: #1D2330;
-  --text-1: #EDF0F5;    /* 13.8:1 on bg-3 */
-  --text-2: #A3ACBB;    /* 6.9:1 on bg-3 */
-  --text-3: #8690A1;    /* 4.9:1 on bg-3 (brief's #7D8697 was 4.3:1) */
-  --accent-text: #FF6A1F; /* 5.5:1 on bg-3 */
+  --tab-thumb: #2E2923;
+  --text-1: #EFE9DD;    /* 13:1 on bg-3 */
+  --text-2: #B2A999;    /* 6.6:1 on bg-3 */
+  --text-3: #938A7B;    /* 4.7:1 on bg-3 */
+  --accent-text: #FF7A3D; /* 5.6:1 on bg-3 */
   --success: #3DD68C;
   --warning: #F5B83D;
   --danger: #FF6B6B;
@@ -88,32 +97,32 @@
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .40);
   --shadow-2: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 4px 16px rgba(0, 0, 0, .35);
   --shadow-3: 0 12px 40px rgba(0, 0, 0, .45);
-  --toast-bg: #EDF0F5;
-  --toast-fg: #0A0D12;
-  --scrim: rgba(10, 13, 18, .6);
+  --toast-bg: #EFE9DD;
+  --toast-fg: #12100D;
+  --scrim: rgba(18, 16, 13, .6);
   --scroll-thumb: rgba(255, 255, 255, .18);
   --danger-tint: rgba(255, 107, 107, .08);
   --danger-tint-line: rgba(255, 107, 107, .25);
-  --bar-bg: rgba(10, 13, 18, .92);
+  --bar-bg: rgba(18, 16, 13, .86);
   color-scheme: dark;
 }
 
 /* ----------------------------------------------------------------- light */
 :root[data-theme="light"] {
-  --bg-0: #F6F7F9;
-  --bg-1: #FFFFFF;
-  --bg-2: #F0F2F5;
-  --bg-3: #E8EBF0;
-  --line: rgba(15, 20, 32, .08);
-  --line-strong: rgba(15, 20, 32, .14);
+  --bg-0: #F2EDE3;
+  --bg-1: #FBF8F2;
+  --bg-2: #EEE8DC;
+  --bg-3: #E6DFD1;
+  --line: rgba(21, 18, 14, .09);
+  --line-strong: rgba(21, 18, 14, .16);
   --key-edge: rgba(15, 20, 32, .22);
-  --tab-track: #EBEEF2;
+  --tab-track: #E9E3D6;
   --line-focus: rgba(15, 20, 32, .24);
   --shadow-focus: 0 1px 2px rgba(15, 20, 32, .06), 0 8px 24px rgba(15, 20, 32, .10);
   --tab-thumb: #FFFFFF;
-  --text-1: #0F1420;    /* 15:1 on bg-3 */
-  --text-2: #4A5465;    /* 6.3:1 on bg-3 */
-  --text-3: #5F6979;    /* 4.6:1 on bg-3 (brief's #6B7586 was 4.3:1 on bg-0) */
+  --text-1: #15120E;    /* 14:1 on bg-3 */
+  --text-2: #554E44;    /* 6.4:1 on bg-3 */
+  --text-3: #675F53;    /* 4.8:1 on bg-3 */
   --accent-text: #B83D0A; /* the orange as text: 4.7:1 on bg-3 */
   --success: #137036;
   --warning: #8A5300;
@@ -130,12 +139,12 @@
   --shadow-1: 0 1px 2px rgba(15, 20, 32, .06);
   --shadow-2: 0 1px 2px rgba(15, 20, 32, .05), 0 4px 14px rgba(15, 20, 32, .06);
   --shadow-3: 0 12px 40px rgba(15, 20, 32, .16);
-  --toast-bg: #0F1420;
-  --toast-fg: #F6F7F9;
-  --scrim: rgba(246, 247, 249, .6);
+  --toast-bg: #15120E;
+  --toast-fg: #F2EDE3;
+  --scrim: rgba(242, 237, 227, .6);
   --scroll-thumb: rgba(15, 20, 32, .22);
   --danger-tint: rgba(180, 35, 35, .06);
   --danger-tint-line: rgba(180, 35, 35, .25);
-  --bar-bg: rgba(246, 247, 249, .92);
+  --bar-bg: rgba(242, 237, 227, .86);
   color-scheme: light;
 }

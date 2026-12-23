@@ -8,12 +8,13 @@
   <link rel="icon" href="icon.png">
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="desktop.css">
+  <link rel="stylesheet" href="polish.css">
 </head>
 <body class="desktop">
   <main>
     <div class="bar">
       <header class="top">
-        <div class="brand"><img class="mark" src="mark.png" alt=""><span class="name">Skyhand</span></div>
+        <div class="brand"><img class="mark" src="icon.png" width="28" height="28" alt=""><span class="name">Skyhand</span></div>
         <button class="chip" type="button" data-state="connecting" aria-label="Model: open model settings">
           <span class="chip-text">Starting</span>
           <i aria-hidden="true"></i>
@@ -29,6 +30,7 @@
     </div>
 
     <section data-view="run" id="view-run" role="tabpanel" aria-labelledby="tab-run">
+      <h1 class="hello">Say it. <em>Sky</em> does it.<span>Type or say what you want done on your computer.</span></h1>
       <div class="composer">
         <label class="sr-only" for="prompt">What should Skyhand do on your computer?</label>
         <textarea class="prompt" id="prompt" rows="3" placeholder="What should Skyhand do on your computer?"></textarea>
@@ -50,7 +52,7 @@
       <p class="notice" hidden role="status"></p>
 
       <div class="empty">
-        <h2 class="eyebrow">Suggestions</h2>
+        <h2 class="eyebrow">Try</h2>
         <div class="examples"></div>
       </div>
 
@@ -189,5 +191,7 @@
   </footer>
   <div class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="desktop.js"></script>
+  <script src="vendor/gsap.min.js" defer></script>
+  <script src="motion.js" defer></script>
 </body>
 </html>
