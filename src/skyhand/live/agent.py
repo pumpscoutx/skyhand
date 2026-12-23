@@ -18,6 +18,7 @@ import contextvars
 import json
 import datetime
 import re
+from pathlib import Path
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -55,6 +56,7 @@ Tools:
     sort @"C1" descending (puts the table you filled in into order by that column)
     note "<exactly which facts>" (takes them down from the whole page in front, right after goto or click; they stay with you)
     circle @"target"   box @"target"   underline @"target"   highlight @"target"   arrow @"target"   label @"target" "a few words"   clear drawing (draws on top of the screen to show the user something: "circle the ...", "point at ...", "show me where ..."; add red, blue, green or yellow at the end for a colour. It changes nothing in the app, is never a click, and fades by itself after a few seconds. Not for making a picture inside a drawing app: that is draw)
+    screenshot   screenshot window   screenshot @"target"   (saves a picture of the whole screen, the window in front or one part of it in the user's Screenshots folder and copies it; what you drew on the screen is in it, so draw first for "screenshot this with ... circled". Add a short name in quotes at the end to name the file)
     window "words of its title" (brings a window that is already open to the front, as listed under [Where things stand]: when the request is about a window behind the one in front; it never opens anything)
     media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
     run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
@@ -220,6 +222,13 @@ AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
 MAX_PRESSES = 200  # lines once "press x N times" is counted out
 SET_LINE = re.compile(r'^\s*set\s+(?:@?"(.+?)"|@(t\d+))\s+(?:to\s+)?"?(.+?)"?\s*$', re.I)  # a slider, to this value
+KIND_ROLES = {  # a kind of control as people say it, and the roles the screen's list gives it
+    "slider": {"AXSlider"}, "button": {"AXButton", "AXMenuButton", "AXPopUpButton"},
+    "list": {"AXComboBox", "AXPopUpButton", "AXList", "AXListBox"}, "dropdown": {"AXComboBox", "AXPopUpButton"},
+    "menu": {"AXMenuButton", "AXPopUpButton", "AXMenu", "AXComboBox"}, "checkbox": {"AXCheckBox"},
+    "box": {"AXTextField", "AXTextArea", "AXComboBox", "AXCheckBox"}, "field": {"AXTextField", "AXTextArea", "AXComboBox"},
+    "link": {"AXLink"}, "tab": {"AXTab", "AXRadioButton"}, "switch": {"AXCheckBox", "AXSwitch"},
+}
 WORDS_ONLY = {"AXStaticText", "text", "AXHeading", "heading", "label", "AXLabel"}  # what names a control, not one
 FREEHAND = re.compile(r"\b(pen|pencil|brush|free ?hand|marker|crayon|draw)\b", re.I)  # tools that stay taken up
 RELOAD_KEY = re.compile(r"^\s*press\s+(?:f5|(?:ctrl|cmd)\+r)\s*$", re.I)
@@ -243,6 +252,10 @@ INK_LINE = re.compile(r'^\s*(circle|box|underline|highlight|arrow|label)\s+@(?:"
 SHOW_ONLY = re.compile(r"^\s*(?:(?:can you|could you|please)\s+)*(?:circle|box|underline|highlight|mark|label|point (?:at|to)|"
                        r"show me where|draw (?:a |an )?(?:circle|box|arrow|line) (?:around|under|at|on|to))\b", re.I)
 SHOW_ALSO_DOES = re.compile(r"\b(?:click|open|type|press|search|play|go to|fill|send|buy|delete|move|close|then)\b", re.I)
+SNAP_LINE = re.compile(r'^\s*screen\s?shot(?:\s+(?:of\s+)?(?:(window|screen)|@"([^"]+)"|@(t\d+)))?'
+                       r'(?:\s+["\u201c]([^"\u201d]*)["\u201d])?\s*$', re.I)  # a picture of it saved for the user
+SNAP_ONLY = re.compile(r"^\s*(?:(?:can you|could you|please)\s+)*(?:take|grab|make|save|get)\s+(?:me\s+)?(?:a\s+)?screen\s?shot\b"
+                       r"|^\s*screen\s?shot\b", re.I)
 INK_CLEAR = re.compile(r"^\s*(?:clear|erase|remove)\s+(?:the\s+|my\s+|all\s+)?(?:drawings?|ink|marks?|circles?)\s*$", re.I)
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
@@ -1862,6 +1875,21 @@ class LiveAgent:
         return ", ".join(dict.fromkeys(f'"{e["title"]}"' for e in els if e.get("role") == "AXMenuItem" and e.get("title")
                                        and not any(b.startswith(f"AXMenuItem {e['title']!r}") for b in before)))[:500]
 
+    async def _of_its_kind(self, desc: str) -> "Found | None":
+        """"Volume slider", "Save button", "Country list": the one control of that kind with that name, when there is
+        exactly one (without a model choosing, and never a larger area around it). None otherwise."""
+        from .resolve import exact_matches
+
+        m = re.match(r"^\s*(?:the\s+)?(.+?)\s+(" + "|".join(KIND_ROLES) + r")\s*$", desc, re.I)
+        if not m:
+            return None
+        els = await self._read_elements(recent=True) or []
+        roles = KIND_ROLES[m.group(2).lower()]
+        hits = [c for c in exact_matches(m.group(1), els) if c.get("role") in roles]
+        if len(hits) != 1:
+            return None
+        return self.resolver._found(hits[0], "ax", self.s.clock.now(), 1.0, desc)
+
     async def _one_control(self, desc: str) -> "Found | None":
         """Several things called that, of which only one is a control and the rest words that name it ("Volume" beside
         the Volume slider): the control. None otherwise (it stays a question of which one)."""
@@ -1956,9 +1984,13 @@ class LiveAgent:
         if UNDER_WAY.search(done):  # "I'm opening the list": a word on the way, not a claim to be finished
             done = ""
         asked = self.request or self.user_text or ""
-        if not done and res.get("ok") and SHOW_ONLY.search(asked) and not SHOW_ALSO_DOES.search(asked) and lines and all(
-                INK_LINE.match(str(l)) for l in (lines.splitlines() if isinstance(lines, str) else lines)):
+        given = [str(l) for l in (lines.splitlines() if isinstance(lines, str) else lines or ())]
+        if not done and res.get("ok") and SHOW_ONLY.search(asked) and not SHOW_ALSO_DOES.search(asked) and given and all(
+                INK_LINE.match(l) for l in given):
             done = "It's marked on your screen."  # (a request only to show something, shown: no turn to say so)
+        if not done and res.get("ok") and SNAP_ONLY.search(asked) and not SHOW_ALSO_DOES.search(asked) and given \
+                and all(INK_LINE.match(l) or SNAP_LINE.match(l) for l in given) and any(SNAP_LINE.match(l) for l in given):
+            done = "The screenshot is saved in your Screenshots folder and copied."
         if not done or not res.get("ok") or res.get("finished"):
             return res
         if ASKS_ANSWER.search(self.request or self.user_text):
@@ -2013,6 +2045,14 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         else:
             lines = list(lines or ())
+        asked = self.request or self.user_text or ""
+        if (SHOW_ONLY.search(asked) or SNAP_ONLY.search(asked)) and not SHOW_ALSO_DOES.search(asked):
+            moving = [l for l in lines if not (INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l)
+                                               or READ_LINE.match(l) or NOTE_LINE.match(l) or WAIT_LINE.match(l))]
+            if moving:  # only to show or to take a picture: nothing in the app is pressed, typed or dragged
+                return {"ok": False, "error": f"{moving[0].strip()[:60]!r} would change the app, and the request only asks "
+                        'to show something or take a picture: use circle, box, underline, highlight, arrow or label @"target" '
+                        "(drawn on top of the screen) and screenshot; nothing was done"}
         written = len(lines)  # ("press right 63 times" is one line: its presses aren't counted against the limit)
         lines = together(picked_together([inner_quotes(l) for l in typed_into(times(lines))]))
         if not lines:
@@ -2062,7 +2102,7 @@ class LiveAgent:
         self.failures = failures
         key = policy.batch_key(lines)
         direct = all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l)
-                     or INK_LINE.match(l) or INK_CLEAR.match(l) for l in lines)
+                     or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l) for l in lines)
         # (a command or a player reports its own result: the window's last reading will do, not a fresh one of ~0.35 s)
         before = await (self._page_in() if any("@" in l for l in lines)
                         else self._snapshot(recent=True) if direct else self._snapshot(fresh=True))
@@ -2739,8 +2779,8 @@ class LiveAgent:
                     self.acted.append(f"{line.strip()[:120]} -> ({status})")
                     self.last_act_t = self.s.clock.now()
                     continue
-                if INK_LINE.match(line) or INK_CLEAR.match(line):
-                    status, err = await self._ink(line)
+                if INK_LINE.match(line) or INK_CLEAR.match(line) or SNAP_LINE.match(line):
+                    status, err = await (self._snap(line) if SNAP_LINE.match(line) else self._ink(line))
                     if err:
                         return {"ok": False, "done": done, "error": err}
                     done.append(f"{line.strip()[:80]} ({status})")
@@ -4123,7 +4163,8 @@ class LiveAgent:
             # its name as the list writes it: the first line, without what it holds now ("Volume: 10")
             desc = re.split(r"\\n|\n", desc)[0].strip()
             desc = re.sub(r"\s*[:=]\s*-?[\d.,]+\s*%?$", "", desc).strip() or desc
-            f = await self._one_control(desc) or await self.resolver.find(desc, wait_s=0.6, strict=False)
+            f = await self._of_its_kind(desc) or await self._one_control(desc) \
+                or await self.resolver.find(desc, wait_s=0.6, strict=False)
         if f is None:
             near = self._names_like(desc)
             return "", f"could not find {desc!r} on screen to draw on" + (f". On screen now: {near}" if near else "")
@@ -4140,9 +4181,9 @@ class LiveAgent:
         rgb = screen_ink.COLORS.get((color or "").lower(), screen_ink.YELLOW if kind == "highlight" else screen_ink.RED)
         until = time.monotonic() + (10.0 if kind in ("label", "arrow") else 8.0)
         S = screen_ink.Shape
-        if kind == "circle":
-            r = min(max(x2 - x1, y2 - y1) / 2 * 1.2 + pad, 500 * sx)
-            shapes = [S("circle", [(cx, cy), (cx + r, cy)], color=rgb, width=round(5 * sx), until=until)]
+        if kind == "circle":  # fitted to its shape: a wide slider's ring doesn't take in what is above and below it
+            rx, ry = (x2 - x1) / 2 * 1.12 + pad, (y2 - y1) / 2 * 1.35 + pad
+            shapes = [S("ellipse", [(cx, cy), (cx + rx, cy + ry)], color=rgb, width=round(5 * sx), until=until)]
         elif kind == "box":
             shapes = [S("rect", [(x1 - pad, y1 - pad), (x2 + pad, y2 + pad)], color=rgb, width=round(5 * sx), until=until)]
         elif kind == "underline":
@@ -4167,6 +4208,52 @@ class LiveAgent:
                 "highlight": "a highlight over", "arrow": "an arrow pointing at", "label": "an arrow and a label at"}[kind]
         return (f"ok: drew {what} {f.label!r} on top of the screen, where the user sees it now (it fades in a few "
                 "seconds; drawing it again is not needed). If that was what the request asked, call finish", "")
+
+    def _marked_before_shot(self, request: str) -> bool:
+        """A screenshot asked for with something marked on it: a drawing was made before the last picture, and not
+        cleared in between. True when nothing was to be marked."""
+        if not re.search(r"\b(?:circl|mark|highlight|arrow|label|underlin|box|point)", request, re.I):
+            return True
+        last = max((i for i, a in enumerate(self.acted) if "(ok: saved" in a), default=-1)
+        drawn = [i for i, a in enumerate(self.acted[:last]) if "(ok: drew" in a]
+        return bool(drawn) and not any(INK_CLEAR.match(a.rpartition(" -> ")[0]) for a in self.acted[drawn[-1]:last])
+
+    async def _snap(self, line: str) -> tuple[str, str]:
+        """screenshot / screenshot window / screenshot @"target": a picture saved for the user and copied."""
+        from ..act import snapshot_file
+        from ..act.mapping import Mapping
+
+        whole, desc, ref, name = SNAP_LINE.match(line).groups()
+        box = None
+        if (whole or "").lower() == "window":
+            box = snapshot_file.front_window_box()
+            if box is None:
+                return "", "no window is in front"
+        elif desc or ref:
+            f = (getattr(self, "refs", None) or {}).get(ref) if ref else None
+            if f is None:
+                if ref:
+                    return "", f"@{ref} isn't a ref Skyhand gave: use the name"
+                d = re.split(r"\\n|\n", desc)[0].strip()
+                f = await self._of_its_kind(d) or await self._one_control(d) or await self.resolver.find(d, wait_s=0.6, strict=False)
+            if f is None:
+                return "", f"could not find {desc!r} on screen to take a picture of"
+            frame = self.s.ring.newest()
+            if frame is None:
+                return "", "no screen picture yet"
+            m = Mapping.for_frame(frame)
+            bx, by, bw, bh = f.box or (f.x - 40, f.y - 20, 80, 40)
+            x1, y1 = m.to_global(bx, by)
+            x2, y2 = m.to_global(bx + bw, by + bh)
+            pad = 24 * m.scale_delta(1, 1)[0]
+            box = (round(x1 - pad), round(y1 - pad), round(x2 - x1 + 2 * pad), round(y2 - y1 + 2 * pad))
+        await asyncio.sleep(0.12)  # (a drawing just sent is on the screen by then)
+        try:
+            path, size, copied = await asyncio.to_thread(snapshot_file.take, box, (name or "").strip())
+        except Exception as exc:
+            return "", f"the screenshot failed ({type(exc).__name__}: {str(exc)[:120]})"
+        return (f"ok: saved {path} ({size[0]}x{size[1]})" + (", and copied it" if copied else "")
+                + ". If that was what the request asked, call finish"), ""
 
     async def _media(self, line: str) -> tuple[str, str]:
         """media seek 1:23 / play / pause / speed 1.5 ...: the player in front, directly (act/media.py)."""
@@ -4786,7 +4873,7 @@ class LiveAgent:
         # An action was asked for (no question to answer): look whether the screen shows its result.
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
-                and not any(re.match(r"\s*(?:drag|fill|sort|media|run)\b", a) for a in self.acted):  # (those were checked as they were done;
+                and not any(re.match(r"\s*(?:drag|fill|sort|media|run|screen\s?shot)\b", a) for a in self.acted):  # (those were checked as they were done;
             # a command's output and its report of the folder are its evidence, judged below, not a picture)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
             lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
@@ -4859,6 +4946,12 @@ class LiveAgent:
                 and all(set(words_of(m.group(1))) & set(words_of(request))
                         for a in self.acted for m in [re.search(r"\(ok: drew [a-z ]+? '([^']+)'", a)] if m):
             p = 1.0  # (only shown, around what the request names: nothing in the app changed)
+        elif not problems and self.acted and SNAP_ONLY.search(request) and not SHOW_ALSO_DOES.search(request) \
+                and all((INK_LINE.match(a.rpartition(" -> ")[0]) and "(ok: drew" in a)
+                        or (SNAP_LINE.match(a.rpartition(" -> ")[0]) and "(ok: saved" in a) for a in self.acted) \
+                and all(Path(m.group(1)).is_file() for a in self.acted for m in [re.search(r"\(ok: saved (.+?\.png) ", a)] if m) \
+                and any("(ok: saved" in a for a in self.acted) and self._marked_before_shot(request):
+            p = 1.0  # (the picture is there, as a file, with what was to be marked drawn on the screen before it)
         elif not problems and getattr(self, "_proven", False):
             p = 1.0  # (a replay whose commands reported the very changes of a confirmed run, with these values)
         elif not problems and self.decider is not None:

@@ -53,6 +53,10 @@ def render(shapes: list[Shape], size: tuple[int, int], origin: tuple[int, int]):
             (cx, cy), (ex, ey) = pts[0], pts[1]
             r = math.hypot(ex - cx, ey - cy)
             d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=c, width=s.width)
+        elif s.kind == "ellipse" and len(pts) >= 2:  # centre, and a corner of the box it fits
+            (cx, cy), (ex, ey) = pts[0], pts[1]
+            rx, ry = abs(ex - cx), abs(ey - cy)
+            d.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), outline=c, width=s.width)
         elif s.kind == "rect" and len(pts) >= 2:
             (x1, y1), (x2, y2) = pts[0], pts[1]
             d.rounded_rectangle((min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)), radius=8, outline=c, width=s.width)
