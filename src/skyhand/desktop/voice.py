@@ -90,6 +90,16 @@ def task_decider_spec(cfg: Config) -> str:
 PLAN_VENDORS = {"claude-plan", "chatgpt-plan"}
 
 
+def plain_error(exc: BaseException) -> str:
+    """What the pill says when listening can't start: words for people, never a library's error text."""
+    msg = str(exc)
+    if any(k in msg for k in ("PortAudio", "RawInputStream", "InputStream", "MME error", "WASAPI", "PaErrorCode")):
+        from ..audio.sources import MIC_UNAVAILABLE
+
+        return MIC_UNAVAILABLE
+    return msg
+
+
 class Recording:
     """Reads an audio source in the background from `start()` on, so nothing
     said before the recognizer is ready is lost. Keeps at most ~30 s."""
@@ -262,7 +272,7 @@ class VoiceSession:
             decider = get_decider(decider_spec, self.cfg) if decider_spec else None
         except Exception as exc:
             await recording.stop()
-            self._push(listening=False, error=str(exc)[:200])
+            self._push(listening=False, error=plain_error(exc)[:200])
             return
 
         async def on_partial(text: str) -> None:
@@ -322,8 +332,10 @@ class VoiceSession:
             msg = str(exc)
             if "sounddevice" in msg or "voice extra" in msg:
                 msg = 'Install voice: pip install "skyhand[voice]"'
-            elif "PortAudio" in msg or "device" in msg.lower():
-                msg = "No microphone found."
+            elif "PortAudio" in msg or "device" in msg.lower() or "Stream" in msg or "MME" in msg or "WASAPI" in msg:
+                from ..audio.sources import MIC_UNAVAILABLE
+
+                msg = MIC_UNAVAILABLE
             self._push(error=msg[:200])
         finally:
             await recording.stop()

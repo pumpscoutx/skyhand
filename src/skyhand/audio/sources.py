@@ -77,7 +77,51 @@ async def mic_chunks(rate: int = 16000, chunk_ms: int = CHUNK_MS) -> AsyncIterat
     def cb(indata, frames, t, status):  # pragma: no cover - needs hardware
         loop.call_soon_threadsafe(q.put_nowait, bytes(indata))
 
-    blocksize = rate * chunk_ms // 1000
-    with sd.RawInputStream(samplerate=rate, channels=1, dtype="int16", blocksize=blocksize, callback=cb):
+    stream, native = open_mic(sd, rate, chunk_ms, cb)
+    with stream:
         while True:
-            yield await q.get(), rate
+            pcm = await q.get()
+            yield (resample(pcm, native, rate) if native != rate else pcm), rate
+
+
+MIC_UNAVAILABLE = "Can't open the microphone. Is it plugged in and allowed?"  # (Settings > Privacy > Microphone)
+
+
+def open_mic(sd, rate: int, chunk_ms: int, cb):
+    """(an open-ready input stream, the rate it records at). Tries, in order: the default microphone at the
+    speech rate; the same after PortAudio looks for devices again (a headset plugged in or out); the default
+    microphone at its own rate (converted after); every other microphone at its own rate. One that is busy,
+    gone or refuses the rate doesn't end listening while another works."""
+    def make(device, r):
+        return sd.RawInputStream(samplerate=r, channels=1, dtype="int16", blocksize=r * chunk_ms // 1000,
+                                 callback=cb, device=device)
+
+    def native(device) -> int:
+        try:
+            return int(sd.query_devices(device, "input")["default_samplerate"]) or rate
+        except Exception:
+            return rate
+
+    tries = [lambda: (make(None, rate), rate)]
+    tries.append(lambda: (_reopen(sd), make(None, rate), rate)[1:])
+    tries.append(lambda: (make(None, native(None)), native(None)))
+    try:
+        others = [i for i, d in enumerate(sd.query_devices()) if d.get("max_input_channels", 0) > 0]
+    except Exception:
+        others = []
+    tries += [lambda i=i: (make(i, native(i)), native(i)) for i in others]
+    for attempt in tries:
+        try:
+            return attempt()
+        except Exception:
+            continue
+    raise RuntimeError(MIC_UNAVAILABLE)
+
+
+def _reopen(sd) -> None:
+    """PortAudio lists devices once; this makes it look again."""
+    try:
+        sd._terminate()
+        sd._initialize()
+    except Exception:
+        pass

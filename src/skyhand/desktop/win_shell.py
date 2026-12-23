@@ -589,7 +589,7 @@ class Canvas:
         gdiplus.GdipDrawImageRect(self.g, img, x, y, w, h)
 
 
-ORB_FILE = Path(__file__).with_name("web") / "orb.png"  # the logo, cropped round (brand/icon-1024.png)
+ORB_FILE = Path(__file__).with_name("web") / "orb-clear.png"  # the logo, cropped round (brand/icon-1024.png)
 
 
 class Orb:
@@ -779,11 +779,11 @@ class Orb:
         self._drawn_at = now
         self.alpha = min(1.0, self.alpha + dt / 0.14)
         W = round(self.W * s)
-        R = 25 * s  # the logo
-        cx, cy = W / 2, 50 * s
-        pill_h = 36 * s
-        pill_y = cy + R + 13 * s
-        H = round(pill_y + pill_h + 14 * s)
+        R = 17 * s  # the logo
+        cx, cy = W / 2, R + 24 * s  # room above for the waves
+        pill_h = 30 * s
+        pill_y = cy + R + 11 * s
+        H = round(pill_y + pill_h + 6 * s)
         c = Canvas(W, H)
         try:
             mode = view["mode"]
@@ -791,110 +791,117 @@ class Orb:
             self.level += (loud - self.level) * (1 - math.exp(-dt / (0.05 if loud > self.level else 0.16)))
             level = self.level
             self._slide(dt)
-            self.ring = (self.ring + dt * (0.55 + 0.5 * level)) % 1.0
-            hot = {"typing": "ff7a1a", "listening": "ff7a1a", "working": "ff8a35", "done": "ff9a40", "failed": "ff5a4a", "error": "ff5a4a"}[mode]
-            # a soft glow that breathes, and grows with your voice
-            breathe = 0.5 + 0.5 * math.sin(now * 2.2)
-            glow = R + (10 + 5 * breathe + 14 * level) * s
-            steps = 28
-            glow, loudness = round(glow * 2) / 2, round(level * 12) / 12
-            half = math.ceil(R + 30 * s)
-
-            def paint_glow(p: Canvas) -> None:
-                for i in range(steps, 0, -1):  # many faint layers: a smooth falloff, no bands
-                    k = i / steps
-                    p.circle(half, half, R + (glow - R) * k,
-                             argb(hot, round((3 + 15 * (1 - k) ** 2) * (0.75 + 0.6 * loudness))))
-
-            self._layer(c, ("glow", hot, glow, loudness), 2 * half, 2 * half, cx - half, cy - half, paint_glow)
-            if mode == "listening":
-                # three rings travel outward from the logo, like the rings in it
-                for i in range(3):
-                    ph = (self.ring + i / 3) % 1.0
-                    r = R + 2 * s + ph * (20 + 10 * level) * s
-                    c.arc(cx, cy, r, 0, 360, argb("ffb25c", round(170 * (1 - ph) ** 1.5)), 1.6 * s)
-            elif mode == "working":
-                c.arc(cx, cy, R + 5 * s, (now * 280) % 360, 100, argb("ffb25c", 230), 2.4 * s)
-                c.arc(cx, cy, R + 5 * s, 0, 360, argb("ffb25c", 40), 2.4 * s)
-            elif mode in {"failed", "error"}:
-                c.arc(cx, cy, R + 4 * s, 0, 360, argb("ff5a4a", 200), 2 * s)
-            c.circle(cx, cy, R + 1.2 * s, argb("15120e"))
+            self.ring = (self.ring + dt * ({"listening": 0.45 + 0.6 * level, "working": 0.7}.get(mode, 0.32))) % 1.0
+            self._draw_waves(c, mode, cx, cy, R, level, now)
+            # the logo itself breathes a little, more with your voice
+            k = 1 + 0.025 * math.sin(now * 2.4) + 0.06 * level
             if self.logo:
-                c.image(self.logo, cx - R, cy - R, 2 * R, 2 * R)
+                c.image(self.logo, cx - R * k, cy - R * k, 2 * R * k, 2 * R * k)
             else:
                 c.circle(cx, cy, R, argb(ACCENT))
-            self.buttons = {"orb": (cx - R - 4 * s, cy - R - 4 * s, 2 * R + 8 * s, 2 * R + 8 * s)}
+            self.buttons = {"orb": (cx - R - 6 * s, cy - R - 6 * s, 2 * R + 12 * s, 2 * R + 12 * s)}
 
             if mode == "typing":
                 self._draw_typing(c, cx, pill_y, pill_h, W, now)
                 self._present(c, W, H)
                 return
-            # the pill: dark glass, a live mark on the left, one line, and Stop
+            # the pill: dark glass; the app button, a live mark, one line, and Stop
             text = view["text"]
-            size = 13.5 * s
+            size = 12.5 * s
             strong = text in {"Listening", "Needs your OK", "Done", "Stopped"}
-            tw = min(c.measure(text, size, bold=strong), W - 96 * s)
-            btn = 26 * s
-            mark = 22 * s  # room for the live mark
-            pw = self._ease_width(max(160 * s, 12 * s + mark + 8 * s + tw + 12 * s + btn + 6 * s), dt)
+            tw = min(c.measure(text, size, bold=strong), W - 110 * s)
+            btn = 22 * s
+            mark = 16 * s  # room for the live mark
+            lead = 4 * s + btn + 6 * s  # the app button, then a gap
+            pw = self._ease_width(max(150 * s, lead + mark + 7 * s + tw + 10 * s + btn + 4 * s), dt)
             px = cx - pw / 2
-
-            def paint_shadow(p: Canvas) -> None:
-                for i in range(10, 0, -1):  # a soft, warm drop shadow, mostly below
-                    g = i * 1.2 * s
-                    p.rounded(px - g, pill_y - g + 5 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
-                              fill=argb("140a02", round(1 + (10 - i) * 0.9)))
-
-            if self.settled:
-                self._layer(c, ("shadow", pw), W, H, 0, 0, paint_shadow)
-            else:
-                paint_shadow(c)  # a new width every frame: nothing to reuse
-            # glass: warm ink, a lighter top edge, a hairline
-            c.rounded(px, pill_y, pw, pill_h, pill_h / 2,
-                      fill=(argb("2a251f", 246), argb("15120e", 250), 0, pill_y, 0, pill_y + pill_h),
-                      stroke=argb("efe9dd", 26), width=1 * s)
-            c.rounded(px + pill_h / 2, pill_y + 0.8 * s, pw - pill_h, 1 * s, 0.5 * s, fill=argb("ffffff", 22))
-            self._draw_mark(c, mode, px + 12 * s, pill_y + pill_h / 2, mark, level, now)
+            self._glass(c, px, pill_y, pw, pill_h)
+            self._draw_menu(c, px + 4 * s, pill_y + (pill_h - btn) / 2, btn)
+            self._draw_mark(c, mode, px + lead, pill_y + pill_h / 2, mark, level, now)
             ink = {"failed": "ff8a7a", "error": "ff8a7a"}.get(mode, "efe9dd")
-            tx = px + 12 * s + mark + 8 * s
-            c.text(text, tx, pill_y - 0.5 * s, pw - (tx - px) - btn - 12 * s, pill_h, size, argb(ink),
+            tx = px + lead + mark + 7 * s
+            c.text(text, tx, pill_y - 0.5 * s, pw - (tx - px) - btn - 10 * s, pill_h, size, argb(ink),
                    bold=strong, trim=3 if self.settled else 0)
-            bx, by = px + pw - btn - 5 * s, pill_y + (pill_h - btn) / 2
+            bx, by = px + pw - btn - 4 * s, pill_y + (pill_h - btn) / 2
             hov = self.hover == "stop"
             # Stop: a paper button with an ink square; on hover it warms to orange and the square rounds
-            c.circle(bx + btn / 2, by + btn / 2, btn / 2 + (1 * s if hov else 0), argb("ff5a14" if hov else "efe9dd"))
-            q = (7.5 if hov else 8.5) * s
-            c.rounded(bx + btn / 2 - q / 2, by + btn / 2 - q / 2, q, q, (2.6 if hov else 1.8) * s, fill=argb("15120e"))
+            c.circle(bx + btn / 2, by + btn / 2, btn / 2 + (0.8 * s if hov else 0), argb("ff5a14" if hov else "efe9dd"))
+            q = (6.5 if hov else 7.5) * s
+            c.rounded(bx + btn / 2 - q / 2, by + btn / 2 - q / 2, q, q, (2.3 if hov else 1.6) * s, fill=argb("15120e"))
             self.buttons["stop"] = (bx, by, btn, btn)
-            self.buttons["pill"] = (px, pill_y, pw - btn - 8 * s, pill_h)
+            self.buttons["menu"] = (px + 4 * s, pill_y + (pill_h - btn) / 2, btn, btn)
+            self.buttons["pill"] = (px + lead, pill_y, pw - lead - btn - 6 * s, pill_h)
             self._present(c, W, H)
         finally:
             c.close()
+
+    def _draw_waves(self, c: Canvas, mode: str, cx: float, cy: float, R: float, level: float, now: float) -> None:
+        """Rings that leave the logo like ripples, each a softly wobbling circle: calm while it waits, wider
+        and quicker with your voice, a turning arc while it works, red when something failed."""
+        s = self.s
+        if mode in {"failed", "error"}:
+            self._wobble(c, cx, cy, R + 4 * s, 0.6 * s, now, argb("ff5a4a", 190), 1.6 * s)
+            return
+        reach = (14 + 10 * level) * s
+        for i in range(3):
+            ph = (self.ring + i / 3) % 1.0
+            r = R + 2 * s + ph * reach
+            fade = (1 - ph) ** 1.6 * (0.55 + 0.45 * min(1.0, level * 2 + (0.4 if mode == "listening" else 0.15)))
+            amp = (0.5 + 2.2 * level) * s * (0.4 + ph)
+            self._wobble(c, cx, cy, r, amp, now * 1.7 + i * 2.1, argb("ff9a4d", round(210 * fade)), (1.5 - 0.6 * ph) * s)
+        if mode == "working":
+            c.arc(cx, cy, R + 4 * s, (now * 300) % 360, 100, argb("ff5a14", 230), 2 * s)
+
+    def _wobble(self, c: Canvas, cx: float, cy: float, r: float, amp: float, t: float, color: int, width: float) -> None:
+        """A closed ring whose radius waves gently around it."""
+        pts = []
+        for j in range(64):
+            th = j / 64 * math.tau
+            rr = r + amp * (math.sin(3 * th + t) * 0.6 + math.sin(5 * th - t * 1.3) * 0.4)
+            pts.append((cx + rr * math.cos(th), cy + rr * math.sin(th)))
+        c.polygon(pts, stroke=color, width=width)
+
+    def _glass(self, c: Canvas, x: float, y: float, w: float, h: float) -> None:
+        """The pill's body: warm ink glass with a lit top edge and a hairline; no shadow under it."""
+        s = self.s
+        c.rounded(x, y, w, h, h / 2, fill=(argb("2a251f", 240), argb("15120e", 246), 0, y, 0, y + h),
+                  stroke=argb("efe9dd", 30), width=1 * s)
+        c.rounded(x + h / 2, y + 0.8 * s, w - h, 1 * s, 0.5 * s, fill=argb("ffffff", 22))
+
+    def _draw_menu(self, c: Canvas, x: float, y: float, d: float) -> None:
+        """The app button: four dots in a square, lit on hover. It opens the Skyhand window."""
+        s = self.s
+        hov = self.hover == "menu"
+        c.circle(x + d / 2, y + d / 2, d / 2, argb("efe9dd", 34 if hov else 14))
+        g, r = 3.4 * s, 1.35 * s
+        for dx in (-1, 1):
+            for dy in (-1, 1):
+                c.circle(x + d / 2 + dx * g / 2 * 1.1, y + d / 2 + dy * g / 2 * 1.1, r, argb("ff5a14" if hov else "efe9dd", 255 if hov else 200))
 
     def _draw_mark(self, c: Canvas, mode: str, x: float, cy: float, w: float, level: float, now: float) -> None:
         """The live mark at the pill's left: voice bars while listening, a turning arc while working, a check
         once done, a cross on failure, a soft dot otherwise."""
         s = self.s
         if mode == "listening":
-            bars, gap = 5, 2.2 * s
+            bars, gap = 4, 2.2 * s
             bw = (w - gap * (bars - 1)) / bars
             for i in range(bars):
-                shape = (0.55, 0.85, 1.0, 0.85, 0.55)[i]
+                shape = (0.6, 1.0, 0.85, 0.55)[i]
                 idle = 0.22 + 0.1 * math.sin(now * 3.1 + i * 0.9)
-                h = (5 + 13 * shape * max(idle, min(1.0, level * 1.6 * (0.75 + 0.25 * math.sin(now * 9 + i * 1.7))))) * s
+                h = (4 + 10 * shape * max(idle, min(1.0, level * 1.6 * (0.75 + 0.25 * math.sin(now * 9 + i * 1.7))))) * s
                 c.rounded(x + i * (bw + gap), cy - h / 2, bw, h, bw / 2, fill=argb("ff5a14", 255 if level > 0.05 else 200))
         elif mode == "working":
-            r = 7 * s
-            c.arc(x + w / 2, cy, r, 0, 360, argb("efe9dd", 36), 2.2 * s)
-            c.arc(x + w / 2, cy, r, (now * 300) % 360, 110, argb("ff5a14"), 2.2 * s)
+            r = 6 * s
+            c.arc(x + w / 2, cy, r, 0, 360, argb("efe9dd", 36), 2 * s)
+            c.arc(x + w / 2, cy, r, (now * 300) % 360, 110, argb("ff5a14"), 2 * s)
         elif mode == "done":
             mx = x + w / 2
-            c.circle(mx, cy, 9 * s, argb("2f9e5b"))
-            c.line(mx - 4 * s, cy + 0.2 * s, mx - 1.2 * s, cy + 3 * s, argb("ffffff"), 1.8 * s)
-            c.line(mx - 1.2 * s, cy + 3 * s, mx + 4.2 * s, cy - 3 * s, argb("ffffff"), 1.8 * s)
+            c.circle(mx, cy, 7.5 * s, argb("2f9e5b"))
+            c.line(mx - 3.3 * s, cy + 0.2 * s, mx - 1 * s, cy + 2.5 * s, argb("ffffff"), 1.6 * s)
+            c.line(mx - 1 * s, cy + 2.5 * s, mx + 3.5 * s, cy - 2.5 * s, argb("ffffff"), 1.6 * s)
         elif mode in {"failed", "error"}:
-            mx, a = x + w / 2, 3.4 * s
-            c.circle(mx, cy, 9 * s, argb("d64533"))
+            mx, a = x + w / 2, 2.8 * s
+            c.circle(mx, cy, 7.5 * s, argb("d64533"))
             c.line(mx - a, cy - a, mx + a, cy + a, argb("ffffff"), 1.8 * s)
             c.line(mx + a, cy - a, mx - a, cy + a, argb("ffffff"), 1.8 * s)
         else:
@@ -916,32 +923,28 @@ class Orb:
 
     def _draw_typing(self, c: Canvas, cx: float, pill_y: float, pill_h: float, W: int, now: float) -> None:
         s = self.s
-        size = 13 * s
-        btn = 26 * s
-        pw = self._ease_width(min(W - 24 * s, 380 * s), 1 / 60)
+        size = 12.5 * s
+        btn = 22 * s
+        pw = self._ease_width(min(W - 40 * s, 340 * s), 1 / 60)
         px = cx - pw / 2
-        for i in range(10, 0, -1):
-            g = i * 1.2 * s
-            c.rounded(px - g, pill_y - g + 5 * s, pw + 2 * g, pill_h + 2 * g, pill_h / 2 + g,
-                      fill=argb("140a02", round(1 + (10 - i) * 0.9)))
-        c.rounded(px, pill_y, pw, pill_h, pill_h / 2, fill=(argb("2a251f", 248), argb("15120e", 252), 0, pill_y, 0, pill_y + pill_h),
-                  stroke=argb("ff5a14", 150), width=1.2 * s)
-        room = pw - 16 * s - btn - 16 * s
+        self._glass(c, px, pill_y, pw, pill_h)
+        c.rounded(px, pill_y, pw, pill_h, pill_h / 2, stroke=argb("ff5a14", 150), width=1.2 * s)
+        room = pw - 14 * s - btn - 14 * s
         shown = self.draft
         while shown and c.measure(shown, size) > room:  # the end of what you typed stays in view
             shown = shown[1:]
-        tx = px + 16 * s
+        tx = px + 14 * s
         if shown:
             c.text(shown, tx, pill_y, room, pill_h, size, argb("efe9dd"))
         else:
             c.text("Type what Skyhand should do", tx, pill_y, room, pill_h, size, argb("efe9dd", 110))
         if int(now * 1.8) % 2 == 0:  # the caret
             x = tx + (c.measure(shown, size) if shown else 0) + 1 * s
-            c.line(x, pill_y + 10 * s, x, pill_y + pill_h - 10 * s, argb("ff5a14"), 1.6 * s)
-        bx, by = px + pw - btn - 5 * s, pill_y + (pill_h - btn) / 2
+            c.line(x, pill_y + 8 * s, x, pill_y + pill_h - 8 * s, argb("ff5a14"), 1.5 * s)
+        bx, by = px + pw - btn - 4 * s, pill_y + (pill_h - btn) / 2
         ready = bool(self.draft.strip())
         c.circle(bx + btn / 2, by + btn / 2, btn / 2, argb("ff5a14" if ready else "3a342c"))
-        mx, my, a = bx + btn / 2, by + btn / 2, 5.5 * s  # an up arrow
+        mx, my, a = bx + btn / 2, by + btn / 2, 4.6 * s  # an up arrow
         tip = argb("ffffff" if ready else "8a8274")
         c.line(mx, my + a, mx, my - a, tip, 1.8 * s)
         c.line(mx - a * 0.8, my - a * 0.2, mx, my - a, tip, 1.8 * s)
@@ -1011,7 +1014,7 @@ class Orb:
 
     # ----------------------------------------------------------- input
     def hit(self, x: int, y: int) -> str:
-        for name in ("stop", "orb", "pill"):
+        for name in ("stop", "menu", "orb", "pill"):
             bx, by, bw, bh = self.buttons.get(name, (0, 0, 0, 0))
             if bx <= x <= bx + bw and by <= y <= by + bh:
                 return name
@@ -1022,8 +1025,8 @@ class Orb:
         stop = (self.view or {}).get("stop")
         if self.typing and name == "stop":
             return self.send()
-        if name == "orb":
-            # The logo opens the full Skyhand window (history, settings, the whole task).
+        if name in {"orb", "menu"}:
+            # The logo and the app button open the full Skyhand window (history, settings, the whole task).
             # Listening keeps going; Stop on the pill ends it.
             self.stop_typing(give_back=False)
             self.shell.show_window()
