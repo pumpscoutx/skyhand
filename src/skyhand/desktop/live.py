@@ -229,6 +229,7 @@ class WindowsLiveHost:
         self.page_stats = {"used": 0, "none": 0, "ms": 0.0}
         self.read_seen = sys.platform == "win32"  # the words drawn on screen, read on this PC (act/ocr_win.py)
         self._seen: tuple | None = None
+        self._uia_watch = None
 
     # ------------------------------------------------------------ lifecycle
     async def open(self) -> "WindowsLiveHost":
@@ -295,9 +296,17 @@ class WindowsLiveHost:
         fast = float(os.environ.get("SKYHAND_LIVE_FRAME_S", "0.2"))
         if await self.ring.wait_first(timeout=fast) is None:
             await self.ring.wait_first(timeout=max(0.5, 5.0 - fast))
+        if sys.platform == "win32" and self.live and os.environ.get("SKYHAND_UIA_WATCH", "1") != "0":
+            from ..act import uia_watch
+
+            if uia_watch.start is not None:
+                self._uia_watch = uia_watch.start(self._screen_changed)
         return self
 
     async def close(self) -> None:
+        if self._uia_watch is not None:
+            self._uia_watch.stop()
+            self._uia_watch = None
         if self.executor:
             self.executor.release_all()
         if self.monitor:
@@ -305,6 +314,14 @@ class WindowsLiveHost:
         if self.capturer:
             await asyncio.to_thread(self.capturer.stop)
         self._pool.shutdown(wait=False)
+
+    def _screen_changed(self) -> None:
+        """UI Automation events or extension page.dirty: cached lists may be wrong."""
+        self.invalidate_elements()
+        self._elements = None
+        seen = getattr(self, "_page_items", None)
+        if seen is not None:
+            self._page_items = None
 
     def _user_input(self, kind: str) -> None:
         # Only interrupt while Skyhand is allowed to act on this request (not idle listening).
@@ -646,7 +663,8 @@ class WindowsLiveHost:
         if fresh and max_age > 0 and self._elements and self._elements[0] >= self._input_t \
                 and time.monotonic() - self._read_done_t <= max_age:
             return self._elements[2]
-        if fresh and self._same_screen():
+        watch = getattr(self, "_uia_watch", None)
+        if fresh and self._same_screen() and not (watch and watch.peek_dirty()):
             return self._elements[2]
         if (
             not fresh
@@ -703,6 +721,9 @@ class WindowsLiveHost:
 
         rows = enrich_candidates(rows)
         self._elements, self._read_done_t = (t0, mark, rows), time.monotonic()
+        w = getattr(self, "_uia_watch", None)
+        if w is not None:
+            w.clear_dirty()
         return rows
 
     async def _seen_phrases(self, fresh: bool = False) -> list[dict] | None:
