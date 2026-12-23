@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import queue
 import re
 import subprocess
+import threading
+import time
 import sys
 from pathlib import Path
 
@@ -134,10 +137,13 @@ def warm() -> None:
 
     def go() -> None:
         try:
+            if sys.platform == "win32":
+                with _Server.lock:
+                    _server_up()  # the kept PowerShell first: ready before the first command
+                with _Server.lock:  # (and past its own start: the first command doesn't wait for that)
+                    _server_run_locked("Write-Output ready", home(), 20)
             tools_here()
             folder_in_front()  # (loads Windows' shell objects: the first lookup took ~0.4 s)
-            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "exit"], capture_output=True,
-                           timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:
             pass
 
@@ -225,16 +231,128 @@ GUARD = (
 )
 
 
+# One PowerShell kept running: a new one takes 0.6-0.7 s to start, every command. Each command runs in its own
+# scope (nothing it defines stays), in its folder, with the same guards, one at a time. When it is busy, when a
+# command ends with exit (that would end it), or after a command ran too long (it is stopped and started again), a
+# new PowerShell runs the command as before.
+_SERVER_LOOP = r"""
+[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'
+while ($true) {
+  $l = [Console]::In.ReadLine(); if ($null -eq $l) { break }
+  $p = $l.Split(' ')
+  $dir = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[1]))
+  $src = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[2]))
+  $global:__rc = 0; $Error.Clear(); $global:LASTEXITCODE = 0
+  try {
+    Set-Location -LiteralPath $dir; [Environment]::CurrentDirectory = $dir
+    & ([scriptblock]::Create($src)) | Out-String -Width 160 -Stream | ForEach-Object { [Console]::Out.WriteLine($_) }
+    if ($global:__rc -eq 0 -and $global:LASTEXITCODE) { $global:__rc = $global:LASTEXITCODE }
+  } catch { [Console]::Out.WriteLine('FAILED STEP (the steps after it were not run): ' + $_.Exception.Message); $global:__rc = 1 }
+  [Console]::Out.WriteLine(''); [Console]::Out.WriteLine('@@SKYHAND-DONE ' + $p[0] + ' ' + $global:__rc); [Console]::Out.Flush()
+}
+"""
+_DONE = re.compile(r"^@@SKYHAND-DONE (\S+) (-?\d+)\s*$")
+
+
+class _Busy(Exception):
+    pass
+
+
+class _Server:
+    lock = threading.Lock()
+    proc: "subprocess.Popen | None" = None
+    lines: "queue.Queue | None" = None
+
+
+def _server_up() -> None:
+    """Start the kept PowerShell when it isn't running (under _Server.lock)."""
+    if _Server.proc is not None and _Server.proc.poll() is None:
+        return
+    import base64
+
+    enc = base64.b64encode(_SERVER_LOOP.encode("utf-16-le")).decode()
+    proc = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                             "-EncodedCommand", enc], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    q: queue.Queue = queue.Queue()
+
+    def pump() -> None:
+        for raw in iter(proc.stdout.readline, b""):
+            q.put(raw.decode("utf-8", "replace"))
+        q.put(None)
+
+    threading.Thread(target=pump, daemon=True, name="shell-out").start()
+    _Server.proc, _Server.lines = proc, q
+
+
+def _server_stop() -> None:
+    proc, _Server.proc = _Server.proc, None
+    if proc is not None and proc.poll() is None:
+        _kill_tree(proc.pid)
+
+
+def _server_run(body: str, folder: Path, timeout: float) -> tuple[int | None, str]:
+    if not _Server.lock.acquire(blocking=False):
+        raise _Busy
+    try:
+        return _server_run_locked(body, folder, timeout)
+    finally:
+        _Server.lock.release()
+
+
+def _server_run_locked(body: str, folder: Path, timeout: float) -> tuple[int | None, str]:
+    import base64
+    import uuid
+
+    _server_up()
+    tag = uuid.uuid4().hex
+    b64 = lambda t: base64.b64encode(t.encode("utf-8")).decode()
+    _Server.proc.stdin.write(f"{tag} {b64(str(folder))} {b64(body)}\n".encode())
+    _Server.proc.stdin.flush()
+    out, end = [], time.monotonic() + timeout
+    while True:
+        left = end - time.monotonic()
+        try:
+            line = _Server.lines.get(timeout=max(0.01, left)) if left > 0 else None
+        except queue.Empty:
+            line = None
+        if line is None:  # too long, or it ended: stopped, and started again next time
+            _server_stop()
+            if time.monotonic() >= end:
+                return None, f"(still running after {int(timeout)} s, so it was stopped)"
+            raise _Busy
+        m = _DONE.match(line.strip())
+        if m and m.group(1) == tag:
+            return int(m.group(2)), "".join(out)
+        out.append(line)
+
+
+def _body(command: str, kept: bool) -> str:
+    """The command with its guards. kept: for the kept PowerShell (no exit: that would end it)."""
+    fail = "$global:__rc = 1; return" if kept else "exit 1"
+    return ("$Error.Clear(); " + GUARD + "try {\n" + command + "\n} catch { [Console]::Out.WriteLine('FAILED STEP (the "
+            "steps after it were not run): ' + $_.Exception.Message); " + fail + " }"
+            # a step that failed doesn't stop the rest, and PowerShell still says exit 0: said, at the end
+            "\n; if ($Error.Count) { [Console]::Out.WriteLine('FAILED STEPS: ' + (($Error | ForEach-Object "
+            "{ $_.Exception.Message }) -join ' | ')); " + fail + " }")
+
+
 async def run(command: str, folder: Path, timeout: float = TIMEOUT_S) -> tuple[int | None, str]:
     """-> (exit code, or None when it ran too long and was stopped; the output's last part)."""
+    if sys.platform == "win32" and not re.search(r"\bexit\b", command, re.I):
+        try:
+            code, raw = await asyncio.to_thread(_server_run, _body(command, True), folder, timeout)
+            text = raw.replace("\r\n", "\n").strip()
+            return code, ("…" + text[-OUTPUT_MAX:]) if len(text) > OUTPUT_MAX else text
+        except asyncio.CancelledError:
+            _server_stop()
+            raise
+        except (_Busy, OSError, ValueError):
+            pass  # (busy, or it couldn't be reached: a new PowerShell, as before)
     if sys.platform == "win32":
         argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; $Error.Clear(); "
-                + GUARD + "try {\n" + command + "\n} catch { [Console]::Out.WriteLine('FAILED STEP (the steps after it "
-                "were not run): ' + $_.Exception.Message); exit 1 }"
-                # a step that failed doesn't stop the rest, and PowerShell still says exit 0: said, at the end
-                + "\n; if ($Error.Count) { [Console]::Out.WriteLine('FAILED STEPS: ' + (($Error | ForEach-Object "
-                  "{ $_.Exception.Message }) -join ' | ')); exit 1 }"]
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; "
+                + _body(command, False)]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         argv, flags = ["/bin/sh", "-c", command], 0

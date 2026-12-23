@@ -109,3 +109,28 @@ def test_a_file_renamed_without_an_extension_keeps_its_own(tmp_path):
                   "Rename-Item Photos Pictures; Get-ChildItem *.jpg | Rename-Item -NewName 'sea'", d)
     assert code == 0
     assert sorted(p.name for p in d.iterdir()) == ["Pictures", "money.csv", "sea.jpg", "shopping list.txt"]
+
+
+def test_the_kept_powershell_is_quick_and_keeps_nothing_between_commands(tmp_path):
+    import time
+
+    _ps("Write-Output 'warm'", tmp_path)
+    t = time.perf_counter()
+    code, out = _ps("$secret = 5; Write-Output $secret", tmp_path)
+    assert code == 0 and out == "5" and time.perf_counter() - t < 0.5
+    code, out = _ps("Write-Output \"[$secret]\"; (Get-Location).Path", tmp_path)
+    assert out.splitlines()[0] == "[]" and out.splitlines()[-1] == str(tmp_path)
+
+
+def test_a_command_that_runs_too_long_is_stopped_and_the_next_one_runs(tmp_path):
+    import asyncio
+    import sys
+
+    import pytest
+    from skyhand.act.shell import run
+
+    if sys.platform != "win32":
+        pytest.skip("PowerShell")
+    code, out = asyncio.run(run("Start-Sleep 5", tmp_path, timeout=1))
+    assert code is None and "stopped" in out
+    assert _ps("Write-Output 'zebra'", tmp_path) == (0, "zebra")

@@ -4145,12 +4145,18 @@ class LiveAgent:
         if not lines:
             return ""
         t0 = self.s.clock.now()
+        before_n = len(self.acted)
         res = await self.tool_act(lines)
+        self._proven = res.get("ok") and routines.proven(
+            r, request, [a.rpartition(" -> ")[2] for a in self.acted[before_n:]])
         self.trace.append({"t": round(self.s.clock.now(), 3), "replay": len(lines), "ok": bool(res.get("ok")),
                            "ms": round((self.s.clock.now() - t0) * 1000)})
         if res.get("ok"):
             before = self.finish_rejections
-            fin = await self.tool_finish(summary="Done, the same way as last time.")
+            try:
+                fin = await self.tool_finish(summary="Done, the same way as last time.")
+            finally:
+                self._proven = False
             if fin.get("status") == "confirmed":
                 return "done"
             self.finish_rejections = before  # (Skyhand's own try: not the model's claim)
@@ -4730,6 +4736,9 @@ class LiveAgent:
             summary = f"{summary} (the controls show it)".strip()
         elif not problems and (self._seen_to_work(request, answer) or ASKS_PLAN.search(request) and not has_consequence(request)):
             p = 1.0  # (a plan: its facts were noted from pages and it has its times, see plan_lacks)
+        elif not problems and getattr(self, "_proven", False):
+            p = 1.0  # (a replay whose commands reported the very changes of a confirmed run, with these values)
+            summary = f"{summary} (the same changes as last time)".strip()
         elif not problems and self.decider is not None:
             if self.last_act_t is not None:  # judge a screenshot taken after the last action, not before it
                 await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.3, timeout=1.5)

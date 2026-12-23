@@ -40,7 +40,7 @@ class _Clock:
 
 def _agent(act_ok, fin_status):
     a = LiveAgent.__new__(LiveAgent)
-    a._routine, a.may_act, a.trace, a.finish_rejections, a.outcome = R, True, [], 0, None
+    a._routine, a.may_act, a.trace, a.finish_rejections, a.outcome, a.acted = R, True, [], 0, None, []
     a.s = type("S", (), {"clock": _Clock()})()
     ran = []
 
@@ -94,3 +94,15 @@ def test_the_finish_check_gets_the_folders_end_state_from_the_disk(tmp_path):
     a._ran = [f"$ Move-Item notes.txt Text   (in {tmp_path})\n(no output)"]
     said = asyncio.run(a._folders_now())
     assert "read from the disk" in said and "Text/notes.txt" in said
+
+
+def test_a_replay_reporting_the_same_changes_with_the_new_values_is_proven():
+    from skyhand.live.routines import proven
+
+    r = Routine(R.site, R.request, R.lines, ("(ok: exit 0; moved beach.txt → Trips/beach.txt; made Trips/)",))
+    req = "make a folder called Work and move budget.txt into it"
+    assert proven(r, req, ["(ok: exit 0; made Work/; moved budget.txt → Work/budget.txt)"])
+    assert not proven(r, req, ["(ok: exit 0; made Work/)"])  # the file wasn't moved: the model checks
+    assert not proven(Routine(R.site, R.request, R.lines), req, ["(ok: exit 0; made Work/)"])  # nothing kept to hold it to
+    clicks = Routine(R.site, R.request, ('click @"New"',), (None,))
+    assert not proven(clicks, R.request, ["click 1 2 (ok)"])

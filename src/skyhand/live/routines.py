@@ -37,6 +37,7 @@ class Routine:
     site: str
     request: str
     lines: tuple[str, ...]
+    reports: tuple = ()  # per line, what a command reported it changed (None for other lines)
 
 
 def shape(request: str) -> set[str]:
@@ -118,7 +119,14 @@ def learn(site: str, request: str, acted: list[str], secs: float | None = None) 
         elif len(r["lines"]) < len(lines):
             return False  # (times unknown) a shorter way already did it
     known = [r for r in _read() if r not in same]
+    said = {}
+    for a in acted:  # what each command reported it changed on the disk: a replay that reports the same is proven
+        line, _, status = a.rpartition(" -> ")
+        if line.strip().lower().startswith("run "):
+            said[line.strip()] = status.strip()
+    reports = [said.get(l) for l in lines]
     known.append({"site": site, "request": request.strip()[:300], "lines": lines, "t": round(time.time()),
+                  **({"reports": reports} if any(reports) else {}),
                   **({"secs": round(secs, 1)} if secs is not None else {})})
     p = _file()
     try:
@@ -145,7 +153,8 @@ def recall(site: str, request: str) -> Routine | None:
             best, score = r, s
     if best is None:
         return None
-    return Routine(best["site"], best["request"], tuple(str(x) for x in best["lines"]))
+    return Routine(best["site"], best["request"], tuple(str(x) for x in best["lines"]),
+                   tuple(best.get("reports") or ()))
 
 
 def as_note(r: Routine) -> str:
@@ -169,11 +178,16 @@ def adapt(r: Routine, request: str) -> list[str] | None:
     certain: only for the same request, or the same words with a few values swapped one for one ("notes.txt" for
     "budget.txt", "Lisbon" for "Porto"), each swapped value written in the lines. Never when a line was read from
     a page (that changes), or when the words that say what to do differ."""
+    sw = _swaps(r, request)
+    return None if sw is None else [_swapped(line, sw) for line in r.lines]
+
+
+def _swaps(r: Routine, request: str) -> list[tuple[str, str]] | None:
     if any("<from the page>" in line for line in r.lines):
         return None
     old, new = TOKEN.findall(r.request), TOKEN.findall(request)
     if [t.casefold() for t in old] == [t.casefold() for t in new]:
-        return list(r.lines)
+        return []
     if len(old) != len(new):
         return None
     swaps = [(a, b) for a, b in zip(old, new) if a.casefold() != b.casefold()]
@@ -184,9 +198,29 @@ def adapt(r: Routine, request: str) -> list[str] | None:
     joined = "\n".join(r.lines)
     if not all(re.search(rf"(?<![\w.]){re.escape(a)}(?![\w])", joined, re.I) for a, _ in swaps):
         return None  # a value the lines don't name: how it was used there isn't known
-    lines = []
-    for line in r.lines:
-        for a, b in swaps:
-            line = re.sub(rf"(?<![\w.]){re.escape(a)}(?![\w])", lambda _m, b=b: b, line, flags=re.I)
-        lines.append(line)
-    return lines
+    return swaps
+
+
+def _swapped(text: str, swaps: list[tuple[str, str]]) -> str:
+    for a, b in swaps:
+        text = re.sub(rf"(?<![\w.]){re.escape(a)}(?![\w])", lambda _m, b=b: b, text, flags=re.I)
+    return text
+
+
+def _items(report: str) -> set[str]:
+    body = re.sub(r"^\(?\s*ok:\s*exit 0[;,]?\s*", "", (report or "").strip()).rstrip(")").strip()
+    return {x.strip().casefold() for x in re.split(r"[;,]\s*", body) if x.strip()}
+
+
+def proven(r: Routine, request: str, statuses: list[str]) -> bool:
+    """A replay of commands only, each reporting the same change on the disk as when the request was done and
+    confirmed, with this request's values: the same work, so done (no check by a model is needed)."""
+    sw = _swaps(r, request)
+    if sw is None or not r.reports or len(r.reports) != len(r.lines) or len(statuses) != len(r.lines):
+        return False
+    for line, want, got in zip(r.lines, r.reports, statuses):
+        if not line.lower().startswith("run ") or not want or "no file made or changed" in want:
+            return False
+        if _items(_swapped(want, sw)) != _items(got) or not _items(got):
+            return False
+    return True
