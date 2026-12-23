@@ -60,6 +60,7 @@ Tools:
     screenshot   screenshot window   screenshot @"target"   (saves a picture of the whole screen, the window in front or one part of it in the user's Screenshots folder and copies it; what you drew on the screen is in it, so draw first for "screenshot this with ... circled". Add a short name in quotes at the end to name the file)
     guide @"target" "Click here to ..." (only when the user asks to be SHOWN HOW, to learn it: points at the target with an arrow and those words and waits until the user clicks it themselves, or types into it when the words start with "Type"; one step at a time, then look at the new screen and guide the next step. Never press, type or choose anything for them in a "show me how")
     watch "words"   watch "words" gone   watch downloads   watch folder "C:\\path" "*.pdf"   (only for "tell me when ...": watches the window in front for those words to show, or to go away with gone, or the Downloads folder until a download has finished, or a folder for a new file; add say "what to tell the user" and for 60 min if it should watch longer than 30 min. It reads only, keeps watching after this request while the user does other things, and speaks once when it happens. Then call finish saying you'll tell them)
+    remember "a fact in a full sentence"   forget "words of the fact" (only when the user asks you to remember or forget something: kept in a private file on this PC across sessions; facts kept before come with a request they are about, under [What the user asked Skyhand to remember]. Write the fact about the user: "The user's locker number is 40")
     window "words of its title" (brings a window that is already open to the front, as listed under [Where things stand]: when the request is about a window behind the one in front; it never opens anything)
     media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
     run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
@@ -270,6 +271,8 @@ TELL_WHEN = re.compile(r"^\s*(?:(?:can you|could you|please|hey sky,?)\s+)*(?:te
                        r"(?:know\s+)?(?:when|once|as soon as|if)\b", re.I)
 PARTIAL = (".crdownload", ".part", ".partial", ".download", ".tmp", ".opdownload")
 WATCH_POLL_S, WATCH_DEFAULT_MIN, WATCH_MAX_MIN = 1.0, 30, 240
+MEMO_LINE = re.compile(r'^\s*(remember|forget)\s+["\u201c](.+)["\u201d]\s*$', re.I)  # kept across sessions (live/memory.py)
+MEMO_ASK = re.compile(r"^\s*(?:(?:please|hey sky,?|can you|could you)\s+)*(?:remember|forget|don'?t forget|note that|keep in mind)\b", re.I)
 INK_CLEAR = re.compile(r"^\s*(?:clear|erase|remove)\s+(?:the\s+|my\s+|all\s+)?(?:drawings?|ink|marks?|circles?)\s*$", re.I)
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
@@ -2031,6 +2034,9 @@ class LiveAgent:
             done = ""
         asked = self.request or self.user_text or ""
         given = [str(l) for l in (lines.splitlines() if isinstance(lines, str) else lines or ())]
+        if not done and res.get("ok") and MEMO_ASK.search(asked) and given and all(MEMO_LINE.match(l) for l in given):
+            done = "Done, I'll remember that." if all(MEMO_LINE.match(l).group(1).lower() == "remember" for l in given) \
+                else "Done, I've forgotten it."
         if not done and res.get("ok") and TELL_WHEN.search(asked) and given and all(WATCH_LINE.match(l) for l in given) \
                 and all("(ok: watching" in str(d) for d in res.get("done") or ()):
             done = "I'm watching, and I'll tell you when it happens."
@@ -2095,6 +2101,11 @@ class LiveAgent:
         else:
             lines = list(lines or ())
         asked = self.request or self.user_text or ""
+        if MEMO_ASK.search(asked):
+            doing = [l for l in lines if not (MEMO_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l))]
+            if doing:  # only to keep or let go of a fact: nothing is done to the app
+                return {"ok": False, "error": f"{doing[0].strip()[:60]!r} would change the app, and the request only asks "
+                        'to remember or forget something: remember "..." / forget "..."; nothing was done'}
         if TELL_WHEN.search(asked):
             doing = [l for l in lines if not (WATCH_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l)
                                               or WAIT_LINE.match(l) or SCROLL_LINE.match(l))]
@@ -2165,7 +2176,7 @@ class LiveAgent:
         key = policy.batch_key(lines)
         direct = all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l)
                      or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l) or GUIDE_LINE.match(l)
-                     or WATCH_LINE.match(l) for l in lines)
+                     or WATCH_LINE.match(l) or MEMO_LINE.match(l) for l in lines)
         # (a command or a player reports its own result: the window's last reading will do, not a fresh one of ~0.35 s)
         before = await (self._page_in() if any("@" in l for l in lines)
                         else self._snapshot(recent=True) if direct else self._snapshot(fresh=True))
@@ -2841,6 +2852,20 @@ class LiveAgent:
                     done.append(f"{line.strip()[:80]} ({status})")
                     self.acted.append(f"{line.strip()[:120]} -> ({status})")
                     self.last_act_t = self.s.clock.now()
+                    continue
+                if MEMO_LINE.match(line):
+                    from . import memory
+
+                    verb, fact = MEMO_LINE.match(line).groups()
+                    if verb.lower() == "remember":
+                        kept = memory.add(fact)
+                        status = f"ok: remembered {kept!r}, on this PC, across sessions"
+                    else:
+                        gone = memory.forget(fact)
+                        status = (f"ok: forgot {len(gone)}: " + "; ".join(repr(g[:60]) for g in gone)) if gone else \
+                            f"ok: nothing kept was about {fact!r}"
+                    done.append(f"{line.strip()[:80]} ({status})")
+                    self.acted.append(f"{line.strip()[:120]} -> ({status})")
                     continue
                 if INK_LINE.match(line) or INK_CLEAR.match(line) or SNAP_LINE.match(line) or GUIDE_LINE.match(line) \
                         or WATCH_LINE.match(line):
@@ -3863,6 +3888,12 @@ class LiveAgent:
                 text += f"\n\n[Skyhand note] {note}"
         if not follow_up and (tip := await self._folder_tip(request, front_folder)):
             text += f"\n\n[Skyhand note] {tip}"
+        if not follow_up:
+            from . import memory
+
+            kept = memory.relevant(request)
+            if kept:
+                text += "\n\n[What the user asked Skyhand to remember]\n" + "\n".join(f"- {k}" for k in kept)
         scene = getattr(self.s, "scene", None)
         if callable(scene) and not follow_up:
             try:
@@ -5079,7 +5110,8 @@ class LiveAgent:
         # An action was asked for (no question to answer): look whether the screen shows its result.
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
-                and not any(re.match(r"\s*(?:drag|fill|sort|media|run|screen\s?shot|watch)\b", a) for a in self.acted):  # (those were checked as they were done;
+                and not any(re.match(r"\s*(?:drag|fill|sort|media|run|screen\s?shot|watch|remember|forget)\b", a)
+                            for a in self.acted):  # (those were checked as they were done;
             # a command's output and its report of the folder are its evidence, judged below, not a picture)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
             lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
@@ -5152,6 +5184,9 @@ class LiveAgent:
                 and all(set(words_of(m.group(1))) & set(words_of(request))
                         for a in self.acted for m in [re.search(r"\(ok: drew [a-z ]+? '([^']+)'", a)] if m):
             p = 1.0  # (only shown, around what the request names: nothing in the app changed)
+        elif not problems and self.acted and MEMO_ASK.search(request) \
+                and all(MEMO_LINE.match(a.rpartition(" -> ")[0]) and "(ok: " in a for a in self.acted):
+            p = 1.0  # (kept in, or taken out of, the file: nothing on screen to look at)
         elif not problems and self.acted and TELL_WHEN.search(request) \
                 and all(WATCH_LINE.match(a.rpartition(" -> ")[0]) and "(ok: watching" in a for a in self.acted):
             p = 1.0  # (watching, which is all that can be done now: it speaks when it happens)
