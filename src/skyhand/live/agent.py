@@ -217,7 +217,9 @@ DRAG_WAIT_S = 4.0  # a file list is slow to show that something has left it
 AFTER_LINE_WAIT_S = 2.5  # while the screen is still changing...
 AFTER_LINE_STILL_S = 0.7  # ...and this long once it is still
 MAX_LINES = 40
-SET_LINE = re.compile(r'^\s*set\s+@?"(.+?)"\s+(?:to\s+)?"?(.+?)"?\s*$', re.I)  # a slider, to this value
+MAX_PRESSES = 200  # lines once "press x N times" is counted out
+SET_LINE = re.compile(r'^\s*set\s+(?:@?"(.+?)"|@(t\d+))\s+(?:to\s+)?"?(.+?)"?\s*$', re.I)  # a slider, to this value
+WORDS_ONLY = {"AXStaticText", "text", "AXHeading", "heading", "label", "AXLabel"}  # what names a control, not one
 FREEHAND = re.compile(r"\b(pen|pencil|brush|free ?hand|marker|crayon|draw)\b", re.I)  # tools that stay taken up
 RELOAD_KEY = re.compile(r"^\s*press\s+(?:f5|(?:ctrl|cmd)\+r)\s*$", re.I)
 NOTE_LINE = re.compile(r'^\s*note\s+"?(.+?)"?\s*$', re.I | re.S)  # take down these facts from the page in front
@@ -1458,6 +1460,8 @@ class LiveAgent:
                         desc = _listed_name(one)
                     elif others:
                         return None, others
+                if f is None and strict:
+                    f = await self._one_control(desc)  # its label and the control itself: the control
                 if f is None:
                     several = self._same_name(desc) if strict else ""
                     if several:
@@ -1846,6 +1850,18 @@ class LiveAgent:
         return ", ".join(dict.fromkeys(f'"{e["title"]}"' for e in els if e.get("role") == "AXMenuItem" and e.get("title")
                                        and not any(b.startswith(f"AXMenuItem {e['title']!r}") for b in before)))[:500]
 
+    async def _one_control(self, desc: str) -> "Found | None":
+        """Several things called that, of which only one is a control and the rest words that name it ("Volume" beside
+        the Volume slider): the control. None otherwise (it stays a question of which one)."""
+        from .resolve import exact_matches
+
+        els = await self._read_elements(recent=True) or []
+        same = exact_matches(desc, els)
+        controls = [c for c in same if c.get("role") not in WORDS_ONLY]
+        if len(same) < 2 or len(controls) != 1:
+            return None
+        return self.resolver._found(controls[0], "ax", self.s.clock.now(), 1.0, desc)
+
     def _same_name(self, desc: str) -> str:
         """Several controls with that very name: each with a ref and what tells it apart, to choose from."""
         from .resolve import exact_matches
@@ -1979,11 +1995,12 @@ class LiveAgent:
             lines = [l for l in lines.splitlines() if l.strip()]
         else:
             lines = list(lines or ())
+        written = len(lines)  # ("press right 63 times" is one line: its presses aren't counted against the limit)
         lines = together(picked_together([inner_quotes(l) for l in typed_into(times(lines))]))
         if not lines:
             return {"ok": False, "error": "no lines"}
-        if len(lines) > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES):
-            return {"ok": False, "error": f"too many lines in one act ({len(lines)}); at most {MAX_LINES}. "
+        if written > (48 if any(drawing.is_drawing(l) for l in lines) else MAX_LINES) or len(lines) > MAX_PRESSES:
+            return {"ok": False, "error": f"too many lines in one act ({written}, {len(lines)} counted out); at most {MAX_LINES} ({MAX_PRESSES} presses). "
                                           "Nothing was done: split it into smaller batches."}
         if all(SCROLL_LINE.match(l) or READ_LINE.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines) \
                 and any(SCROLL_LINE.match(l) for l in lines) and not any(UNTIL.match(l) for l in lines):
@@ -2339,17 +2356,23 @@ class LiveAgent:
 
     async def _set(self, line: str) -> tuple[str, str]:
         """Move a slider to a value, with its arrow keys, reading it after each step: (what was done, what went wrong)."""
-        name, want = SET_LINE.match(line).groups()
+        name, ref, want = SET_LINE.match(line).groups()
+        given = (getattr(self, "refs", None) or {}).get(ref) if ref else None  # set @t3 "73": the one found before
+        if ref and given is None:
+            return "", f"@{ref} isn't a ref Skyhand gave: use the name, set @\"name\" {want}"
+        name = given.label if given is not None else name
         name = name.strip().rstrip(":").strip() or name  # written as the label reads ("Volume:"): the control is "Volume"
+        name = re.sub(r"\s*[:=]\s*-?[\d.,]+\s*%?$", "", name).strip() or name  # "Volume: 10": its name, with what it holds now
         from .setters import wanted_date
 
         if re.fullmatch(r"\d{1,2}", want.strip()):  # a count behind +/− buttons ("Adults" 2), unless it is a slider
-            f0 = await self.resolver.find(name, wait_s=0.0, strict=True)
+            f0 = given or await self.resolver.find(name, wait_s=0.0, strict=True) or await self._one_control(name)
             if f0 is None or f0.role != "AXSlider":
                 return await self._set_count(name, int(want))
         if (day := wanted_date(want)) is not None:
             return await self._set_date(name, day)
-        f = await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True)
+        f = given or await self.resolver.find(name, wait_s=self.perf.click_wait_strict_s, strict=True) \
+            or await self._one_control(name)
         if f is None or f.role != "AXSlider":
             return "", f"there is no slider called {name!r} on screen"
         goal = slider_value(want)
@@ -2357,9 +2380,13 @@ class LiveAgent:
             return "", f"{want!r} isn't a value a slider can be set to (a number or a time)"
 
         async def now() -> float | None:
-            for e in await self._read_elements(fresh=True) or []:
-                if e.get("role") == "AXSlider" and abs(e["x"] + e["w"] / 2 - f.x) < 400 \
+            sliders = [e for e in await self._read_elements(fresh=True) or [] if e.get("role") == "AXSlider"]
+            for e in sliders:
+                if abs(e["x"] + e["w"] / 2 - f.x) < 400 \
                         and str(e.get("title")).strip().rstrip(":").casefold() == name.split(" near ")[0].casefold():
+                    return slider_value(str(e.get("value") or ""))
+            for e in sliders:  # (named otherwise in the list: the slider at the very spot it was found)
+                if e["x"] <= f.x <= e["x"] + e["w"] and e["y"] <= f.y <= e["y"] + e["h"]:
                     return slider_value(str(e.get("value") or ""))
             return None
 
