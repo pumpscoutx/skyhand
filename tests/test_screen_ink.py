@@ -172,3 +172,90 @@ def test_show_me_how_never_does_a_step_for_the_user():
     a.request, a.user_text = "show me how to open settings", ""
     res = asyncio.run(a._do_act(['click @"Settings"']))
     assert not res["ok"] and "asked to be shown how" in res["error"]
+
+
+def test_tell_me_when_lines():
+    from skyhand.live.agent import TELL_WHEN, WATCH_LINE, watch_says
+
+    assert WATCH_LINE.match('watch "Ready"').group(4) == "Ready"
+    g = WATCH_LINE.match('watch "Uploading" gone say "The upload is done" for 60 min').groups()
+    assert g[3:] == ("Uploading", " gone", "The upload is done", "60")
+    assert WATCH_LINE.match("watch downloads").group(1)
+    assert WATCH_LINE.match('watch folder "C:\\out" "*.pdf"').groups()[1:3] == ("C:\\out", "*.pdf")
+    assert TELL_WHEN.search("tell me when the download finishes") and TELL_WHEN.search("let me know when it says Ready")
+    assert watch_says("Render: READY!", "ready") and not watch_says("Already done", "ready")
+
+
+def _watch_agent(text):
+    from skyhand.live.agent import LiveAgent
+
+    said = []
+    a = LiveAgent.__new__(LiveAgent)
+    a.closed = False
+
+    async def emit(kind, **k):
+        said.append((kind, k.get("text")))
+
+    async def window_text(h):
+        return text[0]
+
+    a.s = type("S", (), {"emit": staticmethod(emit), "front_window": staticmethod(lambda: 7),
+                         "window_text": staticmethod(window_text)})()
+    return a, said
+
+
+def test_tell_me_when_speaks_once_when_the_words_show(monkeypatch):
+    import skyhand.live.agent as agent
+
+    monkeypatch.setattr(agent, "WATCH_POLL_S", 0.01)
+    text = ["Rendering 40%"]
+    a, said = _watch_agent(text)
+
+    async def go():
+        status, err = await a._watch('watch "Done" say "The render is done"')
+        assert not err and "ok: watching" in status
+        await asyncio.sleep(0.05)
+        assert not said
+        text[0] = "Render Done"
+        await asyncio.sleep(0.05)
+        text[0] = "Done again"
+        await asyncio.sleep(0.05)
+
+    asyncio.run(go())
+    assert said == [("say", "The render is done"), ("note", "The render is done")]
+
+
+def test_tell_me_when_it_is_already_so_says_it_now():
+    a, said = _watch_agent(["Status: Ready"])
+    status, err = asyncio.run(a._watch('watch "Ready"'))
+    assert not status and "already says" in err
+
+
+def test_a_download_counts_when_it_has_finished(tmp_path, monkeypatch):
+    import skyhand.live.agent as agent
+
+    monkeypatch.setattr(agent, "WATCH_POLL_S", 0.01)
+    a, said = _watch_agent([""])
+    (tmp_path / "old.txt").write_text("x")
+
+    async def go():
+        status, err = await a._watch(f'watch folder "{tmp_path}"')
+        assert not err
+        part = tmp_path / "big.zip.crdownload"
+        part.write_text("half")
+        await asyncio.sleep(0.1)
+        assert not said
+        part.rename(tmp_path / "big.zip")
+        await asyncio.sleep(1.4)
+
+    asyncio.run(go())
+    assert said and said[0][0] == "say"
+
+
+def test_only_to_be_told_changes_nothing():
+    from skyhand.live.agent import LiveAgent
+
+    a = LiveAgent.__new__(LiveAgent)
+    a.request, a.user_text = "tell me when the upload finishes", ""
+    res = asyncio.run(a._do_act(['click @"Upload"']))
+    assert not res["ok"] and "only asks to be told" in res["error"]

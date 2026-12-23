@@ -19,6 +19,7 @@ import json
 import datetime
 import re
 from pathlib import Path
+import sys
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -58,6 +59,7 @@ Tools:
     circle @"target"   box @"target"   underline @"target"   highlight @"target"   arrow @"target"   label @"target" "a few words"   clear drawing (draws on top of the screen to show the user something: "circle the ...", "point at ...", "show me where ..."; add red, blue, green or yellow at the end for a colour. It changes nothing in the app, is never a click, and fades by itself after a few seconds. Not for making a picture inside a drawing app: that is draw)
     screenshot   screenshot window   screenshot @"target"   (saves a picture of the whole screen, the window in front or one part of it in the user's Screenshots folder and copies it; what you drew on the screen is in it, so draw first for "screenshot this with ... circled". Add a short name in quotes at the end to name the file)
     guide @"target" "Click here to ..." (only when the user asks to be SHOWN HOW, to learn it: points at the target with an arrow and those words and waits until the user clicks it themselves, or types into it when the words start with "Type"; one step at a time, then look at the new screen and guide the next step. Never press, type or choose anything for them in a "show me how")
+    watch "words"   watch "words" gone   watch downloads   watch folder "C:\\path" "*.pdf"   (only for "tell me when ...": watches the window in front for those words to show, or to go away with gone, or the Downloads folder until a download has finished, or a folder for a new file; add say "what to tell the user" and for 60 min if it should watch longer than 30 min. It reads only, keeps watching after this request while the user does other things, and speaks once when it happens. Then call finish saying you'll tell them)
     window "words of its title" (brings a window that is already open to the front, as listed under [Where things stand]: when the request is about a window behind the one in front; it never opens anything)
     media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
     run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
@@ -262,6 +264,12 @@ SHOW_HOW = re.compile(r"^\s*(?:(?:can you|could you|please|hey sky,?)\s+)*(?:sho
                       r"|^\s*(?:(?:can you|could you|please)\s+)*guide\s+me\b", re.I)
 GUIDE_WAIT_S = 90.0  # for the user's own click on a step
 TYPES_WORDS = re.compile(r"^\s*(?:type|enter|write|fill in|put)\b", re.I)
+WATCH_LINE = re.compile(r'^\s*watch\s+(?:(downloads)|folder\s+"([^"]+)"(?:\s+"([^"]+)")?|"([^"]+)"(\s+gone)?)'
+                        r'(?:\s+say\s+["\u201c]([^"\u201d]+)["\u201d])?(?:\s+for\s+(\d+)\s*(?:min|minutes?|m))?\s*$', re.I)
+TELL_WHEN = re.compile(r"^\s*(?:(?:can you|could you|please|hey sky,?)\s+)*(?:tell|let|notify|alert|ping|warn)\s+(?:me\s+)?"
+                       r"(?:know\s+)?(?:when|once|as soon as|if)\b", re.I)
+PARTIAL = (".crdownload", ".part", ".partial", ".download", ".tmp", ".opdownload")
+WATCH_POLL_S, WATCH_DEFAULT_MIN, WATCH_MAX_MIN = 1.0, 30, 240
 INK_CLEAR = re.compile(r"^\s*(?:clear|erase|remove)\s+(?:the\s+|my\s+|all\s+)?(?:drawings?|ink|marks?|circles?)\s*$", re.I)
 MEDIA_LINE = re.compile(r"^\s*media\b", re.I)  # the player in front, directly: media seek 1:23, media pause (act/media.py)
 RUN_LINE = re.compile(r'^\s*run\s+"', re.I)  # a command in a folder of the user's (act/shell.py)
@@ -480,6 +488,35 @@ def slider_value(text: str) -> float | None:
 
 def request_short(request: str) -> str:
     return " ".join((request or "").split())[:300]
+
+
+def watch_says(text: str, words: str) -> bool:
+    """Do these words show in this text (case, spacing and punctuation aside)?"""
+    norm = lambda t: " ".join(re.findall(r"\w+", (t or "").casefold()))
+    return bool(norm(words)) and f" {norm(words)} " in f" {norm(text)} "
+
+
+def downloads_folder() -> Path:
+    """The user's Downloads folder, wherever Windows keeps it."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            import uuid
+            from ctypes import wintypes
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+            u = uuid.UUID("{374DE290-123F-4565-9164-39C4925E467B}")
+            g = GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+            out = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) == 0:
+                p = Path(out.value)
+                ctypes.windll.ole32.CoTaskMemFree(out)
+                return p
+        except Exception:
+            pass
+    return Path.home() / "Downloads"
 
 
 def words_of(text: str) -> list[str]:
@@ -1096,6 +1133,8 @@ class LiveAgent:
 
     async def close(self) -> None:
         self.closed = True
+        for w in list(getattr(self, "_watches", None) or ()):
+            w.cancel()
         self.stop_driving("the session closed")
         self.cancel_tools()
         for t in self.loops:
@@ -1992,6 +2031,9 @@ class LiveAgent:
             done = ""
         asked = self.request or self.user_text or ""
         given = [str(l) for l in (lines.splitlines() if isinstance(lines, str) else lines or ())]
+        if not done and res.get("ok") and TELL_WHEN.search(asked) and given and all(WATCH_LINE.match(l) for l in given) \
+                and all("(ok: watching" in str(d) for d in res.get("done") or ()):
+            done = "I'm watching, and I'll tell you when it happens."
         if not done and res.get("ok") and SHOW_ONLY.search(asked) and not SHOW_ALSO_DOES.search(asked) and given and all(
                 INK_LINE.match(l) for l in given):
             done = "It's marked on your screen."  # (a request only to show something, shown: no turn to say so)
@@ -2053,6 +2095,12 @@ class LiveAgent:
         else:
             lines = list(lines or ())
         asked = self.request or self.user_text or ""
+        if TELL_WHEN.search(asked):
+            doing = [l for l in lines if not (WATCH_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l)
+                                              or WAIT_LINE.match(l) or SCROLL_LINE.match(l))]
+            if doing:  # only to be told: nothing is done to the app
+                return {"ok": False, "error": f"{doing[0].strip()[:60]!r} would change the app, and the request only asks to "
+                        'be told when something happens: watch "words" / watch downloads; nothing was done'}
         if SHOW_HOW.search(asked):
             doing = [l for l in lines if not (GUIDE_LINE.match(l) or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l)
                                               or READ_LINE.match(l) or NOTE_LINE.match(l) or WAIT_LINE.match(l)
@@ -2116,7 +2164,8 @@ class LiveAgent:
         self.failures = failures
         key = policy.batch_key(lines)
         direct = all(MEDIA_LINE.match(l) or RUN_LINE.match(l) or READ_LINE.match(l) or NOTE_LINE.match(l)
-                     or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l) or GUIDE_LINE.match(l) for l in lines)
+                     or INK_LINE.match(l) or INK_CLEAR.match(l) or SNAP_LINE.match(l) or GUIDE_LINE.match(l)
+                     or WATCH_LINE.match(l) for l in lines)
         # (a command or a player reports its own result: the window's last reading will do, not a fresh one of ~0.35 s)
         before = await (self._page_in() if any("@" in l for l in lines)
                         else self._snapshot(recent=True) if direct else self._snapshot(fresh=True))
@@ -2793,8 +2842,10 @@ class LiveAgent:
                     self.acted.append(f"{line.strip()[:120]} -> ({status})")
                     self.last_act_t = self.s.clock.now()
                     continue
-                if INK_LINE.match(line) or INK_CLEAR.match(line) or SNAP_LINE.match(line) or GUIDE_LINE.match(line):
+                if INK_LINE.match(line) or INK_CLEAR.match(line) or SNAP_LINE.match(line) or GUIDE_LINE.match(line) \
+                        or WATCH_LINE.match(line):
                     status, err = await (self._snap(line) if SNAP_LINE.match(line) else
+                                         self._watch(line) if WATCH_LINE.match(line) else
                                          self._guide(line) if GUIDE_LINE.match(line) else self._ink(line))
                     if err:
                         return {"ok": False, "done": done, "error": err}
@@ -4224,6 +4275,80 @@ class LiveAgent:
         return (f"ok: drew {what} {f.label!r} on top of the screen, where the user sees it now (it fades in a few "
                 "seconds; drawing it again is not needed). If that was what the request asked, call finish", "")
 
+    async def _watch(self, line: str) -> tuple[str, str]:
+        """watch ...: started in the background, read-only, until it happens (spoken once) or its time is up."""
+        downloads, folder, pattern, words, gone, say, mins = WATCH_LINE.match(line).groups()
+        mins = min(int(mins or WATCH_DEFAULT_MIN), WATCH_MAX_MIN)
+        if words:
+            hwnd = (getattr(self.s, "front_window", None) or (lambda: 0))()
+            read = getattr(self.s, "window_text", None)
+            if not hwnd or read is None:
+                return "", "the window in front can't be watched here"
+            now = await read(hwnd)
+            there = watch_says(now, words)
+            if there != bool(gone):
+                return "", (f"it already {'says' if there else 'no longer shows'} {words!r}: tell the user now, no watching needed")
+            check = lambda: self._window_turned(read, hwnd, words, bool(gone))
+            what = f"{words!r} to {'go away' if gone else 'show'} in this window"
+            said = say or (f"{words} is gone now." if gone else f"It says {words} now.")
+        else:
+            where = Path(folder).expanduser() if folder else downloads_folder()
+            if not where.is_dir():
+                return "", f"no folder {str(where)!r} here"
+            start = {p.name for p in where.iterdir()}
+            check = lambda: self._folder_turned(where, start, pattern or "*", bool(downloads))
+            what = f"a {'download to finish in' if downloads else 'new file in'} {where}"
+            said = say or ("The download has finished." if downloads else f"A new file is in {where.name}.")
+        watches = getattr(self, "_watches", None)
+        if watches is None:
+            watches = self._watches = set()
+        task = asyncio.create_task(self._watching(check, said.strip()[:200], mins * 60))
+        watches.add(task)
+        task.add_done_callback(watches.discard)
+        return f"ok: watching for {what} (up to {mins} min); it will say {said.strip()[:80]!r} once, then stop", ""
+
+    async def _window_turned(self, read, hwnd: int, words: str, gone: bool) -> str | None:
+        text = await read(hwnd)
+        if not text:
+            return "" if not gone else None  # (the window is closed: "" ends the watch quietly)
+        return "yes" if watch_says(text, words) != gone else None
+
+    async def _folder_turned(self, where: Path, start: set[str], pattern: str, downloads: bool) -> str | None:
+        def look():
+            now = list(where.iterdir())
+            partial = [p for p in now if p.suffix.lower() in PARTIAL]
+            new = [p for p in now if p.name not in start and p.suffix.lower() not in PARTIAL and p.is_file()
+                   and p.match(pattern)]
+            if downloads and partial:
+                return None
+            return (new, {p: p.stat().st_size for p in new}) if new else None
+        first = await asyncio.to_thread(look)
+        if not first:
+            return None
+        await asyncio.sleep(1.0)  # (still growing: not finished)
+        again = await asyncio.to_thread(look)
+        if not again or any(again[1].get(p) != size for p, size in first[1].items()):
+            return None
+        return first[0][0].name
+
+    async def _watching(self, check, said: str, secs: float) -> None:
+        end = time.monotonic() + secs
+        try:
+            while time.monotonic() < end and not self.closed:
+                try:
+                    got = await check()
+                except Exception:
+                    got = None
+                if got == "":
+                    return
+                if got:
+                    await self.s.emit("say", text=said)
+                    await self.s.emit("note", text=said)
+                    return
+                await asyncio.sleep(WATCH_POLL_S)
+        except asyncio.CancelledError:
+            pass
+
     def user_did(self, kind: str, xy: tuple[int, int] | None) -> None:
         """A click or key of the user's own while a step is being shown (from the input monitor's thread)."""
         q, loop = getattr(self, "_guide_q", None), getattr(self, "_guide_loop", None)
@@ -4954,7 +5079,7 @@ class LiveAgent:
         # An action was asked for (no question to answer): look whether the screen shows its result.
         if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
-                and not any(re.match(r"\s*(?:drag|fill|sort|media|run|screen\s?shot)\b", a) for a in self.acted):  # (those were checked as they were done;
+                and not any(re.match(r"\s*(?:drag|fill|sort|media|run|screen\s?shot|watch)\b", a) for a in self.acted):  # (those were checked as they were done;
             # a command's output and its report of the folder are its evidence, judged below, not a picture)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
             lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
@@ -5027,6 +5152,9 @@ class LiveAgent:
                 and all(set(words_of(m.group(1))) & set(words_of(request))
                         for a in self.acted for m in [re.search(r"\(ok: drew [a-z ]+? '([^']+)'", a)] if m):
             p = 1.0  # (only shown, around what the request names: nothing in the app changed)
+        elif not problems and self.acted and TELL_WHEN.search(request) \
+                and all(WATCH_LINE.match(a.rpartition(" -> ")[0]) and "(ok: watching" in a for a in self.acted):
+            p = 1.0  # (watching, which is all that can be done now: it speaks when it happens)
         elif not problems and self.acted and SNAP_ONLY.search(request) and not SHOW_ALSO_DOES.search(request) \
                 and all((INK_LINE.match(a.rpartition(" -> ")[0]) and "(ok: drew" in a)
                         or (SNAP_LINE.match(a.rpartition(" -> ")[0]) and "(ok: saved" in a) for a in self.acted) \

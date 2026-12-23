@@ -1087,6 +1087,30 @@ def _the_reader() -> "_Reader | None":
     return _reader
 
 
+def window_text(hwnd: int, max_chars: int = 20_000) -> str:
+    """Everything one window says, in front or not: its title, then its page's text in one call where it offers
+    that, else the names and values of what is in it. For watching a window without touching it."""
+    r = _the_reader()
+    if r is None or not hwnd or not r.user32.IsWindow(wintypes.HWND(hwnd)):
+        return ""
+    title = ctypes.create_unicode_buffer(512)
+    r.user32.GetWindowTextW(wintypes.HWND(hwnd), title, 512)
+    with r._lock:
+        try:
+            for _, _, rng in r._page_ranges(hwnd):
+                text = tidy_text(r._range_text(rng, max_chars))
+                if text:
+                    return f"{title.value}\n{text}"
+        except OSError:
+            pass
+        try:
+            els = r._read_window(hwnd)
+        except OSError:
+            els = []
+    parts = [title.value] + [" ".join(x for x in (e.name, e.value) if x) for e in els]
+    return "\n".join(p for p in parts if p)[:max_chars]
+
+
 def read_below(max_chars: int = 6000) -> str:
     """The text that is there but scrolled out of view ("" when none, or off Windows)."""
     r = _the_reader()

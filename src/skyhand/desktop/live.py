@@ -523,6 +523,19 @@ class WindowsLiveHost:
         """Wake a page that shows nothing to read although its tab is in front."""
         return bool(await self._on_screen_thread("nudge_page", times, default=False))
 
+    def front_window(self) -> int:
+        """The window in front (0 where that can't be told)."""
+        try:
+            import ctypes
+
+            return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+        except Exception:
+            return 0
+
+    async def window_text(self, hwnd: int) -> str:
+        """All one window says, in front or not (for watching it, read-only)."""
+        return str(await self._on_screen_thread("window_text", hwnd, default="") or "")
+
     async def read_below(self, max_chars: int = 6000) -> str:
         """The text scrolled out of view in the window in front."""
         return str(await self._on_screen_thread("read_below", max_chars, default="") or "")
