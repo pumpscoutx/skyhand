@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import re
 
-from .resolve import (NEAR, ORDINALS, ROLE_WORDS, _centre, candidate_text, exact_matches, match_ax, score_candidate,
-                      words)
+from .resolve import (NEAR, ORDINALS, PICTURE, ROLE_WORDS, _centre, candidate_text, exact_matches, match_ax,
+                      score_candidate, words)
 
 CLICK_MIN_SCORE = 0.72
 CLICK_AMBIGUITY_GAP = 0.12
@@ -416,6 +416,20 @@ def affirm_grounder_point(
     return m
 
 
+def click_proved_by_new_text(target: str, before: set[str], after: set[str]) -> bool:
+    """A vision click on an icon: new words on screen that match what was asked for count as proof (no picture re-check)."""
+    if not PICTURE.search(target) or not before or not after:
+        return False
+    new = after - before
+    if not new:
+        return False
+    want = {w for w in words(target) if len(w) > 2} or set(words(target))
+    if not want:
+        return False
+    blob = " ".join(new).casefold()
+    return any(w.casefold() in blob for w in want)
+
+
 def validate_resolved_click(
     desc: str,
     found,
@@ -463,7 +477,8 @@ def validate_resolved_click(
     if found.via.startswith("grounder"):
         if found.score < GROUNDER_MIN_SCORE:
             return "vision match was too weak; read() and use the exact accessibility name with @\"…\"."
-        if candidates and "+unlisted" not in found.via and affirm_grounder_point(desc, found.x, found.y, candidates, request=request) is None:
+        if (candidates and "+unlisted" not in found.via and not PICTURE.search(desc)
+                and affirm_grounder_point(desc, found.x, found.y, candidates, request=request) is None):
             return "vision pointed at the wrong control; read() and click @\"…\" using the on-screen name."
     elif found.score < CLICK_MIN_SCORE:
         return "match score too low — be more specific (near …, second …, exact label)."

@@ -361,6 +361,15 @@ class ExtensionLink:
             return
         if kind == "ping":
             await self.send(type="pong")
+        elif kind == "page.dirty":
+            eng = getattr(self.app, "live_engine", None) if self.app is not None else None
+            host = getattr(eng, "host", None) if eng is not None else None
+            if host is not None:
+                host.invalidate_elements()
+                host._elements = None
+                seen = getattr(host, "_page_items", None)
+                if seen is not None:
+                    host._page_items = None
         elif kind == "page.result":
             fut = self._pages.get(int(msg["id"]))
             if fut is not None and not fut.done():

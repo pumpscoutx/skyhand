@@ -4836,9 +4836,14 @@ class LiveAgent:
         els = await self._read_elements(fresh=True)
         if els is None:
             return ""
+        after = self._snap_of(els)
+        if before is not None and after is not None:
+            from .click_guard import click_proved_by_new_text
+
+            if click_proved_by_new_text(found.label, before, after):
+                return ""
         if els and hit_at_point(els, found.x, found.y, found.label):
             return ""
-        after = self._snap_of(els)
         if before is not None and after is not None and after != before:
             return ""
         if not els:

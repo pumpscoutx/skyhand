@@ -66,6 +66,16 @@
         "content/overlay.js"
       ],
       "run_at": "document_end"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content/page_dirty.js"
+      ],
+      "run_at": "document_end"
     }
   ],
   "web_accessible_resources": [

@@ -30,6 +30,15 @@ def test_a_miss_is_kept_on_this_pc_only(tmp_path, monkeypatch):
     assert len(list(tmp_path.glob("*.json"))) == misses.KEEP
 
 
+def test_new_on_screen_text_that_matches_the_icon_counts_as_proof():
+    from skyhand.live.click_guard import click_proved_by_new_text
+
+    before = {"AXStaticText 'Tools'"}
+    after = before | {"AXStaticText 'Last clicked: bell'"}
+    assert click_proved_by_new_text("bell icon", before, after)
+    assert not click_proved_by_new_text("Save", before, after)
+
+
 def test_an_icon_next_to_a_name_is_looked_for_in_that_row():
     from skyhand.live.resolve import anchored
 
@@ -39,3 +48,12 @@ def test_an_icon_next_to_a_name_is_looked_for_in_that_row():
     assert thing == "heart icon" and y <= 150 and y + h >= 170 and y + h < 214
     assert anchored("heart icon", els, None, 1280, 720) is None
     assert anchored("heart icon near Nobody", els, None, 1280, 720) is None
+
+
+def test_a_grounder_pick_of_an_icon_is_not_blocked_by_accessibility_at_the_point():
+    from skyhand.live.click_guard import validate_resolved_click
+    from skyhand.live.resolve import Found
+
+    cands = [{"role": "AXGroup", "title": "", "x": 10, "y": 10, "w": 200, "h": 40}]
+    f = Found(30, 30, "trash can icon", "grounder:test", 1.0, 0.9)
+    assert validate_resolved_click("trash can icon", f, cands, "click the trash can icon") == ""

@@ -87,7 +87,7 @@ async function discoverBrain() {
 // Loaded from a folder ("Load unpacked"), the browser keeps running the code it read when it started, even after an
 // app update wrote new files there. So what the files hold now is compared with what they held when this ran first:
 // changed, the extension reloads itself and runs the new code.
-const OWN_FILES = ["manifest.json", "background.js", "page_read.js", "page_media.js", "page_act.js", "ui/format.js"];
+const OWN_FILES = ["manifest.json", "background.js", "page_read.js", "page_media.js", "page_act.js", "content/page_dirty.js", "ui/format.js"];
 async function filesStamp() {
   try {
     const parts = await Promise.all(OWN_FILES.map((f) => fetch(chrome.runtime.getURL(f), { cache: "no-store" }).then((r) => (r.ok ? r.text() : ""))));
@@ -701,6 +701,12 @@ function openPalette(tabId) {
   }
   return ok;
 }
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "page.dirty" && ws && ws.readyState === WebSocket.OPEN) {
+    send({ type: "page.dirty", tabId: sender.tab && sender.tab.id });
+  }
+});
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   await ready;
