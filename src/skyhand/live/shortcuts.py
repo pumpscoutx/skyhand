@@ -18,6 +18,7 @@ from . import places
 
 # "Search the web for ..." when no site is named. A setting, not a rule: any engine's address works.
 WEB_SEARCH_URL = os.environ.get("SKYHAND_SEARCH_URL", "https://www.google.com/search?q={q}")
+PAGE_ADDRESS = re.compile(r"^\s*Page address:\s*", re.I)  # (how the address is written in a page's text; not part of it)
 SEARCH_FIELD = 'click @"search field"'  # whatever the page or app calls it: matched by kind, not by name
 
 POLITE = r"^(?:(?:hey|ok|okay)\s+)?(?:sky(?:hand)?[,\s]+)?(?:please\s+|can you\s+|could you\s+|would you\s+|i want to\s+|i'?d like to\s+)*"
@@ -51,6 +52,7 @@ class Shortcut:
     then: list[str] = field(default_factory=list)  # act lines once it is open
     complete: bool = True  # False: the model carries on from there
     app: str | None = None  # an installed app to open or bring forward, not an address
+    here: bool = False  # on the page in front: nothing to open
 
 
 def normalize_spoken(text: str) -> str:
@@ -84,12 +86,13 @@ def plan(text: str, address: str = "") -> Shortcut | None:
     t = normalize_spoken(text)
     if not t or len(t) > 300:
         return None
+    address = PAGE_ADDRESS.sub("", address or "").strip()
     more = request_has_more_work(t)
     m = SEARCH_HERE.match(t)
     if m and address:
         q = re.sub(r"\s+and (?:tell|give|let).+$", "", _query(m), flags=re.I).strip()
         if q:
-            return Shortcut(address, f"Searched here for {q!r}", then=_search_lines(q), complete=not ASKS_ANSWER.search(t))
+            return Shortcut(address, f"Searched here for {q!r}", then=_search_lines(q), complete=not ASKS_ANSWER.search(t), here=True)
     m = SEARCH_WEB.match(t)
     if m and not more and _query(m):
         return _web(_query(m))

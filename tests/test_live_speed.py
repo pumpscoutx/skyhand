@@ -434,14 +434,54 @@ def test_a_connection_that_hangs_is_tried_again(monkeypatch):
             pass
 
         async def connect(self):
-            tries.append(1)
+            tries.append(self)
             if len(tries) < 3:
                 await asyncio.sleep(5)
 
+        async def close(self):
+            closed.append(self)
+
+    closed = []
     monkeypatch.setattr(gemini, "GeminiLiveSession", Session)
-    monkeypatch.setattr(gemini, "CONNECT_TRIES_S", (0.02, 0.02, 0.5))
-    asyncio.run(gemini.GeminiLiveBackend("m", api_key="k").connect("", []))
-    assert len(tries) == 3
+    monkeypatch.setattr(gemini, "CONNECT_AT_S", (0.0, 0.02, 0.04, 9.0))
+
+    async def run():
+        b = gemini.GeminiLiveBackend("m", api_key="k")
+        await b.connect("", [])
+        await asyncio.sleep(0.02)
+        return b
+
+    b = asyncio.run(run())
+    assert len(tries) == 3 and b.session is tries[2]  # the first that is ready, and no more are started
+    assert closed == tries[:2]  # the others don't stay open
+
+
+def test_a_slow_connection_still_wins_and_a_dead_one_ends(monkeypatch):
+    import pytest
+
+    from skyhand.live import gemini
+
+    class Session:
+        def __init__(self, **kw):
+            made.append(self)
+            self.n = len(made)
+
+        async def connect(self):
+            await asyncio.sleep(0.06 if self.n == 1 and slow else 9)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(gemini, "GeminiLiveSession", Session)
+    monkeypatch.setattr(gemini, "CONNECT_AT_S", (0.0, 0.02))
+    monkeypatch.setattr(gemini, "CONNECT_LIMIT_S", 0.2)
+    made, slow = [], True
+    b = gemini.GeminiLiveBackend("m", api_key="k")
+    asyncio.run(b.connect("", []))
+    assert b.session is made[0] and len(made) == 2
+    made, slow = [], False
+    with pytest.raises(TimeoutError):
+        asyncio.run(gemini.GeminiLiveBackend("m", api_key="k").connect("", []))
 
 
 def test_bare_names_in_a_drag_are_things_to_move_too():

@@ -139,7 +139,9 @@ class _UITelemetry(Telemetry):
             self.forward({"kind": "thinking", "turn": fields.get("turn"), "elements": fields.get("elements", 0)})
         elif type_ == "rejected":
             self.forward({"kind": "note", "text": f"skipped {fields.get('raw', '')!s:.80}: {fields.get('reason')}"})
-        elif type_ in {"provider_error", "decision_error"}:
+        elif type_ == "provider_retry" and not fields.get("partial"):
+            self.forward({"kind": "note", "text": "The model didn't answer. Asking it again. Is the internet connection slow?"})
+        elif type_ == "provider_error":  # (a side question that failed is only logged: the task goes on without it)
             self.forward({"kind": "note", "text": str(fields.get("error") or type_)[:200]})
 
 

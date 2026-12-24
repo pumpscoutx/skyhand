@@ -68,6 +68,7 @@ def element_line(el: dict) -> str:
     return line + (f' = "{value}"' if value and value != name else "")
 
 
+FIRST_WORD_S = (25.0, 45.0, 60.0)  # an online model that says nothing for this long is asked again
 MAX_DONE_REJECTIONS = 3  # the model said done and the check disagreed this often: stop, don't loop
 SETTLE_STILL_S = 0.2  # after an action, the screen is "done" once it has not changed for this long
 SETTLE_MAX_S = 1.0  # ...or after this long at most (a video or animation never stops)
@@ -980,10 +981,19 @@ class Brain:
         """The model's reply, surviving a dropped connection: a reply that fails before
         its first word is asked for again; one that fails part way ends the turn (the
         commands already written stand) and the next turn continues from the screen."""
+        online = str(getattr(self.provider, "base_url", "") or "").startswith("https://")  # (a model on this computer may load first)
         for attempt in range(attempts):
             got = False
+            stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
             try:
-                async for chunk in self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens):
+                if online and hasattr(stream, "__anext__"):
+                    try:
+                        first = await asyncio.wait_for(stream.__anext__(), FIRST_WORD_S[min(attempt, len(FIRST_WORD_S) - 1)])
+                    except StopAsyncIteration:
+                        return
+                    got = True
+                    yield first
+                async for chunk in stream:
                     got = True
                     yield chunk
                 return

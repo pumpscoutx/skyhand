@@ -52,3 +52,23 @@ def test_a_real_refusal_is_not_retried():
     brain.provider = Flaky(provider, fail=5, exc=ProviderError("OpenRouter did not accept that key"))
     result = asyncio.run(brain.run("test"))
     assert result.status == "error" and brain.provider.calls == 1
+
+
+def test_an_online_model_that_never_answers_is_asked_again(monkeypatch):
+    from skyhand.brain import loop
+
+    class Silent(Flaky):
+        base_url = "https://model.example/v1"
+
+        async def stream(self, messages, **kw):
+            self.calls += 1
+            if self.calls == 1:
+                await asyncio.sleep(30)
+            async for c in self.inner.stream(messages, **kw):
+                yield c
+
+    monkeypatch.setattr(loop, "FIRST_WORD_S", (0.05, 5.0))
+    brain, provider, backend, _ = make('click 10 10\ndone "ok"\n')
+    brain.provider = Silent(provider)
+    result = asyncio.run(brain.run("test"))
+    assert result.status == "done" and brain.provider.calls == 2

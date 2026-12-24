@@ -32,6 +32,9 @@ class _Orb:
     def key(self, ch):
         self.typed.append(ch)
 
+    def nav(self, vk):
+        return False
+
 
 def _lp(x: int, y: int) -> int:
     return (y << 16) | (x & 0xFFFF)

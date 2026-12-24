@@ -48,7 +48,8 @@ def usage_from(meta: dict[str, Any]) -> Usage:
     return u
 
 
-CONNECT_TRIES_S = (4.0, 6.0, 10.0)
+CONNECT_AT_S = (0.0, 1.5, 4.0, 8.0)  # connecting takes about half a second: when it doesn't, another try starts beside it
+CONNECT_LIMIT_S = 20.0
 
 
 class GeminiLiveBackend:
@@ -83,22 +84,52 @@ class GeminiLiveBackend:
         )
         self.session: GeminiLiveSession | None = None
         self.frames_sent = 0
+        self._closing: set[asyncio.Task] = set()
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
-        self.session = GeminiLiveSession(
-            model=self.model,
-            api_key=self._key,
-            base_url=self.base_url,
-            config=self.config,
-            system_instruction=system,
-            tools=tools,
-        )
-        for wait_s in CONNECT_TRIES_S:  # a connection that hangs is opened again rather than waited for
-            try:
-                return await asyncio.wait_for(self.session.connect(), wait_s)
-            except (TimeoutError, asyncio.TimeoutError, OSError):
-                if wait_s == CONNECT_TRIES_S[-1]:
-                    raise
+        """The first line that is ready is the one used. On a network that drops out for a moment a try can hang for
+        many seconds while a new one gets through at once, so a second starts beside it instead of after it."""
+        def fresh() -> GeminiLiveSession:
+            return GeminiLiveSession(model=self.model, api_key=self._key, base_url=self.base_url, config=self.config,
+                                     system_instruction=system, tools=tools)
+
+        tries: dict[asyncio.Task, GeminiLiveSession] = {}
+        loop = asyncio.get_running_loop()
+        t0, starts, lost = loop.time(), list(CONNECT_AT_S), None
+        try:
+            while True:
+                now = loop.time() - t0
+                if starts and now >= starts[0]:
+                    starts.pop(0)
+                    s = fresh()
+                    tries[asyncio.create_task(s.connect())] = s
+                    continue
+                if now >= CONNECT_LIMIT_S or not tries and not starts:
+                    raise lost or TimeoutError("no answer from the live model")
+                until = min(CONNECT_LIMIT_S, starts[0] if starts else CONNECT_LIMIT_S) - now
+                if not tries:
+                    await asyncio.sleep(max(until, 0))
+                    continue
+                done, _ = await asyncio.wait(tries, timeout=max(until, 0.001), return_when=asyncio.FIRST_COMPLETED)
+                for t in done:
+                    if t.exception() is None:
+                        self.session = tries.pop(t)
+                        return
+                    tries.pop(t)
+                    lost = t.exception()
+                    if not isinstance(lost, (TimeoutError, OSError)):
+                        raise lost  # (refused, a wrong key: trying again gives the same answer)
+        finally:
+            for t, s in tries.items():
+                t.cancel()
+                self._closing.add(c := asyncio.create_task(self._drop(t, s)))
+                c.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _drop(t: asyncio.Task, s: GeminiLiveSession) -> None:
+        """A try that wasn't needed is closed, so it doesn't stay open at the other end."""
+        await asyncio.gather(t, return_exceptions=True)
+        await s.close()
 
     @property
     def reconnects(self) -> int:

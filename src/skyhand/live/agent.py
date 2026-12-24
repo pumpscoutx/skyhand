@@ -33,7 +33,7 @@ from ..osinfo import IS_WINDOWS
 from ..types import Frame, ToolSpec
 from .base import LiveBackend, LiveEvent, Usage
 from ..act.focus import failed
-from . import drawing, harness, places, policy, reflex, shortcuts
+from . import drawing, harness, places, policy, reflex, second_look, shortcuts
 from .perf import LivePerf, live_perf
 from .rank import ranking
 from .click_guard import grid_cell
@@ -632,6 +632,11 @@ _COMMON = {w for w in ("the", "and", "was", "were", "has", "have", "had", "are",
                         "on", "at", "by", "to", "a", "an", "be", "been", "not", "but", "also", "then", "than")}
 
 
+def sent_and_confirmed(request: str, screen: str) -> bool:
+    """The page says that what was sent was taken (booked, ordered, saved), and shows no error."""
+    return has_consequence(request) and bool(SUCCESS.search(screen)) and not FAILURE.search(screen)
+
+
 def asks_only_what_was_done(request: str, acted: list[str]) -> bool:
     """Does every word of the request that names something (not filler) show up in what was done? Then nothing it
     asks for was left out ("choose Portugal and set the volume to 73", after both were done)."""
@@ -901,6 +906,7 @@ def looks_like_address(line: str) -> bool:
     return bool(re.match(rf"^[\w-]+(\.[\w-]+)+\.[{_TLD}](/\S*)?$", low, re.I)
                 or re.match(rf"^[\w-]+\.{_TLD}(/\S*)?$", low, re.I))
 DOWNLOAD = re.compile(r"\bdownload", re.I)
+DOWNLOAD_WAIT_S = 1.5  # after a click that showed nothing, how long a file asked for is looked out for
 PARTIAL = (".crdownload", ".part", ".tmp", ".partial", ".download")
 VALUE = re.compile(r"\d+(?:[.,:]\d+)*")
 
@@ -1081,6 +1087,7 @@ class LiveAgent:
         self.acted: list[str] = []  # what act carried out since begin(), with results: evidence for finish
         self.clicks: list[dict] = []  # each click: what was asked, what was chosen, and whether it took (for measuring)
         self._downloads_before: dict[str, set[str]] = {}
+        self._files_told: set[str] = set()
         self.driving = False  # Skyhand keeps the request going until finish confirms it (see _drive)
         self.drive_steps = 0
         self.finish_rejections = 0
@@ -2494,7 +2501,7 @@ class LiveAgent:
         if after == before:
             return {"ok": True, "changed": f"Nothing new {took}: the page is not loading, so act on what is there."}
         self._after = after = await self._page_in() or after
-        self.seen_text = (getattr(self, "seen_text", "") + "\n" + "\n".join(sorted(after - before)))[-200_000:]
+        self.seen_text = (getattr(self, "seen_text", "") + "\n" + "\n".join(self._as_read(after - before)))[-200_000:]
         self._screen_text_cache = None
         return {"ok": True, "changed": f"{self._describe_change(before, after)} ({took})",
                 "screen": await self._screen_context(SCREEN_IN_RESULT)}
@@ -3411,7 +3418,7 @@ class LiveAgent:
                        f"{self._last_found.label} looks different now (the text on screen is the same).")
         after = getattr(self, "_after", None)
         if after is not None and before is not None:  # what an action brought up has been seen, read() or not
-            self.seen_text = (getattr(self, "seen_text", "") + "\n" + "\n".join(sorted(after - before)))[-200_000:]
+            self.seen_text = (getattr(self, "seen_text", "") + "\n" + "\n".join(self._as_read(after - before)))[-200_000:]
         if after is not None and before is not None and re.match(r"\s*press\s+(?:enter|return)\b", lines[-1], re.I):
             end = time.monotonic() + ENTER_WAIT_S
             while after != before and all(FIELD_LINE.match(l) for l in after - before) and time.monotonic() < end:
@@ -3458,6 +3465,9 @@ class LiveAgent:
         readable = before is not None and after is not None and not simulated
         if typed_ok and res.get("ok") and changed.startswith("Nothing"):
             changed = "The typed text now shows on screen."
+        if changed.startswith("Nothing") and self._downloads_before and any(re.match(r"(click|double|press)\b", a) for a in done):
+            wait = DOWNLOAD_WAIT_S if DOWNLOAD.search(self.request or self.user_text or "") else 0.0
+            changed = await self._came_down(wait) or changed
         note, self._drawn_note = getattr(self, "_drawn_note", ""), ""
         if note and (not changed or changed.startswith("Nothing")):
             changed = note  # a click on drawn words: Windows' list can't see the change, the drawing shows it
@@ -3576,6 +3586,30 @@ class LiveAgent:
             return None
         return {f"{e.get('role', '')} '{e.get('title') or e.get('label') or ''}'"
                 + (f" = '{e['value']}'" if e.get("value") else "") for e in els}
+
+    def _as_read(self, labels: set[str]) -> list[str]:
+        """Labels in the order they stand on the page: sorted by letter, a value ends up away from the words that say
+        what it is, and the finish check then can't tell what "8123" was."""
+        cache = getattr(self, "_screen_cache", None)
+        order: dict[str, int] = {}
+        for i, e in enumerate((cache[1] if cache else None) or []):
+            for label in self._snap_of([e]):
+                order.setdefault(label, i)
+        return sorted(labels, key=lambda l: (order.get(l, len(order)), l))
+
+    async def _came_down(self, wait_s: float = 0.0) -> str:
+        """A file that arrived since the request began and wasn't spoken of yet: the page itself often shows nothing."""
+        told = self._files_told
+        end = time.monotonic() + wait_s
+        while True:
+            new = [f for d, was in self._downloads_before.items() for f in await asyncio.to_thread(_listing, d) - was - told]
+            whole = [f for f in new if not f.endswith(PARTIAL)]
+            if new and (whole or time.monotonic() >= end):
+                told.update(new)
+                return (f"Downloaded: {', '.join(sorted(whole)[:3])}." if whole else "A download has started.")
+            if time.monotonic() >= end:
+                return ""
+            await asyncio.sleep(0.1)
 
     async def _snapshot(self, *, fresh: bool = False, recent: bool = False) -> set[str] | None:
         return self._snap_of(await self._read_elements(fresh=fresh, recent=recent))
@@ -4527,7 +4561,9 @@ class LiveAgent:
         self._shortcut_busy = True
         try:
             try:
-                if not already_home:
+                if sc.here:
+                    pass  # the page in front is the one meant: opening it again would lose the user's place on it
+                elif not already_home:
                     opened_at = self.s.clock.now()
                     await opener(sc.url)
                     await self.s.ring.wait_for(lambda f: f.t > opened_at, timeout=8)
@@ -4543,7 +4579,8 @@ class LiveAgent:
             self._nav_hint = {"host": host, "search_page": on_page_search, "url": sc.url}
             self._shortcut_opened_url = sc.url
             self._shortcut_opened_did = sc.did
-            self.acted.append(f"open {base} -> ok")
+            if not sc.here:
+                self.acted.append(f"open {base} -> ok")
             if not already_home or sc.then:
                 await self.s.emit("note", text=sc.did)
             pref = await self.tool_read(SCREEN_IN_RESULT)
@@ -4556,7 +4593,7 @@ class LiveAgent:
                     err = str(res.get("error", ""))
                     if res.get("ok") or "could not find" not in err or self.s.clock.now() > end:
                         break
-                    if line == shortcuts.SEARCH_FIELD and end - self.s.clock.now() < 7.5:
+                    if line == shortcuts.SEARCH_FIELD and (sc.here or end - self.s.clock.now() < 7.5):
                         await self._act(['click @"search"'])  # some show the field only after its button
                     await asyncio.sleep(0.25)
                 if not res.get("ok"):
@@ -5351,6 +5388,10 @@ class LiveAgent:
             out = f' The safe way out is click @"{candidate_text(inside[0])}".' if inside else ""
             return (f"click missed {found.label!r}: a window or notice is in front of the page and takes the clicks. Deal with it "
                     f"first (its buttons: {names}).{out} Then click {found.label!r} again.")
+        if getattr(self, "_downloads_before", None) and DOWNLOAD.search(f"{self.request or self.user_text} {found.label}") \
+                and (got := await self._came_down(DOWNLOAD_WAIT_S)):
+            self._drawn_note = got  # (the click worked: what it brought is a file, not a change on the page)
+            return ""
         return (f"click missed {found.label!r}: read() and try click @\"…\" with the exact on-screen name.")
 
     async def _drawn_reacted(self, found) -> str:
@@ -5458,6 +5499,7 @@ class LiveAgent:
         self._focus_field = None
         self._nav_hint = None
         self._downloads_before = {d: _listing(d) for d in getattr(self.s, "download_dirs", [])}
+        self._files_told = set()
         self._dismissed = set()
         self._opened = {}
         self._stumbles = {}
@@ -5709,7 +5751,7 @@ class LiveAgent:
             self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
             return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the newest frame and go on."}
         # An action was asked for (no question to answer): look whether the screen shows its result.
-        if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not downloaded and not problems \
+        if not goal and getattr(self.backend, "pictures_in_messages", False) and self.acted and not (DOWNLOAD.search(request) and self._files_told) and not problems \
                 and not ASKS_ANSWER.search(request) and not ASKS_PLAN.search(request) \
                 and not any(re.match(r"\s*(?:drag|fill|sort|media|run|screen\s?shot|watch|remember|forget)\b", a)
                             for a in self.acted) \
@@ -5724,6 +5766,9 @@ class LiveAgent:
                                              "Don't ask for a trace of them; judge the end result)" if earlier else "")
                                           + (" (every part that is named can be recognised in the drawing)" if drew else
                                              " (what a screen can't show, like the inside of a closed folder, counts as done)"))
+            if lacking and not drew and sent_and_confirmed(request, fresh.get("text") or ""):
+                self.trace.append({"t": round(self.s.clock.now(), 3), "form_confirmed": lacking[:160]})
+                lacking = ""  # (a form that was taken is gone from the page: its details are checked in the steps, below)
             if lacking:
                 self._looks += 1
                 why = f"the picture of the screen doesn't show all of it yet: missing {lacking}"
@@ -5833,8 +5878,8 @@ class LiveAgent:
                        if earlier else "")
                     + "\nJudge from the final screen together with these actions: fields filled earlier may no longer be "
                       "visible after a submit."
-                    + (f"\nWhat the screen showed earlier (to check the choice the request asks for):\n"
-                       f"{chr(10).join(l for l in self.seen_text.splitlines() if VALUE.search(l))[-1500:]}"
+                    + (f"\nWhat the pages of this request showed, in the order they were read (the names and values of the "
+                       f"things to choose from):\n{second_look.pages(self.seen_text)}"
                        if CHOOSING.search(request) or ASKS_ANSWER.search(request) else "")
                     + ("\nWhat the commands Skyhand ran printed, and what they made or changed in the folder (sizes, how "
                        "long a sound or video plays): judge by this whether they did what was asked. It was read from the disk "
@@ -5868,7 +5913,15 @@ class LiveAgent:
                 p = None
                 self._judge_why = ("the check didn't answer in time" if isinstance(exc, (asyncio.TimeoutError, TimeoutError))
                                    else f"the check failed ({type(exc).__name__}: {str(exc)[:120]})")
-            if p is not None and p < FINISH_THRESHOLD:
+            lacking = ""
+            if p is not None and p < FINISH_THRESHOLD and frame is None and getattr(self.decider, "provider", None) is not None:
+                whole, lacking = await second_look.look(self.decider.provider, text)
+                self.trace.append({"t": round(self.s.clock.now(), 3), "second_look": whole, "missing": lacking, "p": p})
+                if whole:
+                    p = FINISH_THRESHOLD
+            if p is not None and p < FINISH_THRESHOLD and lacking:
+                problems.append(f"not all of it is done or right yet: {lacking}")
+            elif p is not None and p < FINISH_THRESHOLD:
                 ran = getattr(self, "_ran", None)
                 problems.append("the answer leaves out or gets wrong something the screen or the command output shows: "
                                 "read it again, all of it, and answer from it (asked which or what things: name every one "

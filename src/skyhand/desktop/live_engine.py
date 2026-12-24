@@ -38,11 +38,11 @@ def _debug(**kw) -> None:
 
 
 def _online() -> bool:
-    """Can this PC look up the live model's address at all?"""
+    """Can this PC reach the live model's address now? (Looking it up isn't enough: Windows remembers addresses.)"""
     import socket
 
     try:
-        socket.getaddrinfo("generativelanguage.googleapis.com", 443)
+        socket.create_connection(("generativelanguage.googleapis.com", 443), timeout=2.5).close()
         return True
     except OSError:
         return False

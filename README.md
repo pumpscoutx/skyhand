@@ -30,7 +30,7 @@
 <p align="center">
   <a href="#see-it-work"><b>Demo</b></a> ·
   <a href="#download"><b>Download</b></a> ·
-  <a href="#whats-new-in-037"><b>What's new</b></a> ·
+  <a href="#whats-new-in-038"><b>What's new</b></a> ·
   <a href="#connect-a-model"><b>Connect a model</b></a> ·
   <a href="#how-fast-is-it"><b>Speed</b></a> ·
   <a href="#under-the-hood"><b>Under the hood</b></a> ·
@@ -48,8 +48,8 @@ with express delivery"*. Skyhand starts while you are still talking, checks ever
 it's really done.
 
 > [!NOTE]
-> **New in 0.3.7:** connecting takes one step, right when Skyhand first opens: paste a Gemini key, or press Connect for
-> your Claude or ChatGPT plan. A plan alone now runs everything, games included. [All changes ↓](#whats-new-in-037)
+> **New in 0.3.8:** finished work is recognised as finished, downloads are noticed at the first click, and a shaky
+> internet connection no longer ends a request. [All changes ↓](#whats-new-in-038)
 
 ## See it work
 
@@ -80,7 +80,18 @@ end of a chess game won in 42.2 s. <a href="docs/media/demo.mp4"><b>Watch the MP
 <p align="center"><sub>A whole game in real time: 39 moves, checkmate in 42.2 s, against Stockfish set to 2800 Elo on our own
 <a href="evals/arena">test board</a>. <a href="https://pumpscoutx.github.io/skyhand/media/chess.mp4"><b>Watch the clip</b></a></sub></p>
 
-## What's new in 0.3.7
+## What's new in 0.3.8
+
+| | |
+|---|---|
+| **Done means done** | The finish check turned down long requests that were carried out correctly, and forms whose page confirmed them. It now goes through the request detail by detail, and when something really is missing it says what. |
+| **Downloads noticed at once** | A page often shows nothing when a download starts, so Sky clicked the link again and again. It now looks for the new file. |
+| **"Search this site" stays on the site** | It could end up on a web search instead. It now uses the search on the page in front, without reloading it. |
+| **Shaky internet** | A connection that hangs is tried again right away, a model that doesn't answer is asked again, and the message says so in plain words. |
+
+<a id="whats-new-in-037"></a>
+<details>
+<summary><b>What came in 0.3.7</b></summary>
 
 | | |
 |---|---|
@@ -88,6 +99,8 @@ end of a chess game won in 42.2 s. <a href="docs/media/demo.mp4"><b>Watch the MP
 | **Every Gemini key works** | Google AI Studio gives out keys that look different from the old ones. Skyhand used to turn the new ones away; now it simply tries them. |
 | **A plan is enough** | Without a Gemini key, your Claude or ChatGPT plan now drives the same live tools: it reads pages by name, checks its work, and can play games with an engine. It takes a few seconds longer per step than the live Gemini model. |
 | **Opens a page and works on it in one go** | Opening an address and then clicking or typing in the same step failed every time, whichever model was connected. Fixed. |
+
+</details>
 
 <a id="whats-new-in-036"></a>
 <details>

@@ -387,3 +387,31 @@ def test_what_an_action_brought_up_counts_as_seen():
     a, _ = session("find the price", LIST, [*LIST, item("AXTab", "Cheapest from 44 euros", y=90)], Judge())
     asyncio.run(a.tool_act(['click @"Ferns"']))
     assert "44 euros" in a.seen_text
+
+
+def test_what_was_seen_is_kept_in_page_order():
+    """Sorted by letter, "8123" stood far from "listens on port" and right answers were turned down."""
+    from skyhand.live.agent import LiveAgent
+
+    a = LiveAgent.__new__(LiveAgent)
+    els = [{"role": "AXStaticText", "title": t} for t in ("The server listens on port", "8123", "by default.", "A footer")]
+    a._screen_cache = (0.0, els)
+    got = a._as_read(a._snap_of(els))
+    assert [g.split("'")[1] for g in got] == ["The server listens on port", "8123", "by default.", "A footer"]
+    assert a._as_read({"AXStaticText 'gone'"}) == ["AXStaticText 'gone'"]
+
+
+def test_a_file_that_arrives_shows_that_the_click_worked(tmp_path):
+    import asyncio
+
+    from skyhand.live.agent import LiveAgent
+
+    a = LiveAgent.__new__(LiveAgent)
+    (tmp_path / "old.csv").write_text("x")
+    a._downloads_before, a._files_told = {str(tmp_path): {"old.csv"}}, set()
+    assert asyncio.run(a._came_down()) == ""
+    (tmp_path / "report.csv").write_text("x")
+    assert asyncio.run(a._came_down()) == "Downloaded: report.csv."
+    assert asyncio.run(a._came_down()) == ""  # said once
+    (tmp_path / "big.crdownload").write_text("x")
+    assert asyncio.run(a._came_down()) == "A download has started."
