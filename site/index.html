@@ -182,7 +182,7 @@ h2 .serif { color: var(--accent); font-size: 1.07em; letter-spacing: -.02em; }
 .demo-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--ink-3); }
 .demo-bar span { margin-left: 10px; font: 12.5px/1 var(--mono); color: var(--on-ink-2); }
 .demo-frame img, .demo-frame video { display: block; width: 100%; height: auto; }
-.chess-clip { margin-top: clamp(48px, 6vw, 88px); }
+.chess-clip { margin: clamp(48px, 6vw, 88px) 0 0; }
 .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 18px 4px 0; font-size: 14px; color: var(--on-ink-2); }
 .caption a { color: var(--on-ink); }
 
@@ -483,8 +483,8 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
       <div class="head">
         <p class="label">Demo</p>
         <div>
-          <h2 data-split>Two real runs, <span class="serif">in real time.</span></h2>
-          <p class="sub" data-fade>Each request is spoken. The pill at the top appears when Skyhand hears “Hey Sky”, then shows what it is doing, then the result.</p>
+          <h2 data-split>Real runs, <span class="serif">in real time.</span></h2>
+          <p class="sub" data-fade>The first two requests are spoken, the chess game is typed. The pill at the top appears when Skyhand hears “Hey Sky”, then shows what it is doing, then the result.</p>
         </div>
       </div>
       <figure style="margin:0">
@@ -496,7 +496,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
       </figure>
       <figure class="chess-clip">
         <div class="demo-frame" data-grow>
-          <div class="demo-bar" aria-hidden="true"><i></i><i></i><i></i><span>a whole chess game · real time</span></div>
+          <div class="demo-bar" aria-hidden="true"><i></i><i></i><i></i><span>skyhand · chess</span></div>
           <video src="media/chess.mp4" poster="media/chess.jpg" width="1280" height="720" controls muted playsinline preload="none" aria-label="Skyhand plays White against Stockfish set to 2800 Elo and wins by checkmate in 39 moves"></video>
         </div>
         <figcaption class="caption"><span>One sentence in, 39 moves out: checkmate in 42.2 seconds with a real mouse, against Stockfish set to 2800 Elo. Our own board, no cuts.</span><a href="https://github.com/pumpscoutx/skyhand#whats-new-in-036">How it plays →</a></figcaption>
