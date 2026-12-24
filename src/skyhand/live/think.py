@@ -12,6 +12,7 @@ import asyncio
 import os
 
 THINKER = os.environ.get("SKYHAND_THINKER", "claude-plan:claude-sonnet-5-5")
+THINK_MAX_S = 25.0  # it usually takes about 3 s; a call that hangs must not hold up the whole request
 THINK_SYSTEM = ("You are the careful thinker behind a fast screen assistant. You get one question and what is on the "
                 "screen. Think it through properly, then answer with only the decision, short and exact (a move, a "
                 "choice, the words to type), the way the question asks for it. No preamble.")
@@ -24,7 +25,12 @@ async def think(question: str, context: str = "", config=None, spec: str = "") -
 
     provider = get_provider(spec or THINKER, config)
     text = question.strip() + (f"\n\nWhat is on the screen:\n{context.strip()[:12000]}" if context.strip() else "")
-    out = []
-    async for piece in provider.stream([Message("system", THINK_SYSTEM), Message("user", text)], max_tokens=600):
-        out.append(piece)
-    return "".join(out).strip()
+
+    async def whole() -> str:
+        return "".join([piece async for piece in provider.stream(
+            [Message("system", THINK_SYSTEM), Message("user", text)], max_tokens=600)]).strip()
+
+    try:
+        return await asyncio.wait_for(whole(), THINK_MAX_S)
+    except asyncio.TimeoutError:
+        raise RuntimeError(f"no answer in {THINK_MAX_S:g} s") from None

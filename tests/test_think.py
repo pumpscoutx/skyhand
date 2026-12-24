@@ -35,3 +35,30 @@ def test_the_engine_takes_a_free_queen():
     c = start_cells()
     c.update({"e2": "empty", "e4": "white pawn", "d7": "empty", "d5": "black queen", "d8": "empty"})
     assert asyncio.run(think.move(c, "w")) == "e4d5"
+
+
+def test_a_thinker_that_hangs_gives_up(monkeypatch):
+    """A call that never answers held a request for minutes: it ends, and the live model decides itself."""
+    from skyhand import providers
+    from skyhand.live import think as thinker
+    from skyhand.live.agent import LiveAgent
+
+    class Hangs:
+        async def stream(self, messages, **kw):
+            await asyncio.sleep(60)
+            yield "too late"
+
+    monkeypatch.setattr(providers, "get_provider", lambda *a, **k: Hangs())
+    monkeypatch.setattr(thinker, "THINK_MAX_S", 0.05)
+    a = LiveAgent.__new__(LiveAgent)
+    a.s, a.request, a.user_text = None, "pick one", ""
+
+    async def nothing(**kw):
+        return []
+
+    async def text(**kw):
+        return {"ok": True, "text": ""}
+
+    a._read_elements, a.tool_read = nothing, text
+    got = asyncio.run(asyncio.wait_for(a.tool_think("which one?"), 5))
+    assert not got["ok"] and "decide yourself" in got["error"] and "no answer" in got["error"]

@@ -3913,8 +3913,9 @@ class LiveAgent:
         if got is None and (seen := await self._play_seen(until_over)) is not None:
             return seen  # (a board that is only drawn, followed by its picture)
         if got is None:
-            return {"ok": False, "error": "play best needs a board whose squares are named by place (e2, f3 ...) on screen. "
-                    "Decide each move yourself (think helps), one move per act."}
+            return {"ok": False, "error": "no whole board is in view. If part of it is cut off or covered, bring all of it into "
+                    "view first (click its window's Maximise button, or scroll), start the game if it isn't running, then "
+                    "play best again. If all of it shows, decide each move yourself (think helps), one move per act."}
         cells, pos = got
         solver = solvers.for_board(cells)
         if solver is None:

@@ -23,6 +23,7 @@ FINAL_STOPS = ("the user took over", "you stopped it", "too many", "the finish c
 REQUEST_LIMIT_S = 300.0
 SLOW_CONNECT_S = 4.0  # connecting usually takes under a second
 SILENT_RESUME_S = 7.0  # it usually answers in under a second: after this long a new line is opened
+LONG_STEP_S = 10.0  # one step that shows nothing for this long: the pill says it is still at work
 SILENT_LOST_S = 15.0  # the model said nothing at all for this long in the middle of its turn: the line is dead
 QUIET_DONE_S = 2.0  # default; overridden from cfg.live_quiet_done_s in LiveEngine
 STABLE_WORDS_S = 0.48  # default; overridden from cfg.live_stable_words_s in LiveEngine
@@ -368,6 +369,7 @@ class LiveEngine:
                 return {"status": "done", "summary": (summ[:1].upper() + summ[1:])[:400] if summ else summ,
                         "ms": round((time.monotonic() - started) * 1000)}
             wait_s = self._perf.drive_poll_s if getattr(self, "_perf", None) else 0.05
+            told_at = -1.0  # the quiet stretch already spoken of
             while time.monotonic() - started < REQUEST_LIMIT_S:
                 await asyncio.sleep(wait_s)
                 if host.killswitch.stopped:
@@ -377,6 +379,9 @@ class LiveEngine:
                     agent.stop_driving("finish: confirmed")
                     return self._done(started, oc.get("answer") or oc.get("summary") or "")
                 last = max(agent._last_event_t, agent.last_tool_t or 0.0)
+                if agent.tasks and last != told_at and host.clock.now() - last > LONG_STEP_S:
+                    told_at = last
+                    self.emit({"kind": "note", "text": "Still working on this step."})
                 resume = getattr(agent, "resume", None)
                 more = resume is not None and getattr(agent, "resumes", 99) < 3 and agent.may_act
                 silent = not agent.tasks and (more and getattr(agent, "_owed_t", 0.0) > 0 or not agent._turn_ended) and \
