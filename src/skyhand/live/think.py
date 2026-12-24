@@ -18,12 +18,22 @@ THINK_SYSTEM = ("You are the careful thinker behind a fast screen assistant. You
                 "choice, the words to type), the way the question asks for it. No preamble.")
 
 
+def _thinker(config) -> str:
+    """The strong model through the Claude plan; without that program, the model the user connected."""
+    from ..providers import plans
+
+    if not THINKER.startswith("claude-plan:") or plans.find_program("claude"):
+        return THINKER
+    mine = str(getattr(config, "provider", "") or "")
+    return mine if mine and not mine.startswith("fake") else THINKER
+
+
 async def think(question: str, context: str = "", config=None, spec: str = "") -> str:
     """One hard question to the strong model; its short answer."""
     from ..providers import get_provider
     from ..providers.base import Message
 
-    provider = get_provider(spec or THINKER, config)
+    provider = get_provider(spec or _thinker(config), config)
     text = question.strip() + (f"\n\nWhat is on the screen:\n{context.strip()[:12000]}" if context.strip() else "")
 
     async def whole() -> str:

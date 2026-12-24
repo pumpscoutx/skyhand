@@ -315,7 +315,7 @@ Report vulnerabilities privately; see [SECURITY.md](../SECURITY.md).
 
 ## FAQ
 
-**Do I need an API key?** No. Connect the Claude or ChatGPT plan you already have, sign in with OpenRouter, or use a local model through Ollama. The Demo model runs offline for a first look.
+**Do I need an API key?** Not with a Claude or ChatGPT plan, OpenRouter, or a local model through Ollama. A Gemini key is the fastest way: a live model then watches the screen. The Demo model runs offline for a first look.
 
 **Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 

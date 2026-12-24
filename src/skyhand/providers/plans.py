@@ -32,7 +32,7 @@ PLANS = {
                         "irm https://claude.ai/install.ps1 | iex"],
         "install_unix": ["/bin/sh", "-c", "curl -fsSL https://claude.ai/install.sh | bash"],
         "login": ["auth", "login"],
-        "default_model": "haiku", "models": ["haiku", "sonnet"],
+        "default_model": "sonnet", "models": ["sonnet", "haiku"],
     },
     "chatgpt-plan": {
         "name": "ChatGPT plan", "maker": "OpenAI", "program": "codex", "plans": "ChatGPT Plus or Pro",

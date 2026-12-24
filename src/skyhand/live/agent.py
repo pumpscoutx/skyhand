@@ -3286,10 +3286,10 @@ class LiveAgent:
                 elif verb in ("type", "press"):
                     effect_wait_s = max(effect_wait_s, float(getattr(perf, "change_wait_s", 0.08)))
                 if verb == "goto":
-                    seen = self._opened[resolved] = self._opened.get(resolved, 0) + 1
-                    if seen > MAX_STARTS_OVER:
+                    times = self._opened[resolved] = self._opened.get(resolved, 0) + 1
+                    if times > MAX_STARTS_OVER:
                         return {"ok": False, "done": done, "error": "You have opened this address "
-                                f"{seen - 1} times already and it went the same way. Don't start over: try something "
+                                f"{times - 1} times already and it went the same way. Don't start over: try something "
                                 "different from where you are, or tell the user plainly what the page says."}
                 opener = getattr(self.s, "open_url", None) if verb == "goto" else None
                 if opener is not None and needs_what_is_open(request) and self._theirs(await self._snapshot(recent=True) or set()):

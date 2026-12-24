@@ -30,8 +30,8 @@
 <p align="center">
   <a href="#see-it-work"><b>Demo</b></a> ·
   <a href="#download"><b>Download</b></a> ·
-  <a href="#whats-new-in-035"><b>What's new</b></a> ·
-  <a href="#use-the-plan-you-already-pay-for"><b>Use your plan</b></a> ·
+  <a href="#whats-new-in-037"><b>What's new</b></a> ·
+  <a href="#connect-a-model"><b>Connect a model</b></a> ·
   <a href="#how-fast-is-it"><b>Speed</b></a> ·
   <a href="#under-the-hood"><b>Under the hood</b></a> ·
   <a href="#privacy-and-control"><b>Privacy</b></a> ·
@@ -48,20 +48,17 @@ with express delivery"*. Skyhand starts while you are still talking, checks ever
 it's really done.
 
 > [!NOTE]
-> **New in 0.3.6:** Sky plays chess on boards that are only drawn, as on most chess sites: it finds the board on
-> screen, learns how that site draws its pieces, and plays a whole game against the computer at about a second a
-> move. It also finishes requests sooner, types whole passages on typing tests, and works in windows the browser
-> extension can't see. [All changes ↓](#whats-new-in-036)
+> **New in 0.3.7:** connecting takes one step, right when Skyhand first opens: paste a Gemini key, or press Connect for
+> your Claude or ChatGPT plan. A plan alone now runs everything, games included. [All changes ↓](#whats-new-in-037)
 
 ## See it work
 
 <p align="center">
-  <img src="docs/media/demo.gif" width="100%" alt="Skyhand hears Hey Sky, works out 15% of 2,340 in Calculator, then books two window seats on a flight, in real time">
+  <img src="docs/media/demo.gif" width="100%" alt="Skyhand opens directions to JFK in Google Maps, finds an article on Wikipedia, and finishes a chess game">
 </p>
-<p align="center"><sub>Two real runs on Windows, in real time. Each request is spoken (a computer voice played into Skyhand
-in place of the microphone); the widget at the top appears when Skyhand hears "Hey Sky". The flight site is a demo page
-that records what was booked: both runs were checked, and were right.
-<a href="docs/media/demo.mp4"><b>Watch the MP4 with sound</b></a></sub></p>
+<p align="center"><sub>Real runs on a Windows PC, in real time: Google Maps in 7.5 s (12 s the first time), Wikipedia in 8.7 s, and the
+end of a chess game won in 42.2 s. <a href="docs/media/demo.mp4"><b>Watch the MP4</b></a> ·
+<a href="https://pumpscoutx.github.io/skyhand/#demo"><b>All clips</b></a></sub></p>
 
 ## Download
 
@@ -72,7 +69,8 @@ that records what was booked: both runs were checked, and were right.
 | **Chrome · Edge · Brave** | From the app: Settings → Browser → **Set up** ([other ways](extension/README.md#install)) | Click the Skyhand icon for the listening pill, or press <kbd>Alt</kbd>+<kbd>K</kbd>. |
 
 > [!TIP]
-> No API key needed. Connect the **Claude** or **ChatGPT** plan you already pay for, in one click.
+> Skyhand is free; the model is yours. Paste a [Gemini key](https://aistudio.google.com/apikey) (fastest, has a free
+> tier), or connect the **Claude** or **ChatGPT** plan you already pay for. [How to connect ↓](#connect-a-model)
 > Once installed, Skyhand keeps itself up to date: new versions download in the background, are checked against
 > their published SHA-256, and install the next time it starts.
 
@@ -82,7 +80,18 @@ that records what was booked: both runs were checked, and were right.
 <p align="center"><sub>A whole game in real time: 39 moves, checkmate in 42.2 s, against Stockfish set to 2800 Elo on our own
 <a href="evals/arena">test board</a>. <a href="https://pumpscoutx.github.io/skyhand/media/chess.mp4"><b>Watch the clip</b></a></sub></p>
 
-## What's new in 0.3.6
+## What's new in 0.3.7
+
+| | |
+|---|---|
+| **Connect in one step** | A new Skyhand opens on three choices: a Gemini key, your Claude plan, your ChatGPT plan. The rest is one click away. |
+| **Every Gemini key works** | Google AI Studio gives out keys that look different from the old ones. Skyhand used to turn the new ones away; now it simply tries them. |
+| **A plan is enough** | Without a Gemini key, your Claude or ChatGPT plan now drives the same live tools: it reads pages by name, checks its work, and can play games with an engine. It takes a few seconds longer per step than the live Gemini model. |
+| **Opens a page and works on it in one go** | Opening an address and then clicking or typing in the same step failed every time, whichever model was connected. Fixed. |
+
+<a id="whats-new-in-036"></a>
+<details>
+<summary><b>What came in 0.3.6</b></summary>
 
 | | |
 |---|---|
@@ -95,6 +104,8 @@ that records what was booked: both runs were checked, and were right.
 | **Typing tests** | Text drawn letter by letter is read as whole words, so a passage is typed in full. |
 | **No silent waiting** | A call for a second opinion that hangs is given up after 25 seconds, and a step that takes long says it is still running. |
 | **Any browser window** | When the page in front belongs to another profile or an app window, Sky reads it through Windows instead of relying on the extension's answer about a different tab. |
+
+</details>
 
 <details>
 <summary><b>What came in 0.3.5</b></summary>
@@ -185,34 +196,36 @@ written and carries on from the screen.
 <table>
 <tr>
 <td width="50%"><img src="docs/media/widget.png" alt="The listening widget: listening, hearing your words, working, done"></td>
-<td width="50%"><img src="docs/media/cursor-card.png" alt="Skyhand choosing two window seats on a seat map, with the widget showing what it is doing"></td>
+<td width="50%"><img src="docs/media/cursor-card.png" alt="Skyhand opening directions in Google Maps, with its own pointer and the widget showing the step"></td>
 </tr>
 <tr>
 <td align="center"><sub>Opening Skyhand starts listening. One line shows your words, then what it's doing, then the result.</sub></td>
-<td align="center"><sub>Picking window seats from a seat map. The widget always shows what Skyhand is doing, with Stop.</sub></td>
+<td align="center"><sub>Opening directions in Google Maps. The widget always shows what Skyhand is doing, with Stop.</sub></td>
 </tr>
 </table>
 
-## Use the plan you already pay for
+## Connect a model
 
-<img src="docs/media/settings.png" width="340" align="right" alt="Settings: Claude plan in use, Connect your ChatGPT plan">
+<img src="docs/media/settings.png" width="340" align="right" alt="The first screen: Google Gemini, Claude plan or ChatGPT plan">
 
-Settings → Model → **Claude plan** or **ChatGPT plan** → **Connect**.
+The first time Skyhand opens, it asks which model to use. Once, about a minute.
 
-Skyhand installs the maker's official app if it's missing (`claude` from Anthropic, `codex` from OpenAI) and opens
-that app's own sign-in page in your browser. Your sign-in stays with the official app: Skyhand never sees, stores or
-forwards it.
+**With a Gemini key (fastest).** Click **Google Gemini** → **Get a key**, copy the key from Google AI Studio, paste it,
+press **Use this model**. A live model then watches your screen while it works. There is a free tier; on it, Google may
+use what you send to improve its products.
 
-Every task gets the same prompt and the same screenshots whichever model runs it, so tasks behave the same on your
-plan.
+**With a plan you already pay for.** Click **Claude plan** or **ChatGPT plan** → **Connect**. Skyhand installs the maker's
+official app if it's missing (`claude` from Anthropic, `codex` from OpenAI) and opens that app's own sign-in page. Your
+sign-in stays with that app: Skyhand never sees, stores or forwards it.
 
 | You have | Connect with |
 |---|---|
+| Nothing yet | **Google Gemini**: get a key, paste it |
 | Claude Pro or Max | **Claude plan** |
 | ChatGPT Plus or Pro | **ChatGPT plan** |
 | An OpenRouter account | **Sign in**: hundreds of models |
-| An OpenAI, Anthropic or Gemini key | **Paste it** (Gemini has a free tier) |
-| A GPU | **Ollama** or **LM Studio**: private, no key |
+| An OpenAI or Anthropic key | **Paste it** |
+| A GPU | **Ollama** or **LM Studio**: private, no key, for simpler tasks |
 
 <br clear="right">
 
@@ -220,33 +233,30 @@ plan.
 <summary><b>Why not my Gemini subscription?</b></summary>
 
 Google doesn't allow other apps to use Gemini subscriptions (Google AI Pro or Ultra), so Skyhand doesn't offer it.
-Use a free Gemini API key from Google AI Studio instead.
+Use a Gemini API key from Google AI Studio instead: it has a free tier.
 </details>
 
 ## How fast is it?
 
-<p align="center"><img src="docs/media/speed.svg" width="100%" alt="Median time from request to finished task: 2.3 s, 3.2 s and 5.9 s"></p>
+<p align="center"><img src="docs/media/speed.svg" width="100%" alt="Google Maps directions 7.5 s, Wikipedia 8.7 s, a whole chess game 42.2 s"></p>
 
-| Task (live, on the real desktop) | Result | Time |
+| Asked for | Where | Time |
 |---|---|---|
-| "Hey Sky, open the calculator and work out 15% of 2,340" (spoken) | 351 | 14 s from the first word |
-| "Hey Sky, book the cheapest nonstop flight to Lisbon on Friday for two… window seats…" (spoken) | right flight, seats, name and total, 4 of 4 runs | 29–54 s |
-| "What's 15% of 2,340" in Calculator (typed) | 351 | 6 s |
-| "Buy the cheapest headphones with express delivery…" | correct order, single submit | 7.4 s |
-| "Book a table for 4 on Friday at 7:30, window seat…" | every field right | 4–19 s, depending on the network |
+| "Show me driving directions from Times Square to JFK Airport" | Google Maps | 7.5 s (about 12 s the first time) |
+| "Look up Ada Lovelace, then open the article on the machine she wrote programs for" | Wikipedia | 8.7 s |
+| "Play this test and get as far as you can" | Human Benchmark, chimp test | 10 levels, 85 of 85 squares right, 81 s; 13 squares in 3.2 s |
+| A whole chess game against Stockfish set to 2800 Elo | our own [test board](evals/arena) | 39 moves, checkmate in 42.2 s |
+| A whole chess game against the site's 300-rated computer | chess.com | 19 to 26 moves, 50 to 63 s |
 
 <details>
 <summary><b>How these numbers are measured</b></summary>
 
-- **Release check** (`evals/run.py`): Skyhand's real prompt and real screenshots of small task pages. Each reply is
-  executed in headless Edge, and the page itself records what was submitted, so a run only passes if the order or
-  booking is exactly right.
-- **Model choice:** seven vision models were compared on the same check. Gemini 3.1 Flash Lite was both the fastest
-  and the most accurate; a Claude Pro plan passes the same check too.
-- **Live tasks:** timed from the request to Skyhand's final step on a real Windows desktop.
-- **Spoken tasks:** the real app, listening for "Hey Sky", with a recorded request played in place of the microphone.
-  The flight booking used Gemini 3.5 Flash: right 4 of 4 times. Gemini 3.1 Flash Lite, quicker on short tasks, got
-  this long one fully right 0 of 4 times, so pick a stronger model for long, many-step tasks.
+- **Single filmed runs, not averages**, with a Gemini key on one Windows PC, from the request to the result on screen.
+  Your network and the site decide part of it. The clips are on [the site](https://pumpscoutx.github.io/skyhand/#demo).
+- **The Maps time is a repeat.** A request Sky has done before is done again without asking the model.
+- **Chess moves come from Stockfish** running on your computer. Sky reads the board, clicks the moves and stops at the end.
+- **Try it yourself:** `python evals/run.py <model>` runs Skyhand's real prompt on small task pages that record what was
+  submitted, so a run only passes if the order or booking is exactly right.
 </details>
 
 ## Under the hood
@@ -309,7 +319,7 @@ Report vulnerabilities privately: [SECURITY.md](SECURITY.md).
 <details>
 <summary><b>FAQ</b></summary>
 
-**Do I need an API key?** No. Connect your Claude or ChatGPT plan, sign in with OpenRouter, or run a local model.
+**Do I need an API key?** Not with a Claude or ChatGPT plan. A Gemini key is the fastest way, and has a free tier.
 
 **Will it take over my mouse?** On Windows it uses the real mouse and keyboard, like a person, and pauses the moment
 you touch them. The Mac app can also work inside an app without moving your pointer.
@@ -365,7 +375,7 @@ own releases with `SKYHAND_UPDATE_REPO=you/your-repo`.
 - [x] Automatic, verified updates
 - [x] Element tables on Windows (UI Automation)
 - [x] Natural on-device voice; engines for known games; a thinker for hard decisions
-- [ ] Boards drawn as pictures with no square names, for the engines
+- [x] Boards drawn as pictures with no square names, for the engines
 - [ ] Signed and notarized downloads
 - [ ] The extension on the Chrome Web Store
 - [ ] Listening widget and window checks on the Mac

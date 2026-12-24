@@ -23,6 +23,9 @@ export function mountModels(root, api) {
   let busy = "";
   let browsing = false; // show every provider (always, until a real model is connected)
 
+  let more = false; // nothing connected yet: the first few ways to start, the others behind one click
+  const FIRST = 3;
+
   root.innerHTML = `
     <div class="card group models">
       <div class="models-head"><h3>Model</h3><span class="model-chip" data-ready="false"><i></i><span></span></span></div>
@@ -44,7 +47,7 @@ export function mountModels(root, api) {
     chip.querySelector("span").textContent = cur.ready ? "Ready" : "Needs setup";
     $(".models-current").innerHTML = cur.ready
       ? `Using <b>${esc(cur.name)}</b>${cur.model ? ` · <code>${esc(cur.model)}</code>` : ""}${cur.key_source ? ` <span class="faint">· key in ${esc(cur.key_source)}</span>` : ""}`
-      : `Pick a model below to start. ${cur.choice !== "fake" ? `<b>${esc(cur.name)}</b> needs a key.` : ""}`;
+      : "Connect one of these and you're ready. It takes a minute, once.";
     if (cur.ready && cur.vendor && cur.vendor.endsWith("-plan")) $(".models-current").innerHTML = `Using your <b>${esc(cur.name)}</b>${cur.model && cur.model !== "default" ? ` · <code>${esc(cur.model)}</code>` : ""}`;
     $(".models-why p").textContent = st.not_possible;
     // Connected to a real model: keep the card to one line until the user wants to change it.
@@ -53,7 +56,8 @@ export function mountModels(root, api) {
     $(".choices").hidden = settled;
     $(".models-why").hidden = settled;
 
-    $(".choices").innerHTML = st.choices.map((c) => {
+    const few = !cur.ready && !more && !(open && st.choices.findIndex((c) => c.id === open) >= FIRST);
+    $(".choices").innerHTML = st.choices.filter((c, i) => !few || i < FIRST).map((c) => {
       const active = cur.choice === c.id;
       const plan = c.plan || {};
       const planOk = c.kind === "plan" && plan.installed && plan.signed_in;
@@ -66,6 +70,10 @@ export function mountModels(root, api) {
         <span class="choice-state" data-ok="${c.kind === "demo" || c.key_saved || !!c.running || planOk}">${active ? "In use" : state}</span>
       </button>`;
     }).join("");
+    if (few && st.choices.length > FIRST) {
+      $(".choices").insertAdjacentHTML("beforeend", `<button class="link models-more" type="button">More ways to connect</button>`);
+      $(".models-more").onclick = () => { more = true; render(); };
+    }
     for (const b of root.querySelectorAll(".choice")) b.addEventListener("click", () => toggle(b.dataset.id));
     $(".models-change").onclick = () => { browsing = true; render(); };
     renderConfigure();

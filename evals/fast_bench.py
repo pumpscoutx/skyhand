@@ -295,7 +295,7 @@ async def run_live(worker: Worker, cfg, name: str, model: str) -> dict:
     tab, clock, store, capturer, executor, ks = await _setup(worker, cfg, start)
     decider = get_decider(task_decider_spec(cfg), cfg)
     host = BrowserLiveHost(tab, clock, capturer, executor, ks, decider, cfg, [str(worker.dl)])
-    backend = make_backend(f"gemini-live:{model}", cfg, silence_ms=cfg.live_silence_ms)
+    backend = make_backend(model if model.startswith("brain:") else f"gemini-live:{model}", cfg, silence_ms=cfg.live_silence_ms)
     agent = LiveAgent(host, backend, Resolver(host.ax_query, None, capturer.ring.newest, chooser=decider), decider)
     host.agent = agent
     said: list[str] = []
@@ -400,7 +400,7 @@ class BrowserLiveHost:
         from skyhand.safety import SafetyGate
 
         self.tab, self.clock, self.capturer, self.ring = tab, clock, capturer, capturer.ring
-        self.killswitch = killswitch
+        self.killswitch, self.executor, self.live = killswitch, executor, True
         self.download_dirs = download_dirs
         self.job = None
         self.agent = None

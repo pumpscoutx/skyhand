@@ -111,6 +111,7 @@ public enum BrainLaunch {
         let patterns = [(#"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=\-]{6,}"#, "$1 [redacted]"),
                         (#"\bsk-[A-Za-z0-9_\-]{8,}"#, "[redacted]"),
                         (#"\bAIza[0-9A-Za-z_\-]{30,}"#, "[redacted]"),
+                        (#"\bAQ\.[0-9A-Za-z_\-]{20,}"#, "[redacted]"),
                         (#"([?&](?:key|api[_-]?key|access[_-]?token|token)=)[^&\s"']+"#, "$1[redacted]")]
         for (p, r) in patterns {
             t = t.replacingOccurrences(of: p, with: r, options: [.regularExpression, .caseInsensitive])

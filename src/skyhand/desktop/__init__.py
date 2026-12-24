@@ -957,6 +957,8 @@ class AppLink:
             await self.send(**reply, rid=msg.get("rid"))
             if reply["type"] == "models.saved":
                 app.warm_plan()
+                if app.live_engine is not None and not app.live_engine.busy:
+                    await app.live_engine.close()  # (it still holds the model connected before)
                 app.voice_wait_for_wake()
                 app.broadcast()
         elif kind == "task.start":

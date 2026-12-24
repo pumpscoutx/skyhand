@@ -1012,6 +1012,23 @@ class WindowsLiveHost:
         }
 
 
+THROUGH_THE_BRAIN = {"claude-plan", "chatgpt-plan", "openrouter", "openai", "anthropic"}
+
+
+def live_spec(cfg) -> str:
+    """The model that drives the live tools: the realtime one when its key is there, else the one the user connected
+    (a plan, OpenRouter, a key), so that everything Skyhand can do works with either. A model on this computer keeps
+    the loop: it is too small for the live tools."""
+    from ..cli import _vendor_has_key
+
+    if _vendor_has_key(cfg, cfg.live_provider):
+        return cfg.live_provider
+    vendor = cfg.provider.partition(":")[0].strip().lower()
+    if vendor in THROUGH_THE_BRAIN and _vendor_has_key(cfg, cfg.provider):
+        return f"brain:{cfg.provider}"
+    return cfg.live_provider
+
+
 async def open_live(cfg, emit=None, live: bool = True, provider: str | None = None, on_audio=None,
                     connect: bool = True):
     """A running live agent on this PC: (host, agent). Close both with `close_live`. With
@@ -1023,7 +1040,7 @@ async def open_live(cfg, emit=None, live: bool = True, provider: str | None = No
 
     host = await WindowsLiveHost(cfg, emit, live, on_audio).open()
     try:
-        backend = make_backend(provider or cfg.live_provider, cfg, silence_ms=cfg.live_silence_ms)
+        backend = make_backend(provider or live_spec(cfg), cfg, silence_ms=cfg.live_silence_ms)
         grounder = None
         if cfg.grounder:
             try:

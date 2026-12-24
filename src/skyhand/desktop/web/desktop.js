@@ -191,7 +191,14 @@ function renderComposer() {
   $(".run-label").textContent = busy ? "Working…" : mode === "live" ? "Run" : "Preview";
   const notice = $(".notice");
   notice.hidden = !noModel && conn === "connected";
-  notice.textContent = conn === "unpaired" ? "This window has expired. Open Skyhand from its tray icon." : noModel ? "Connect a model to start: Settings → Model." : "Connecting…";
+  notice.textContent = conn === "unpaired" ? "This window has expired. Open Skyhand from its tray icon." : noModel ? "" : "Connecting…";
+  if (noModel && conn === "connected") {
+    const go = h("button", "link");
+    go.type = "button";
+    go.textContent = "Connect a model to start";
+    go.addEventListener("click", () => setView("settings"));
+    notice.append(go);
+  }
   const chips = $(".examples");
   if (!chips.childElementCount) {
     const recent = (state.recent || []).slice(0, 2);

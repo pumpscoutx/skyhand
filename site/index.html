@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#f2ede3">
 <meta property="og:title" content="Skyhand: say it, Skyhand does it">
 <meta property="og:description" content="A voice-first agent for your computer. Reads the screen by name, acts while the model is still writing, checks its own work.">
-<meta property="og:image" content="https://pumpscoutx.github.io/skyhand/media/icon-clear.png">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://pumpscoutx.github.io/skyhand/media/chess.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:creator" content="@naolgr">
 <link rel="icon" href="media/favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -182,7 +182,13 @@ h2 .serif { color: var(--accent); font-size: 1.07em; letter-spacing: -.02em; }
 .demo-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--ink-3); }
 .demo-bar span { margin-left: 10px; font: 12.5px/1 var(--mono); color: var(--on-ink-2); }
 .demo-frame img, .demo-frame video { display: block; width: 100%; height: auto; }
-.chess-clip { margin: clamp(48px, 6vw, 88px) 0 0; }
+.chess-clip { margin: 0; }
+.clips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(20px, 2.4vw, 32px); margin-top: clamp(40px, 5vw, 72px); }
+.clips figure { margin: 0; }
+.clips .demo-frame { border-radius: 16px; box-shadow: none; }
+.clips figcaption { margin: 16px 2px 0; font-size: 14px; color: var(--on-ink-2); }
+.clips figcaption b { display: block; margin-bottom: 6px; font-weight: 500; color: var(--on-ink); }
+@media (max-width: 860px) { .clips { grid-template-columns: minmax(0, 1fr); } }
 .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 18px 4px 0; font-size: 14px; color: var(--on-ink-2); }
 .caption a { color: var(--on-ink); }
 
@@ -420,7 +426,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
   <div class="hero" id="top">
     <div class="wrap">
       <div class="hero-top">
-        <a class="label live" href="#how"><span>Skyhand <b>0.3</b> · reads the screen by name · updates itself</span></a>
+        <a class="label live" href="#how"><span>Skyhand <b>0.3.7</b> · your key or your plan, set up in one step</span></a>
         <span class="label">Voice agent for Windows</span>
       </div>
       <h1 data-split="hero"><span class="l1">Say it.</span> <span class="l2"><span class="serif">Sky</span> does it.</span></h1>
@@ -441,7 +447,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
             <li><span>01</span>Free and open source</li>
             <li><span>02</span>Windows 10 and 11</li>
             <li><span>03</span>No admin prompt</li>
-            <li><span>04</span>Use your Claude or ChatGPT plan</li>
+            <li><span>04</span>Gemini key, Claude or ChatGPT plan</li>
           </ul>
         </div>
 
@@ -465,8 +471,8 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
       </div>
 
       <div class="proof" aria-label="In numbers" data-rise>
-        <div><b><span data-to="6" class="num">6</span> s</b><p>a typed Calculator task, start to answer</p></div>
-        <div><b>4<span>/</span>4</b><p>spoken flight bookings exactly right</p></div>
+        <div><b>7.5 s</b><p>directions to the airport on Google Maps</p></div>
+        <div><b>85<span>/</span>85</b><p>memory-test squares in the right order, no strikes</p></div>
         <div><b>0</b><p>telemetry. Timing logs stay on your computer</p></div>
         <div><b>MIT</b><p>open source, built in the open</p></div>
       </div>
@@ -483,24 +489,31 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
       <div class="head">
         <p class="label">Demo</p>
         <div>
-          <h2 data-split>Real runs, <span class="serif">in real time.</span></h2>
-          <p class="sub" data-fade>The first two requests are spoken, the chess game is typed. The pill at the top appears when Skyhand hears “Hey Sky”, then shows what it is doing, then the result.</p>
+          <h2 data-split>Real sites, <span class="serif">real clicks.</span></h2>
+          <p class="sub" data-fade>Filmed on a Windows PC, with Sky’s own mouse. The clock in each clip runs from the request to the result.</p>
         </div>
       </div>
-      <figure style="margin:0">
-        <div class="demo-frame" data-grow>
-          <div class="demo-bar" aria-hidden="true"><i></i><i></i><i></i><span>skyhand · windows 11</span></div>
-          <img src="media/demo.gif" width="960" height="508" loading="lazy" alt="Skyhand hears Hey Sky, works out 15% of 2,340 in Calculator, then books two window seats on a flight, in real time">
-        </div>
-        <figcaption class="caption"><span>Calculator: 15% of 2,340. Then a flight for two, window seats. Checked by the page itself: both right.</span><a href="media/demo.mp4">Watch with sound →</a></figcaption>
-      </figure>
-      <figure class="chess-clip">
+      <figure class="chess-clip first">
         <div class="demo-frame" data-grow>
           <div class="demo-bar" aria-hidden="true"><i></i><i></i><i></i><span>skyhand · chess</span></div>
           <video src="media/chess.mp4" poster="media/chess.jpg" width="1280" height="720" controls muted playsinline preload="none" aria-label="Skyhand plays White against Stockfish set to 2800 Elo and wins by checkmate in 39 moves"></video>
         </div>
-        <figcaption class="caption"><span>One sentence in, 39 moves out: checkmate in 42.2 seconds with a real mouse, against Stockfish set to 2800 Elo. Our own board, no cuts.</span><a href="https://github.com/pumpscoutx/skyhand#whats-new-in-036">How it plays →</a></figcaption>
+        <figcaption class="caption"><span>One sentence in, 39 moves out: checkmate in 42.2 seconds against Stockfish set to 2800 Elo. Our own board, no cuts. Stockfish picks Sky’s moves too; Sky reads the board and plays them.</span><a href="https://github.com/pumpscoutx/skyhand#whats-new-in-036">How it plays →</a></figcaption>
       </figure>
+      <div class="clips">
+        <figure>
+          <div class="demo-frame"><video src="media/maps.mp4" poster="media/maps.jpg" width="1280" height="720" controls muted playsinline preload="none" aria-label="Skyhand opens directions from Times Square to JFK Airport in Google Maps"></video></div>
+          <figcaption><b>“Show me driving directions from Times Square to JFK”</b><span>Google Maps, 7.5 s. A request it had done before; the first time took about 12 s.</span></figcaption>
+        </figure>
+        <figure>
+          <div class="demo-frame"><video src="media/wikipedia.mp4" poster="media/wikipedia.jpg" width="1280" height="720" controls muted playsinline preload="none" aria-label="Skyhand looks up Ada Lovelace on Wikipedia and opens the article on the Analytical engine"></video></div>
+          <figcaption><b>“Look up Ada Lovelace, then open the article on the machine she wrote programs for”</b><span>Wikipedia, 8.7 s. It worked out which machine.</span></figcaption>
+        </figure>
+        <figure>
+          <div class="demo-frame"><video src="media/memory.mp4" poster="media/memory.jpg" width="1280" height="720" controls muted playsinline preload="none" aria-label="Skyhand plays the chimp memory test on Human Benchmark without a mistake"></video></div>
+          <figcaption><b>“Play this test and get as far as you can”</b><span>Human Benchmark: 10 levels, 85 of 85 squares right. 81 s in all; the clip speeds up the middle and says where.</span></figcaption>
+        </figure>
+      </div>
     </div>
   </section>
 
@@ -557,7 +570,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
     <div class="wrap">
       <div class="stats" data-rise>
         <div><b><span data-to="4">4</span>–<span data-to="50">50</span> ms</b><p>to read a whole web page</p></div>
-        <div><b><span data-to="0">0</span></b><p>missed clicks in 87 on real tasks</p></div>
+        <div><b>0.24 s</b><p>a square on the memory test, 13 in a row</p></div>
         <div><b>0.01–0.25 s</b><p>to read drawn text in apps and games, on your PC</p></div>
         <div><b>1 step</b><p>to set a date, then checked in the field</p></div>
       </div>
@@ -594,31 +607,28 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
         <div>
           <p class="label">Speed</p>
           <h2 data-split style="margin-top:22px">Seconds, <span class="serif">not minutes.</span></h2>
-          <p class="sub" data-fade>Measured live on a real Windows desktop, from the request to Skyhand’s last step. Long, many-step tasks want a stronger model; short ones fly on the fastest.</p>
+          <p class="sub" data-fade>Timed on a Windows PC with the Gemini key, from the request to the result on screen. Your network and the site decide part of it.</p>
           <details class="method" data-fade>
             <summary>How these numbers are measured</summary>
             <ul>
-              <li>The release check runs Skyhand’s real prompt on small task pages that record what was submitted: a run passes only if the order or booking is exactly right.</li>
-              <li>Spoken tasks use the real app listening for “Hey Sky”, with a recorded request in place of the microphone.</li>
-              <li>The flight booking used Gemini 3.5 Flash and was right 4 of 4 times.</li>
+              <li>Every time on this list is one filmed run, the one in the clips above. They are not averages, and yours will differ.</li>
+              <li>The Maps run is a repeat: Sky does a request it knows again without asking the model. The first time took about 12 s.</li>
+              <li>Chess was played on our own test board. On chess.com, against its 300-rated computer, whole games took 50 to 63 seconds.</li>
             </ul>
           </details>
         </div>
         <ul class="bars" aria-label="Time per task, in seconds">
-          <li><div class="bar-head"><span>“What’s 15% of 2,340” in Calculator, typed</span><span>6 s</span></div>
-            <div class="track"><div class="fill" style="left:0;width:11.1%"></div></div></li>
-          <li><div class="bar-head"><span>Buy the cheapest headphones, express delivery</span><span>7.4 s</span></div>
-            <div class="track"><div class="fill" style="left:0;width:13.7%"></div></div></li>
-          <li><div class="bar-head"><span>Book a table for 4, Friday 7:30, window seat</span><span>4–19 s</span></div>
-            <div class="track"><div class="fill range" style="left:7.4%;width:27.8%"></div></div>
-            <div class="bar-note">depends on the network</div></li>
-          <li><div class="bar-head"><span>“Hey Sky, work out 15% of 2,340”, spoken</span><span>14 s</span></div>
-            <div class="track"><div class="fill" style="left:0;width:25.9%"></div></div>
-            <div class="bar-note">from the first word</div></li>
-          <li><div class="bar-head"><span>“Hey Sky, book the cheapest nonstop flight to Lisbon for two, window seats”</span><span>29–54 s</span></div>
-            <div class="track"><div class="fill range" style="left:53.7%;width:46.3%"></div></div>
-            <div class="bar-note">flight, seats, name and total right in 4 of 4 runs</div></li>
-          <li aria-hidden="true"><div class="scale"><span>0 s</span><span>15</span><span>30</span><span>45</span><span>54 s</span></div></li>
+          <li><div class="bar-head"><span>Clear 13 numbered squares from memory</span><span>3.2 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:7.6%"></div></div></li>
+          <li><div class="bar-head"><span>Directions from Times Square to JFK, Google Maps</span><span>7.5–12 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:17.8%"></div><div class="fill range" style="left:17.8%;width:10.6%"></div></div>
+            <div class="bar-note">12 s the first time, 7.5 s once it knows the way</div></li>
+          <li><div class="bar-head"><span>Ada Lovelace, then her machine, Wikipedia</span><span>8.7 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:20.6%"></div></div></li>
+          <li><div class="bar-head"><span>A whole chess game, 39 moves to checkmate</span><span>42.2 s</span></div>
+            <div class="track"><div class="fill" style="left:0;width:100%"></div></div>
+            <div class="bar-note">0.84 s a move for Sky on average; the opponent used about 10 s of the total</div></li>
+          <li aria-hidden="true"><div class="scale"><span>0 s</span><span>10</span><span>21</span><span>32</span><span>42 s</span></div></li>
         </ul>
       </div>
     </div>
@@ -629,16 +639,16 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
       <div class="head">
         <p class="label">Bring your own model</p>
         <div>
-          <h2 data-split>Use the plan <span class="serif">you already pay for.</span></h2>
-          <p class="sub" data-fade>No API key needed. Skyhand opens the maker’s own sign-in; your sign-in stays with the official app and Skyhand never sees it.</p>
+          <h2 data-split>One key or one plan, <span class="serif">then just talk.</span></h2>
+          <p class="sub" data-fade>Skyhand is free; the model is yours. The first time it opens, it asks which one to use. That’s the whole setup.</p>
         </div>
       </div>
       <ul class="models" data-list>
-        <li class="hi"><small>Plan</small><b>Claude Pro or Max</b><p>Connect in one click.</p></li>
-        <li class="hi"><small>Plan</small><b>ChatGPT Plus or Pro</b><p>Connect in one click.</p></li>
-        <li><small>Account</small><b>OpenRouter</b><p>Sign in for hundreds of models.</p></li>
-        <li><small>Key</small><b>OpenAI, Anthropic, Gemini</b><p>Paste a key. Gemini has a free tier.</p></li>
-        <li><small>Local</small><b>Ollama, LM Studio</b><p>Private, on your GPU.</p></li>
+        <li class="hi"><small>Key · fastest</small><b>Google Gemini</b><p>Get a key in <a href="https://aistudio.google.com/apikey" rel="noopener">Google AI Studio</a>, paste it, done. There is a free tier.</p></li>
+        <li class="hi"><small>Plan</small><b>Claude Pro or Max</b><p>Press Connect and sign in with Claude’s own app. No key.</p></li>
+        <li class="hi"><small>Plan</small><b>ChatGPT Plus or Pro</b><p>Press Connect and sign in with OpenAI’s own app. No key.</p></li>
+        <li><small>Account or key</small><b>OpenRouter, OpenAI, Anthropic</b><p>Sign in, or paste a key.</p></li>
+        <li><small>Local</small><b>Ollama, LM Studio</b><p>Private, on your GPU. Simpler tasks.</p></li>
       </ul>
     </div>
   </section>
@@ -679,7 +689,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
           <h3>Windows 10 and 11</h3>
           <ol>
             <li>Run <b>SkyhandSetup.exe</b>. It installs for you alone, no admin prompt.</li>
-            <li>Connect a model: your Claude or ChatGPT plan, OpenRouter, or a key.</li>
+            <li>Paste a Gemini key, or connect your Claude or ChatGPT plan.</li>
             <li>Say <b>“Hey Sky”</b>, or click the pill and type.</li>
           </ol>
           <div class="spacer"></div>
@@ -688,7 +698,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
               <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3v11.17l3.59-3.58L17 12l-6 6-6-6 1.41-1.41L11 14.17V3h1ZM5 19h14v2H5z"/></svg>
               <span>Download for Windows</span></a>
           </div>
-          <p class="fine">About 39 MB · x64 · <a href="https://github.com/pumpscoutx/skyhand/releases/latest">Release notes and SHA-256 checksums</a></p>
+          <p class="fine">About 42 MB · x64 · <a href="https://github.com/pumpscoutx/skyhand/releases/latest">Release notes and SHA-256 checksums</a></p>
         </div>
         <div class="plat">
           <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.4M8.97 13.75 4.77 6.5M15.03 13.75 10.8 21"/></svg>
@@ -727,7 +737,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
           <details><summary>Windows says “Windows protected your PC”<i></i></summary>
             <div class="ans"><p>Skyhand is new and not yet code-signed, so SmartScreen asks first. Click <b>More info</b>, then <b>Run anyway</b>. Every release lists its SHA-256 checksums so you can check the file.</p></div></details>
           <details><summary>Do I need an API key?<i></i></summary>
-            <div class="ans"><p>No. Connect your Claude Pro/Max or ChatGPT Plus/Pro plan through the maker’s official app, sign in with OpenRouter, or run a local model.</p></div></details>
+            <div class="ans"><p>Not if you have a Claude Pro/Max or ChatGPT Plus/Pro plan: connect it through the maker’s official app. A Gemini key is the fastest way, because a live model then watches the screen. Google AI Studio gives you one, with a free tier; on that tier Google may use what you send to improve its products. A Gemini subscription can’t be used: Google doesn’t allow it.</p></div></details>
           <details><summary>Will it take over my mouse?<i></i></summary>
             <div class="ans"><p>On Windows it uses the real mouse and keyboard, like a person, and pauses the moment you touch them. In the browser it works inside your tab without moving your pointer.</p></div></details>
           <details><summary>What about CAPTCHAs and “are you human?” checks?<i></i></summary>

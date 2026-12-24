@@ -1338,3 +1338,11 @@ def test_a_dotted_menu_command_is_not_taken_for_a_lookalike():
     assert line is None and "open the menu" in why
     els.append({"role": "AXMenuItem", "title": "Fill...", "x": 60, "y": 200, "w": 80, "h": 20})
     assert asyncio.run(a._resolve_line('click @"Fill..."'))[0] is not None  # listed with its dots: found as usual
+
+
+def test_an_address_is_opened_and_the_page_worked_on_in_one_go():
+    a, _ = session("find a flight", LIST, LIST, Judge())
+    a._mine, a._opened = set(), {}
+    a.s.open_url = lambda url: asyncio.sleep(0)
+    got = asyncio.run(a._act(['goto "https://shop.example/"', "press tab", "press enter"]))
+    assert len(got["done"]) == 3, got
