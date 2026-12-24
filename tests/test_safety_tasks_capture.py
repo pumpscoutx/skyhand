@@ -156,7 +156,7 @@ def test_capture_looks_closely_right_after_an_action():
         time.sleep(0.6)
         after = [g for g in grabs if g >= t0]
         assert after and after[0] - t0 < 0.1  # captured at once, not at the next 0.5 s tick
-        assert len(after) >= 4  # ~10 a second while boosted
+        assert len(after) >= 3  # ~10 a second while boosted (5 on a slow build machine); at most 2 without
         assert before >= 1
     finally:
         cap.stop()
