@@ -21,7 +21,7 @@
   const ex = document.querySelector(".examples");
   const once = new MutationObserver(() => { if (ex.children.length) { once.disconnect(); enter(firstRun); } });
   once.observe(ex, { childList: true });
-  G.from(".top, .tabs", { opacity: 0, y: -8, duration: 0.6, ease: "expo.out", stagger: 0.06 });
+  G.from(".top", { opacity: 0, y: -8, duration: 0.6, ease: "expo.out", stagger: 0.06 });
 
   // The send and mic buttons lean toward the pointer.
   if (fine) document.querySelectorAll(".send, .mic, .btn.primary").forEach((b) => {

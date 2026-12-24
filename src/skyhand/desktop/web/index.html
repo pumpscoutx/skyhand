@@ -9,31 +9,51 @@
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="desktop.css">
   <link rel="stylesheet" href="polish.css">
+  <link rel="stylesheet" href="shell.css">
 </head>
 <body class="desktop">
+  <aside class="rail" aria-label="Skyhand">
+    <button class="rail-logo" type="button" title="Skyhand" aria-label="Skyhand: Ask"><img src="orb-clear.png" width="34" height="34" alt=""></button>
+    <nav class="tabs" role="tablist" aria-label="Skyhand" aria-orientation="vertical">
+      <span class="rail-thumb" aria-hidden="true"></span>
+      <button data-tab="run" role="tab" id="tab-run" aria-controls="view-run" title="Ask"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Ask</span></button>
+      <button data-tab="history" role="tab" id="tab-history" aria-controls="view-history" title="History"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>History</span></button>
+      <button data-tab="settings" role="tab" id="tab-settings" aria-controls="view-settings" title="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg><span>Settings</span></button>
+    </nav>
+    <div class="rail-foot">
+      <button class="rail-btn rail-new" type="button" title="New task" aria-label="New task"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="rail-btn rail-menu" type="button" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="sky-menu"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="1.6"/><circle cx="16" cy="8" r="1.6"/><circle cx="8" cy="16" r="1.6"/><circle cx="16" cy="16" r="1.6"/></svg><i class="rail-dot" hidden></i></button>
+    </div>
+  </aside>
+  <div class="menu" id="sky-menu" role="menu" aria-label="Skyhand menu" hidden>
+    <div class="menu-update" hidden><span>A new version is ready</span><button class="menu-install" type="button" role="menuitem">Install</button></div>
+    <button role="menuitem" data-act="model"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>Model</span><span class="menu-val model-val"></span></button>
+    <button role="menuitem" data-act="theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span>Theme</span><span class="menu-val theme-val"></span></button>
+    <hr>
+    <button role="menuitem" data-act="history"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>History</span></button>
+    <button role="menuitem" data-act="ext"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span>Browser extension</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></button>
+    <button role="menuitem" data-act="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg><span>Settings</span></button>
+    <hr>
+    <button role="menuitem" data-act="updates"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg><span>Check for updates</span></button>
+    <p class="menu-ver"></p>
+  </div>
   <main>
     <div class="bar">
       <header class="top">
-        <div class="brand"><img class="mark" src="icon.png" width="28" height="28" alt=""><span class="name">Skyhand</span></div>
+        <h1 class="view-title">Ask</h1>
         <button class="chip" type="button" data-state="connecting" aria-label="Model: open model settings">
           <span class="chip-text">Starting</span>
           <i aria-hidden="true"></i>
         </button>
       </header>
 
-      <nav class="tabs" role="tablist" aria-label="Skyhand">
-        <span class="tab-indicator" aria-hidden="true"></span>
-        <button data-tab="run" role="tab" id="tab-run" aria-controls="view-run">Ask</button>
-        <button data-tab="history" role="tab" id="tab-history" aria-controls="view-history">History</button>
-        <button data-tab="settings" role="tab" id="tab-settings" aria-controls="view-settings">Settings</button>
-      </nav>
     </div>
 
     <section data-view="run" id="view-run" role="tabpanel" aria-labelledby="tab-run">
-      <h1 class="hello">Say it. <em>Sky</em> does it.<span>Type or say what you want done on your computer.</span></h1>
+      <h2 class="hello">Say it. <em>Sky</em> does it.<span>Type or say what you want done on your computer.</span></h2>
       <div class="composer">
         <label class="sr-only" for="prompt">What should Skyhand do on your computer?</label>
-        <textarea class="prompt" id="prompt" rows="3" placeholder="What should Skyhand do on your computer?"></textarea>
+        <textarea class="prompt" id="prompt" rows="1" placeholder="Ask Sky to do anything…"></textarea>
         <div class="composer-row">
           <span class="mode-badge">Preview mode: nothing is clicked</span>
           <span class="listening-label"><span class="listening-dot" aria-hidden="true"></span>Listening…</span>
@@ -182,16 +202,34 @@
     </section>
   </main>
 
-  <footer class="foot-bar">
-    <p class="keys">
+  <aside class="side" aria-label="Sky">
+    <div class="sky-card">
+      <div class="sky-avatar" aria-hidden="true"><i></i><i></i><i></i><img src="orb-clear.png" width="64" height="64" alt=""></div>
+      <h2 class="sky-name">Sky</h2>
+      <p class="sky-status" aria-live="polite"><span class="sky-dot"></span><span class="sky-status-text">Starting</span></p>
+    </div>
+    <h3 class="side-title">Mode</h3>
+    <div class="side-card">
+      <div class="seg side-mode" role="radiogroup" aria-label="Mode"><button data-proxy-mode="live" role="radio">Act</button><button data-proxy-mode="preview" role="radio">Preview</button></div>
+      <p class="side-note"><span data-for="live">Sky clicks and types for you.</span><span data-for="preview">Sky shows the plan and clicks nothing.</span></p>
+    </div>
+    <h3 class="side-title">Voice</h3>
+    <div class="side-card side-list">
+      <label class="side-row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg><span>“Hey Sky”</span><span class="switch"><input type="checkbox" data-proxy=".set-wake" role="switch"><i></i></span></label>
+      <label class="side-row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg><span>Speak replies</span><span class="switch"><input type="checkbox" data-proxy=".set-speak" role="switch"><i></i></span></label>
+      <label class="side-row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Hyper speed</span><span class="switch"><input type="checkbox" data-proxy=".set-turbo" role="switch"><i></i></span></label>
+    </div>
+    <h3 class="side-title">Shortcuts</h3>
+    <div class="side-card"><p class="keys">
       <span><kbd class="open-key"></kbd><span>open</span></span>
       <span><kbd class="voice-key"></kbd><span>talk</span></span>
       <span><kbd class="combo"><kbd>Esc</kbd><kbd>Esc</kbd></kbd><span>stop</span></span>
-    </p>
-  </footer>
+    </p></div>
+  </aside>
   <div class="toast" role="status" aria-live="polite"></div>
   <script type="module" src="desktop.js"></script>
   <script src="vendor/gsap.min.js" defer></script>
   <script src="motion.js" defer></script>
+  <script src="shell.js" defer></script>
 </body>
 </html>

@@ -1838,8 +1838,10 @@ class Shell:
         profile = Path.home() / ".skyhand" / "app-window"
         wa = work_area()
         s = self.card.s
-        w, h = round(460 * s), round(min(780 * s, (wa.bottom - wa.top) - 80 * s))
-        x, y = wa.right - w - round(24 * s), wa.top + round(40 * s)
+        # rail | conversation | Sky's panel; on a small screen the page drops the panel by itself
+        aw, ah = wa.right - wa.left, wa.bottom - wa.top
+        w, h = round(min(1080 * s, aw - 64 * s)), round(min(760 * s, ah - 64 * s))
+        x, y = wa.left + (aw - w) // 2, wa.top + (ah - h) // 2
         user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY: let the window come to the front itself
         self.edge = subprocess.Popen(
             [exe, f"--app={url}", f"--user-data-dir={profile}", f"--window-size={w},{h}", f"--window-position={x},{y}",
