@@ -21,7 +21,7 @@ def note(request: str, target: str, why: str, els: list[dict] | None, jpeg: byte
     try:
         d = folder()
         d.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+        stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() // 1000 % 1_000_000:06d}"  # µs: two misses never share a name
         names = [f"{e.get('role', '')} {str(e.get('title') or e.get('label') or '')[:40]!r}" for e in (els or [])][:80]
         with _lock:
             (d / f"{stamp}.json").write_text(json.dumps({"request": request[:300], "target": target[:120],

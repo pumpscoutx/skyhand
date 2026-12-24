@@ -1,5 +1,8 @@
 """A second look at a longer request, side by side: never waited for, given once with a step's result."""
 import asyncio
+import sys
+
+import pytest
 
 from skyhand.live import planner
 from skyhand.live.agent import LiveAgent
@@ -114,6 +117,7 @@ def test_the_quicker_way_is_kept_not_the_shorter(tmp_path, monkeypatch):
     assert routines.recall("program:files", req).lines[0].startswith("run ")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the tip is for Windows' one-command file work")
 def test_a_folder_in_front_with_file_work_gets_the_one_command_tip_with_real_names(tmp_path):
     (tmp_path / "notes.txt").write_text("x")
     (tmp_path / "Photos").mkdir()

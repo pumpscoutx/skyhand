@@ -1,8 +1,13 @@
 import asyncio
+import sys
+
+import pytest
 from pathlib import Path
 
 from skyhand.act import media, shell
 from test_live_finish import Judge, session
+
+windows = pytest.mark.skipif(sys.platform != "win32", reason="PowerShell and Windows folders")
 
 
 def test_times_are_read_in_the_usual_ways():
@@ -133,6 +138,7 @@ def test_writing_over_an_existing_file_needs_asking(tmp_path):
     assert "overwrite" in shell.gate("ffmpeg -y -i talk.mp3 out.mp3", "cut the silence", tmp_path)
 
 
+@windows
 def test_only_the_users_own_folders():
     assert shell.folder_of("C:\\Windows")[0] is None
     assert shell.folder_of("C:\\Program Files")[0] is None
@@ -141,6 +147,7 @@ def test_only_the_users_own_folders():
     assert "system folder" in shell.gate("Get-ChildItem C:\\Windows\\System32", "list them", shell.home())
 
 
+@windows
 def test_a_command_runs_in_the_folder_and_its_output_comes_back(tmp_path, monkeypatch):
     monkeypatch.setattr(shell, "home", lambda: tmp_path.parent.resolve())
     (tmp_path / "a.txt").write_text("hello")
@@ -150,6 +157,7 @@ def test_a_command_runs_in_the_folder_and_its_output_comes_back(tmp_path, monkey
     assert "exit code 3" in err
 
 
+@windows
 def test_media_and_run_lines_go_through_act_without_the_screen(tmp_path, monkeypatch):
     a, st = session("skip the video to 1:23", [], [], Judge())
     clicked = []
@@ -176,6 +184,7 @@ def test_media_and_run_lines_go_through_act_without_the_screen(tmp_path, monkeyp
     assert any("notes.txt" in r for r in res.get("read", []))
 
 
+@windows
 def test_escaped_quotes_are_not_taken_for_a_network_path(tmp_path):
     cmd = "python -c \\\"import wave; wave.open(\\\\\\\"talk.wav\\\\\\\")\\\""
     assert shell.gate(cmd, "cut the silence", tmp_path) == ""
@@ -197,6 +206,7 @@ def test_without_a_folder_the_one_open_in_front_is_used(tmp_path, monkeypatch):
     assert shell.folder_of("")[0] == tmp_path.parent.resolve()
 
 
+@windows
 def test_a_command_says_what_it_made_and_how_long_it_plays(tmp_path, monkeypatch):
     monkeypatch.setattr(shell, "home", lambda: tmp_path.parent.resolve())
     (tmp_path / "talk.wav").write_bytes(b"x" * 100)
