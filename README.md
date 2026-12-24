@@ -30,6 +30,7 @@
 <p align="center">
   <a href="#see-it-work"><b>Demo</b></a> ·
   <a href="#download"><b>Download</b></a> ·
+  <a href="#whats-new-in-035"><b>What's new</b></a> ·
   <a href="#use-the-plan-you-already-pay-for"><b>Use your plan</b></a> ·
   <a href="#how-fast-is-it"><b>Speed</b></a> ·
   <a href="#under-the-hood"><b>Under the hood</b></a> ·
@@ -47,9 +48,11 @@ with express delivery"*. Skyhand starts while you are still talking, checks ever
 it's really done.
 
 > [!NOTE]
-> **New in 0.3:** Skyhand reads the window in front of it by name (no more guessing small icons from a screenshot),
-> you can keep talking or typing while it works and your words join the task, it ignores talk that isn't meant for
-> it, and the app now **updates itself**. [All changes ↓](#whats-new-in-03)
+> **New in 0.3.5:** Sky reads a game or tool before it plays and then clicks everything it saw in one go (about
+> 20 ms a click); hard decisions go to a stronger thinker, and chess is played by a real engine. It speaks
+> with a natural on-device voice and hears soft speech but not your keyboard. You can follow up in plain words
+> ("no, the other one"), and it asks when a request is unclear. It also has undo, memory and "tell me when".
+> A new, quieter window. [All changes ↓](#whats-new-in-035)
 
 ## See it work
 
@@ -74,7 +77,24 @@ that records what was booked: both runs were checked, and were right.
 > Once installed, Skyhand keeps itself up to date: new versions download in the background, are checked against
 > their published SHA-256, and install the next time it starts.
 
-## What's new in 0.3
+## What's new in 0.3.5
+
+| | |
+|---|---|
+| **Learns, then plays at full speed** | On a game or tool it hasn't seen, Sky reads the rules on screen first and never guesses. Then it clicks everything one look shows in a single pass: on a memory test of numbered boxes it cleared the 19-box level in 0.64 s, about 20 ms a click, with no mistakes over 90 seconds. Asked to keep going, it doesn't stop at the first "done". |
+| **A thinker for hard decisions** | The live model sees and acts in a blink; for a move, a choice or the right wording it asks a stronger model (Claude through your plan by default) and gets one short answer in a few seconds. |
+| **Real engines for known games** | Where a proven program exists, it plays instead of a model. Chess: Sky reads the board from the page, Stockfish picks each move in 0.1 s, Sky clicks it and waits for the reply, and stops the moment the game ends. It won four of four games against the local test page's computer, the fastest in 48 s. Every move is checked, and a refused one is said plainly. |
+| **Talks like a person** | Follow-ups in plain words carry on the task in hand: *"send it to Sam"*, *"no, the other one"*, *"make it bigger"*, *"do that again"*. When Sky ends with a question, your next words are the answer. When a request could mean quite different things, it asks one short question instead of guessing. |
+| **A natural voice** | Replies are spoken by Supertonic 3, a small natural voice made on your computer (downloaded once, about 130 MB). The first words come about 0.6 s after the reply, female or male in Settings, and Sky falls back to the Windows voice on a computer too slow for it. |
+| **Hears you, not the room** | A neural speech detector (Silero) hears soft speech that a loudness meter misses, and ignores typing, fans and music. While a task runs, a call or a chat beside you doesn't cut in: it takes a clear request or a follow-up on the task. |
+| **Undo, memory, "tell me when"** | *"Undo that"* puts back what the last request did, and says what it couldn't. Sky remembers and forgets things on request, in a private file on your PC. *"Tell me when the download finishes"* watches a window or folder, read-only, and speaks once. |
+| **Shows you, or does it** | *"Show me how"* points at each step and waits for your own click. Sky can circle, underline, label and point on the screen, and take a screenshot of what it drew. |
+| **Muscle memory** | A request it has done before is done again with the steps that worked, without asking the model. File work in a folder runs as one safe command. |
+| **Sharper on real pages** | Pages are read by the page itself through the extension. Icons with no name are found by the words beside them or in a close-up, words drawn on screen by Windows' own text recognition, and calendar days by name. A target off screen is scrolled into view first. |
+| **A quieter window** | Conversation first: a sidebar that folds away, one composer with the model, Act/Preview and the mic inside it, and all settings in one place. The pill's text box edits like any chat box: select, copy, paste, undo. |
+
+<details>
+<summary><b>What came in 0.3</b></summary>
 
 | | |
 |---|---|
@@ -84,6 +104,8 @@ that records what was booked: both runs were checked, and were right.
 | **Faster, and never off-task** | Fewer wasted turns, real key presses for typing, done noticed in the same reply as the last step, and it never picks an old request back up. |
 | **Type in the pill** | Click the pill to type a request (<kbd>Enter</kbd> sends); click its logo for the full window. |
 | **Updates itself** | Verified background updates, an extension that updates with the app, and a cleaner Ask screen. |
+
+</details>
 
 ## What makes it different
 
@@ -232,7 +254,8 @@ flowchart LR
 | | Windows | macOS | Browser extension |
 |---|:---:|:---:|:---:|
 | Voice, recognised on device | ✓ | ✓ | ✓ (through the app) |
-| "Hey Sky", opens listening, spoken replies | ✓ | soon | — |
+| "Hey Sky", opens listening, spoken replies (natural on-device voice) | ✓ | soon | — |
+| Reads a game first, then plays it; engines for known games | ✓ | — | ✓ |
 | Keys only go where it looked | ✓ | soon | per tab |
 | Works without moving your pointer | — | ✓ (Background mode) | ✓ |
 | Claude and ChatGPT plans | ✓ | ✓ | ✓ |
@@ -246,7 +269,8 @@ flowchart LR
 - **What leaves your computer:** screenshots, the words of your request and, in the browser, the text visible on the
   page (up to 2,000 characters a turn, so Skyhand reads words instead of guessing them from pixels), sent only to the
   model you connected.
-  With the on-device speech the apps include, your voice itself stays on the computer.
+  With the on-device speech the apps include, your voice itself stays on the computer, and so does Sky's: its
+  spoken voice and the speech detector run on your computer too.
 - **"Hey Sky" is checked on your computer.** Until you say it, nothing you say leaves the computer or appears on
   screen. Settings → Wake on "Hey Sky" turns it off.
 - **No telemetry.** Timing logs stay on your computer.
@@ -274,6 +298,11 @@ you touch them. The Mac app can also work inside an app without moving your poin
 
 **Which languages can I speak?** The on-device speech model is English today. Typed requests work in any language
 the model understands.
+
+**What does Sky download after installing?** Once each, only when first needed: the speech model (57 MB) and the
+speech detector (2 MB) when you first use voice, Sky's voice (about 130 MB) the first time it speaks, and the
+chess engine (about 80 MB) the first time it plays chess. Each comes from its project's own releases, with its
+license beside it ([notices](THIRD_PARTY_NOTICES.md)).
 </details>
 
 ## Contributing and releases
@@ -313,6 +342,8 @@ own releases with `SKYHAND_UPDATE_REPO=you/your-repo`.
 - [ ] Skyhand subscription, models included
 - [x] Automatic, verified updates
 - [x] Element tables on Windows (UI Automation)
+- [x] Natural on-device voice; engines for known games; a thinker for hard decisions
+- [ ] Boards drawn as pictures with no square names, for the engines
 - [ ] Signed and notarized downloads
 - [ ] The extension on the Chrome Web Store
 - [ ] Listening widget and window checks on the Mac

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Skyhand",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Tell it what you want. Skyhand does it in your browser, fast, while you watch.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAiGlgxVUOM4y8GVZWDDsmUu2XJ2JVSEcK7osaop7R6dTpxq7V+saLCWXWESZIXp4IJb2usIZ2KTkEhDR8XTEQ3w8e0tYOESCPmbTcNKNCMWbfv1k+fEOLfVbnWcMtpwTPYABfH3KN4aJo31g+wnBNlcmc2ZdESZxuhYWs1hvkde+08qeS4qGgyMkp9F+5zHuvcjfL1WTO6auXgaI/0ENVHKWl+GlXpnj+wEyOrhZB5bOFuPpBMPDISnyTkA9AgWp42KbRfaJgyRSKX6Xc7U0bHA1DPZvAYYcNpszJULAkYW6nZgGxTqrxencE5sx88bv04v2WHn22k7CVSsKLxdVU/wIDAQAB",
   "minimum_chrome_version": "116",

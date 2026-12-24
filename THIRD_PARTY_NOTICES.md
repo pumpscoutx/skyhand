@@ -56,12 +56,28 @@ components below, each under its own license; each project publishes its full li
 Contributors; portions copyright Cole Bemis (Feather, MIT). They are copied as SVG paths into
 `src/skyhand/desktop/web/icons.js`.
 
+**Window type and motion:** Geist and Geist Mono (Vercel, SIL Open Font License 1.1) and Instrument Serif (SIL Open
+Font License 1.1), with their license files in `src/skyhand/desktop/web/fonts/`. GSAP 3.13 with its Flip and
+SplitText plugins (GreenSock, the standard no-charge GSAP license, <https://gsap.com/standard-license>), in
+`src/skyhand/desktop/web/vendor/`.
+
 ## Downloaded on first use
 
 **On-device speech model:** `sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06`, the Kroko ASR English
 community model by Banafo (<https://huggingface.co/Banafo/Kroko-ASR>), distributed through the sherpa-onnx project
 (<https://github.com/k2-fsa/sherpa-onnx>). Licensed CC-BY-SA. Skyhand downloads it from the sherpa-onnx releases the
 first time you use voice; it is not part of the installer or of this repository.
+
+**Speech detector:** `silero_vad_v5.onnx`, Silero VAD by Silero Team (<https://github.com/snakers4/silero-vad>),
+MIT License, fetched from the sherpa-onnx releases with the speech model.
+
+**Sky's voice:** `sherpa-onnx-supertonic-3-tts-int8-2026-05-11`, Supertonic 3 by Supertone Inc.
+(<https://github.com/supertone-inc/supertonic>): sample code under the MIT License, model weights under the
+OpenRAIL-M License. Downloaded from the sherpa-onnx releases the first time Sky speaks, kept with its license file.
+
+**Chess engine:** Stockfish 19 (<https://stockfishchess.org>), GNU General Public License v3. It runs as a separate
+program that Skyhand downloads from Stockfish's official release the first time a chess board is played, with its
+license file (`Copying.txt`) beside it; Skyhand talks to it over the UCI text protocol and does not link to it.
 
 ## Models you connect
 
