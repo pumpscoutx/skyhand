@@ -1,0 +1,21 @@
+{
+  "name": "Skyhand",
+  "short_name": "Skyhand",
+  "description": "Say it. Skyhand does it. Say “Hey Sky” and what you want — Skyhand reads your screen, clicks and types like a person, checks its own work, and tells you when it’s really done.",
+  "icons": [
+    {
+      "src": "assets/skyhand/icon.png",
+      "type": "image/png",
+      "sizes": "256x256",
+      "purpose": "any"
+    },
+    {
+      "src": "favicon.png",
+      "type": "image/png",
+      "sizes": "64x64"
+    }
+  ],
+  "theme_color": "#f2ede3",
+  "background_color": "#f2ede3",
+  "display": "browser"
+}
