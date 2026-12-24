@@ -464,6 +464,12 @@ class LiveEngine:
             self.busy = False
             keep_awake(False)
             self._rest(True)
+            said_last = ((getattr(self.agent, "outcome", None) or {}).get("answer") or getattr(self.agent, "agent_text", "") or "").strip() \
+                if self.agent is not None else ""
+            hold["sky_asked"] = said_last.endswith("?")  # its next words are the answer, not a new request
+            if hold["sky_asked"] and isinstance(hold.get("pill_thread"), dict):
+                hold["pill_thread"]["said"] = said_last[-300:]
+                hold["pill_thread"]["t"] = time.monotonic()
             hold.pop("typed", None)
             self._used = time.monotonic()
             self._last_words = ""

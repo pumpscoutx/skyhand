@@ -64,6 +64,7 @@ Tools:
     window "words of its title" (brings a window that is already open to the front, as listed under [Where things stand]: when the request is about a window behind the one in front; it never opens anything)
     media seek 1:23    media seek +10    media seek -30    media play    media pause    media speed 1.5    media volume 40 (the video or sound playing in front, on a web page or in any app, directly: never drag a progress bar or hunt for its buttons)
     run "command" in "folder" (runs a PowerShell command in one of the user's folders, e.g. Downloads or C:\\work\\site, and gives you its output: the fast way for anything about files, folders, git or a command-line tool the PC has; never open a terminal window to type it. Leave out in "folder" for the folder open in File Explorer. Use a tool the PC has (ffmpeg for sound and video) rather than writing a program; inside the command use single quotes; a longer script goes into a new file with Set-Content first, then run it. Write results to new files, never over the originals. Its result says what the folder now holds (sizes, how long a sound or video plays): check that against the request before you say it is done)
+    play best until over (on a game board a solver knows: Skyhand's solver plays every move for the user's side until the game ends, in an instant each; play best makes one move)
     read (gives you the text of what is open at that point; put it after each page or file when you go through several, all in one act: open one, read, go back, open the next, read ...)
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Skyhand locates it. A ref from find (@t1) also works. Never write pixel coordinates.
   Facts and figures come from the page you read, never from memory. To use facts from a page somewhere else (a table, a form, a message, a comparison): open the page and note them, then the next page and note, then go back and write from your notes. When the request sets conditions (open on a day, done by a time, under a price), check each of them on a page and give it in the answer. Notes read the whole page at once, so never scroll for them; say exactly what you need (which items, which values).
@@ -86,6 +87,10 @@ Tools:
 - task(op, text): op "delegate" only when the user asks for it in the background; do everything else yourself, however many steps it takes. "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
 Something to play or use whose rules you don't know yet (a game, a test, a quiz, a tool): first read() it, which gives its whole text including what is further down, and do it the way the page says it works. Then click only what you can see, by the name or number it shows; never a spot you guess. Things on screen may change or hide as soon as you start (numbers that vanish after the first click): put every click you can see now into one act, in order, and Skyhand clicks them all from that one look.
+A game on a board whose squares are named (a1 ... h8): first act ["play best until over"]; when a solver knows the game, it plays every move, the strongest and fastest way. If it says no solver knows it, play move by move, with think for the hard decisions.
+A game on a board: before each move work out the position from the board you are given after every move (what stands where), think one move ahead for both sides, and make a legal, sensible move: take what is left unprotected, don't leave your own pieces where they can be taken for nothing, and go for the win. One move per act (the piece, then its square); never repeat a move that "didn't happen".
+People talk to you in everyday words ("make it louder", "get rid of that", "the other one", "do it again", "go back"): work out what they mean from the screen and what was just said and done, and do it. "It", "that" and "the other one" are about what you were just doing.
+When a request can mean quite different things and neither the screen nor the conversation decides it (which file, which person, what to write, what to buy), don't guess: ask one short question, a few words ending in "?", and stop; their reply is the answer. Never ask about what the screen or the request already tells you, and never ask before a harmless step you can simply take.
 The request is about what is on screen now: work in the app and page in front, and don't ask for details the screen or the request already give.
 Keep going until the request is fully done: after each tool result, look at the newest frame and make the next call in the same turn. Never end your turn with what you are about to do ("I'll look for it"): do it. When the user asked a question, finish by saying the answer.
 To scroll, use scroll @"the page" 0 5 (down) or 0 -5 (up); to find text on a page, look at the frames first.
@@ -132,6 +137,12 @@ TOOLS = [
         {"type": "object", "properties": {"summary": {"type": "string", "description": "What was done."},
                                           "answer": {"type": "string", "description": "The one-line reply to the user, values exactly as shown on screen."}},
          "required": ["summary"]},
+    ),
+    ToolSpec(
+        "think",
+        "Ask a strong, careful thinker one hard question (the best next move of a game or puzzle, which option fits, "
+        "what to write) with what is on screen; it answers with just the decision. A few seconds: only when it needs real thought.",
+        {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
     ),
     ToolSpec(
         "say",
@@ -405,6 +416,7 @@ SUGGEST_WAIT_S = 0.8
 # "as far as you can", "keep going", "until you lose": no one step finishes it; it ends when the page says it is over.
 KEEP_GOING = re.compile(r"\b(?:as (?:far|long|much|many|high) as (?:you|i|it) (?:can|could)|keep (?:going|playing|on)|"
                         r"until (?:you|it|i) (?:lose|fail|can'?t|cannot)|don'?t stop|non-?stop|endlessly)\b", re.I)
+PLAY_BEST = re.compile(r"^\s*play\s+(?:the\s+)?best(?:\s+moves?)?(\s+until\s+(?:it'?s\s+)?(?:over|the end|done|finished))?\s*$", re.I)
 UNDER_WAY = re.compile(r"\b(?:i'?m|i am|i'?ll|i will|let me|going to|about to)\b(?! (?:done|finished))", re.I)
 IN_A_TAB = re.compile(r"\b(?:in|on|into|from|to) (?:the |this |that |my )?(?:other |next |first |second |last |open |same )?(?:browser )?(?:tabs?|page|website|site)\b", re.I)
 
@@ -1382,7 +1394,8 @@ class LiveAgent:
         self.last_tool_t = t0
         CALLED_AT.set(t0)
         handler = {"act": self.tool_act, "find": self.tool_find, "check": self.tool_check, "say": self.tool_say,
-                   "task": self.tool_task, "read": self.tool_read, "finish": self.tool_finish}.get(ev.name)
+                   "task": self.tool_task, "read": self.tool_read, "finish": self.tool_finish,
+                   "think": self.tool_think}.get(ev.name)
         scope = getattr(self, "scope", None)
         why_tool = harness.check_tool(
             ev.name, ev.args or {}, scope=scope, request=self.request or self.user_text, acted=self.acted,
@@ -2087,11 +2100,18 @@ class LiveAgent:
         if sent is None:
             sent = self._lines_sent = []
         sent.extend(l.strip() for l in (lines.splitlines() if isinstance(lines, str) else lines or ()) if l.strip())
+        from . import board as boards
+
+        given_lines = [l for l in (lines.splitlines() if isinstance(lines, str) else lines or ()) if str(l).strip()]
+        on_board = boards.cells_of(given_lines)
+        board_before = boards.read_board(await self._read_elements(recent=True) or []) if on_board else None
         try:
             res = await self._do_act(lines)
         finally:
             if mine:
                 self._running = None
+        if board_before is not None and isinstance(res, dict):
+            res.update(await self._board_after(board_before, on_board))
         wrong = await self._facts_wrong()
         typed = [m.group(1) for l in (lines.splitlines() if isinstance(lines, str) else lines or ())
                  if (m := re.match(r'\s*type\s+"(.+?)"(?:\s+into\b.*)?\s*$', str(l)))]
@@ -2162,6 +2182,31 @@ class LiveAgent:
             res["next"] = fin.get("next") or fin.get("why")
         return res
 
+    async def _board_after(self, before: dict, cells: list[str]) -> dict:
+        """After a move on a board: did it happen, and the board once the other side has answered (up to ~1.5 s)."""
+        from . import board as boards
+
+        drop = getattr(self.s, "invalidate_elements", None)
+        if drop is not None:
+            drop()
+        after = boards.read_board(await self._read_elements(fresh=True) or [])
+        if after is None:
+            return {}
+        if len(cells) >= 2 and not boards.changed(before, after, cells):
+            return {"move": "That move didn't happen: the board is just as it was, so it isn't allowed here. Look at the "
+                            "board below and choose another, legal move.", "board": boards.render(after)}
+        mine, end = after, time.monotonic() + 1.5
+        while time.monotonic() < end:  # the other side's reply
+            await asyncio.sleep(0.15)
+            if drop is not None:
+                drop()
+            now = boards.read_board(await self._read_elements(fresh=True) or [])
+            if now and now != mine:
+                after = now
+                await asyncio.sleep(0.1)
+                break
+        return {"board": "Board now (after any reply): " + boards.render(after)}
+
     async def _shows(self, expect: str) -> bool:
         """Are these words on screen (waiting while the page is still opening)?"""
         want = expect.casefold().split()
@@ -2210,6 +2255,8 @@ class LiveAgent:
                 return {"ok": False, "error": f"{moving[0].strip()[:60]!r} would change the app, and the request only asks "
                         'to show something or take a picture: use circle, box, underline, highlight, arrow or label @"target" '
                         "(drawn on top of the screen) and screenshot; nothing was done"}
+        if lines and all(PLAY_BEST.match(l) for l in lines):
+            return await self._play_best(until_over=any(PLAY_BEST.match(l).group(1) for l in lines))
         written = len(lines)  # ("press right 63 times" is one line: its presses aren't counted against the limit)
         lines = together(picked_together([inner_quotes(l) for l in typed_into(times(lines))]))
         if not lines:
@@ -3591,6 +3638,113 @@ class LiveAgent:
             return "The screen changed a lot (a new page or view" + (f": {page!r}" if page else "") + ")."
         parts = ([f"now shows {'; '.join(new[:8])}"] if new else []) + ([f"no longer shows {'; '.join(gone[:6])}"] if gone else [])
         return "The screen " + ", and ".join(parts) + "."
+
+    async def tool_think(self, question: str = "") -> dict:
+        """One hard decision, thought through by the strong model, with the screen's text and any board."""
+        from . import board as boards
+        from .think import think
+
+        els = await self._read_elements(recent=True) or []
+        b = boards.read_board(els)
+        text = (await self.tool_read()).get("text", "") if hasattr(self, "tool_read") else ""
+        ctx = (f"Board (what stands on which square): {boards.render(b)}\n\n" if b else "") + str(text)[:8000]
+        ctx = f"The user's request: {self.request or self.user_text}\n\n" + ctx
+        try:
+            answer = await think(question, ctx, getattr(self.s, "cfg", None))
+        except Exception as exc:
+            return {"ok": False, "error": f"the thinker couldn't answer ({str(exc)[:160]}); decide yourself"}
+        return {"ok": True, "answer": answer[:1200]}
+
+    async def _play_best(self, until_over: bool) -> dict:
+        """A game a solver knows, on a board of named squares: the solver picks every move and Skyhand clicks it,
+        waits for the other side's reply, and goes on until the game is over (no model turn between moves)."""
+        from . import board as boards
+        from .. import solvers
+
+        drop = getattr(self.s, "invalidate_elements", None)
+
+        async def look():
+            if drop is not None:
+                drop()
+            return boards.read_board_at(await self._read_elements(fresh=True) or [])
+
+        got = await look()
+        if got is None:
+            return {"ok": False, "error": "play best needs a board whose squares are named by place (e2, f3 ...) on screen. "
+                    "Decide each move yourself (think helps), one move per act."}
+        cells, pos = got
+        solver = solvers.for_board(cells)
+        if solver is None:
+            return {"ok": False, "error": "no solver knows the game on this board: decide each move yourself (think gives "
+                    "the best move for a position), one move per act."}
+        me = solver.side_of(cells, pos)  # the player's own pieces stand at the bottom
+        played, why = [], ""
+        data_dir = getattr(getattr(self.s, "cfg", None), "data_dir", None)
+        while True:
+            if not self.may_act or not self.driving:
+                why = "stopped"
+                break
+            try:
+                move = await solver.move(cells, me, data_dir)
+            except Exception as exc:
+                return {"ok": False, "done": played, "error": f"the {solver.NAME} solver couldn't start ({str(exc)[:160]})"}
+            if move is None:
+                why = "the game is over (no move left)"
+                break
+            a, b = move[:2], move[2:4]
+            if a not in pos or b not in pos:
+                why = f"{a} or {b} isn't on screen"
+                break
+            out = await self.s.live_act([f"click {pos[a][0]} {pos[a][1]}", f"click {pos[b][0]} {pos[b][1]}"])
+            if any(failed(o) for o in out):
+                return {"ok": False, "done": played, "error": f"the move {a}-{b} couldn't be clicked: {out[-1]}"}
+            self.last_act_t = self.s.clock.now()
+            mine = None
+            for attempt in range(2):
+                end_draw = time.monotonic() + 1.5
+                while time.monotonic() < end_draw:  # the page draws the move (its list of names can lag behind)
+                    await asyncio.sleep(0.06)
+                    now = await look()
+                    if now and boards.changed(cells, now[0], [a, b]):
+                        mine = now
+                        break
+                if mine is not None or attempt:
+                    break
+                await self.s.live_act([f"click {pos[a][0]} {pos[a][1]}", f"click {pos[b][0]} {pos[b][1]}"])  # once more
+            if mine is None:
+                why = f"the page didn't take {a}-{b} (a piece to choose for a promotion, or not this side's turn)"
+                break
+            played.append(f"{a}-{b}")
+            self.acted.append(f"move {a}-{b} -> (ok)")
+            ours = {a, b} | boards.side_squares(a, b)  # (a castling rook, a pawn taken in passing)
+            answered = any(cells.get(sq) != mine[0].get(sq) for sq in mine[0] if sq not in ours)
+            cells, pos = mine
+            if not until_over:
+                break
+            if answered:  # the other side's reply came with ours: it is our move again
+                continue
+            try:  # the other side has no move left (mate, stalemate): over now, no waiting for a reply
+                if await solver.move(cells, "b" if me == "w" else "w", data_dir) is None:
+                    why = "the game is over (the other side has no move)"
+                    break
+            except Exception:
+                pass
+            reply, end = None, time.monotonic() + 20
+            while time.monotonic() < end and self.may_act and self.driving:  # the other side's move
+                await asyncio.sleep(0.12)
+                now = await look()
+                if now and now[0] != cells:
+                    await asyncio.sleep(0.15)  # (the whole move drawn, not half of it)
+                    reply = await look() or now
+                    break
+            if reply is None:
+                why = "no reply from the other side for 20 s (the game may be over)"
+                break
+            cells, pos = reply
+        text = " ".join(str(e.get("title") or "") for e in (await self._read_elements(fresh=True) or [])
+                        if e.get("role") in ("AXStaticText", "status") and len(str(e.get("title") or "")) < 120)
+        return {"ok": True, "stopped": why, "done": [f"played {len(played)} moves: {' '.join(played[-12:])}"],
+                "board": boards.render(cells), "page_says": text[-400:]}
 
     async def tool_check(self, question: str = "") -> dict:
         if self.last_act_t is not None:
