@@ -181,7 +181,8 @@ h2 .serif { color: var(--accent); font-size: 1.07em; letter-spacing: -.02em; }
 .demo-bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; background: var(--ink-2); border-bottom: 1px solid var(--line-ink); }
 .demo-bar i { width: 11px; height: 11px; border-radius: 50%; background: var(--ink-3); }
 .demo-bar span { margin-left: 10px; font: 12.5px/1 var(--mono); color: var(--on-ink-2); }
-.demo-frame img { width: 100%; height: auto; }
+.demo-frame img, .demo-frame video { display: block; width: 100%; height: auto; }
+.chess-clip { margin-top: clamp(48px, 6vw, 88px); }
 .caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 18px 4px 0; font-size: 14px; color: var(--on-ink-2); }
 .caption a { color: var(--on-ink); }
 
@@ -493,6 +494,13 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
         </div>
         <figcaption class="caption"><span>Calculator: 15% of 2,340. Then a flight for two, window seats. Checked by the page itself: both right.</span><a href="media/demo.mp4">Watch with sound →</a></figcaption>
       </figure>
+      <figure class="chess-clip">
+        <div class="demo-frame" data-grow>
+          <div class="demo-bar" aria-hidden="true"><i></i><i></i><i></i><span>a whole chess game · real time</span></div>
+          <video src="media/chess.mp4" poster="media/chess.jpg" width="1280" height="720" controls muted playsinline preload="none" aria-label="Skyhand plays White against Stockfish set to 2800 Elo and wins by checkmate in 39 moves"></video>
+        </div>
+        <figcaption class="caption"><span>One sentence in, 39 moves out: checkmate in 42.2 seconds with a real mouse, against Stockfish set to 2800 Elo. Our own board, no cuts.</span><a href="https://github.com/pumpscoutx/skyhand#whats-new-in-036">How it plays →</a></figcaption>
+      </figure>
     </div>
   </section>
 
@@ -761,7 +769,7 @@ footer { padding: 0 0 48px; color: var(--text-3); font-size: 14px; }
         <a href="LICENSE">MIT License</a>
         <a class="x-link" href="https://x.com/naolgr"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.75 3h3.07l-6.7 7.66L22 21h-6.17l-4.83-6.32L5.47 21H2.4l7.17-8.2L2 3h6.33l4.37 5.77L17.75 3Zm-1.08 16.17h1.7L7.4 4.74H5.58l11.09 14.43Z"/></svg>Contact @naolgr</a>
       </nav>
-      <span>Skyhand 0.3.5</span>
+      <span>Skyhand 0.3.6</span>
     </div>
   </div>
 </footer>

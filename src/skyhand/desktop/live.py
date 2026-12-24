@@ -13,6 +13,7 @@ import asyncio
 import os
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -141,6 +142,38 @@ def _along(x: float, w: float) -> list[float]:
 def _front_of(frame) -> int:
     front = (getattr(frame, "meta", None) or {}).get("front") or ()
     return int(front[0]) if front else 0
+
+
+def _in_front(title: str, got: dict) -> bool:
+    """Whether the extension's answer is about the window in front, and not another tab, window or browser profile
+    (the extension answers for the browser it is in, whatever stands in front)."""
+    tab = str(got.get("tabTitle") or got.get("title") or "")
+    return got.get("focused") is not False and (not tab or title.startswith(tab[:60]))
+
+
+def _own_shown(classes: tuple[str, ...]) -> list[int]:
+    """Skyhand's own windows of these kinds that are up and show in pictures of the screen."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, out = ctypes.windll.user32, []
+    for name in classes:
+        h = user32.FindWindowExW(None, None, name, None)
+        while h:
+            how = wintypes.DWORD()
+            if user32.IsWindowVisible(h) and user32.GetWindowDisplayAffinity(h, ctypes.byref(how)) and how.value == 0:
+                out.append(h)
+            h = user32.FindWindowExW(None, h, name, None)
+    return out
+
+
+def _area(h: int) -> tuple[int, int, int, int]:
+    import ctypes
+    from ctypes import wintypes
+
+    r = wintypes.RECT()
+    ctypes.windll.user32.GetWindowRect(h, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
 
 
 def _own_window(h: int) -> bool:
@@ -569,6 +602,40 @@ class WindowsLiveHost:
         except Exception:
             return default
 
+    def own_cover(self) -> list[tuple[int, int, int, int]]:
+        """(any thread) Where Skyhand's own pill, card and pointer show in pictures of the screen (left, top, right, bottom):
+        nowhere, unless the user lets recordings show them."""
+        return [_area(h) for h in _own_shown(("SkyhandOrb", "SkyhandCard", "SkyhandPointer"))]
+
+    def screen_part(self, part: tuple[int, int, int, int] | None = None, clear: bool = False):
+        """(any thread) The screen as it is now, to the dot, or a part of it (left, top, width, height in screen
+        dots): the picture, and where its corner stands on the screen. It stays on this computer. clear: without
+        Skyhand's own windows, which stay on the screen itself."""
+        if clear and (shown := _own_shown(("SkyhandOrb", "SkyhandCard", "SkyhandPointer"))):
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            try:
+                for h in shown:
+                    user32.SetWindowDisplayAffinity(h, 0x11)  # WDA_EXCLUDEFROMCAPTURE
+                for _ in range(2):
+                    ctypes.windll.dwmapi.DwmFlush()  # (the next picture Windows puts together leaves them out)
+                return self.screen_part(part)
+            finally:
+                for h in shown:
+                    user32.SetWindowDisplayAffinity(h, 0)
+        import mss
+        from PIL import Image
+
+        kept = self.__dict__.setdefault("_grabbers", threading.local())
+        if getattr(kept, "mss", None) is None:
+            kept.mss = mss.mss()
+        if part is None:
+            d = self.ring.newest().display
+            part = (int(d.x), int(d.y), int(d.width_pt), int(d.height_pt))
+        shot = kept.mss.grab(dict(zip(("left", "top", "width", "height"), part)))
+        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX"), part[0], part[1]
+
     def invalidate_elements(self) -> None:
         """Drop cached UI lists so clicks after scroll/page keys use fresh AX geometry."""
         self._elements = None
@@ -775,6 +842,9 @@ class WindowsLiveHost:
             t0 = time.monotonic()
             got = await asyncio.wait_for(self.page_reader(), 0.7)
             self.page_stats["ms"] = round((time.monotonic() - t0) * 1000, 1)
+            if got and not _in_front(vp[0], got):
+                self.page_stats["none"] += 1
+                return None  # (the window in front is read by Windows then, whole, as when there is no extension)
             return (vp, got) if got else None
         except Exception:
             return None
@@ -787,7 +857,7 @@ class WindowsLiveHost:
             return els
         (title, viewport), got = page
         tab = str(got.get("tabTitle") or got.get("title") or "")
-        if got.get("focused") is False or (tab and not title.startswith(tab[:60])):
+        if not _in_front(title, got):
             self.page_stats["none"] += 1
             return els  # another window or tab than the one in front
         items = to_elements(got, viewport)

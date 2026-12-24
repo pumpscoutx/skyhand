@@ -32,6 +32,8 @@ def field_or_button(same: list[dict], wants_field: bool | None) -> dict | None:
 def only_mentions(target: str, c: dict) -> bool:
     """A sentence that merely contains the words asked for: text to read, not the thing to click."""
     said, shown = words(target), words(str(c.get("title") or c.get("label") or ""))
+    if c.get("spelled") and in_passage(target, [c]) is not None:
+        return False  # (a passage spelled out letter by letter is there to be worked with: a quote of it means it)
     return c.get("role") == "AXStaticText" and len(shown) > 2 * len(said) + 3
 
 
@@ -110,6 +112,15 @@ def field_by_label(label: dict, candidates: list[dict]) -> dict | None:
             if best is None or gap < best[0]:
                 best = (gap, c)
     return best[1] if best else None
+
+
+def in_passage(target: str, candidates: list[dict]) -> dict | None:
+    """Three words or more quoted from a text the page spells letter by letter (letters.py): the one that holds them."""
+    said = " ".join(words(target))
+    if len(said.split()) < 3:
+        return None
+    hits = [c for c in candidates if c.get("spelled") and f" {said} " in f" {' '.join(words(str(c.get('title') or '')))} "]
+    return hits[0] if len(hits) == 1 else None
 
 
 def begins_with(target: str, candidates: list[dict]) -> dict | None:
@@ -255,7 +266,11 @@ def page_is_in(els: list[dict]) -> bool:
     """False while a browser shows its own buttons but nothing yet of the page."""
     bar, page = page_of(els)
     if bar is None:
-        return True
+        # A web app in a window of its own has no address bar: its page listed, and not one thing in it, is still opening.
+        doc = next((e for e in els if e.get("role") == "document"), None)
+        return doc is None or any(e is not doc and e.get("w", 0) > 0 and e.get("role") != "document"
+                                  and doc["x"] <= _centre(e)[0] <= doc["x"] + doc["w"]
+                                  and doc["y"] <= _centre(e)[1] <= doc["y"] + doc["h"] for e in els)
     if page is None:
         # (An app with an address bar that isn't a browser, like a file manager, has its content there.)
         below = bar.get("y", 0) + 3 * bar.get("h", 0)
@@ -315,7 +330,7 @@ def _match_ax_strict(target: str, candidates: list[dict], wants_field: bool | No
         placed = beside_it(target, pool)
         if placed is not None:
             return placed, 1.2
-        begun = holds_it(target, pool) or begins_with(target, pool) or part_of_name(target, pool) \
+        begun = in_passage(target, pool) or holds_it(target, pool) or begins_with(target, pool) or part_of_name(target, pool) \
             or tab_called(target, pool)
         if begun is not None:
             return begun, 1.2

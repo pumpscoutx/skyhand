@@ -75,6 +75,9 @@ MIT License, fetched from the sherpa-onnx releases with the speech model.
 (<https://github.com/supertone-inc/supertonic>): sample code under the MIT License, model weights under the
 OpenRAIL-M License. Downloaded from the sherpa-onnx releases the first time Sky speaks, kept with its license file.
 
+**Test chess board (`evals/arena`, not part of the app):** chess.js (Jeff Hlywa, BSD 2-Clause; license beside it) and
+Geist and Geist Mono (Vercel, SIL Open Font License 1.1).
+
 **Chess engine:** Stockfish 19 (<https://stockfishchess.org>), GNU General Public License v3. It runs as a separate
 program that Skyhand downloads from Stockfish's official release the first time a chess board is played, with its
 license file (`Copying.txt`) beside it; Skyhand talks to it over the UCI text protocol and does not link to it.

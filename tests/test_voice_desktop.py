@@ -62,6 +62,12 @@ class FakeBrain:
         self.updates.append((text, final, self.task_from_partial))
 
 
+@pytest.fixture(autouse=True)
+def loudness_alone(tmp_path, monkeypatch):
+    """The made-up speech here is a steady tone: the neural detector, where this PC has it, rightly hears no words in it."""
+    monkeypatch.setattr("skyhand.audio.vad.silero_path", lambda data_dir: tmp_path / "none.onnx")
+
+
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))

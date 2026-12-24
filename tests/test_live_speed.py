@@ -1070,6 +1070,24 @@ def test_the_screen_is_looked_at_before_it_is_done():
     assert "missing" not in asyncio.run(a.tool_finish(summary="Drawn."))["why"]
 
 
+def test_the_look_is_told_the_steps_no_screen_shows_any_more():
+    a, _ = session("look up Mira Holt, then open the page on her boat", LIST, LIST, Judge())
+    a.backend, asked = types.SimpleNamespace(pictures_in_messages=True), []
+
+    async def missing(goal):
+        asked.append(goal)
+        return ""
+
+    a._missing, a._looks = missing, 0
+    a.acted = ['type "Mira Holt" -> type "Mira Holt" (ok)', 'click @"Other" -> click 5 5 (error: not there)',
+               'click @"The Heron" -> click 90 40 (ok)']
+    asyncio.run(a.tool_finish(summary="Opened."))
+    assert 'type "Mira Holt"' in asked[0] and "Other" not in asked[0] and "The Heron" not in asked[0]
+    a.acted = ["draw line 1 1 2 2 -> (ok)", "draw line 2 2 3 3 -> (ok)"]
+    asyncio.run(a.tool_finish(summary="Drawn."))
+    assert "earlier steps" not in asked[1]  # a drawing must still show all of itself
+
+
 def test_the_look_says_what_is_missing():
     a, _ = session("draw a boat", LIST, LIST, Judge())
     frames = [types.SimpleNamespace(t=5.0)]

@@ -380,6 +380,18 @@ CLOSER_W, CLOSER_H = 360, 220  # frame pixels around a spot looked at again clos
 CLOSER_EDGE = 1000  # the close-up shown this big (its long edge, in pixels)
 
 
+def _in_words(query):
+    """The list of what is on screen, with text a page lists letter by letter put back into words."""
+    if query is None:
+        return None
+    from .letters import join_letters
+
+    async def read(*a, **k):
+        return join_letters(await query(*a, **k))
+
+    return read
+
+
 def area_of(cands: list[dict], fw: int, fh: int) -> tuple[int, int, int, int] | None:
     """The page in front (a browser's page, not its tabs and buttons), else what the window in front spans: where
     something the request names is looked for in the picture. (x, y, w, h) in frame pixels."""
@@ -515,7 +527,7 @@ class Resolver:
         still_give_up_s: float | None = None,
         ax_find_poll_s: float | None = None,
     ):
-        self.ax_query = ax_query
+        self.ax_query = _in_words(ax_query)
         self.grounder = grounder
         self.frame = frame
         self.chooser = chooser  # a Decider; None disables the choice tier

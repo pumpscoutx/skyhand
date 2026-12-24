@@ -21,6 +21,7 @@ IDLE_CLOSE_S = 120.0
 FINAL_STOPS = ("the user took over", "you stopped it", "too many", "the finish check", "step or time budget",
                "waiting for the user", "aborted")
 REQUEST_LIMIT_S = 300.0
+SLOW_CONNECT_S = 4.0  # connecting usually takes under a second
 SILENT_RESUME_S = 7.0  # it usually answers in under a second: after this long a new line is opened
 SILENT_LOST_S = 15.0  # the model said nothing at all for this long in the middle of its turn: the line is dead
 QUIET_DONE_S = 2.0  # default; overridden from cfg.live_quiet_done_s in LiveEngine
@@ -58,6 +59,13 @@ async def _why_lost() -> tuple[bool, str]:
 
 def _norm(text: str) -> str:
     return re.sub(r"[^\w ]+", "", (text or "").lower()).strip()
+
+
+def to_show(outcome: dict, said: str) -> str:
+    """The last words of a request on screen. A claim the finish check turned down ("not_done") is never shown as one."""
+    if outcome.get("status") == "not_done":
+        return said.strip()
+    return (outcome.get("answer") or said or outcome.get("summary") or "").strip()
 
 
 class LiveEngine:
@@ -117,6 +125,9 @@ class LiveEngine:
         if self._connecting is None:
             return
         try:
+            await asyncio.wait({self._connecting}, timeout=SLOW_CONNECT_S)
+            if not self._connecting.done():  # said, not only a pill that turns
+                self.emit({"kind": "note", "text": "The internet connection is slow. Still connecting."})
             await self._connecting
         except Exception:
             await self.close()
@@ -390,12 +401,11 @@ class LiveEngine:
                 quiet = host.clock.now() - last > quiet_s
                 if not agent.tasks and agent._turn_ended and not agent.driving and quiet:
                     from ..live import shortcuts
-                    from ..live.pill_request import is_follow_up
 
                     sc = shortcuts.plan(text)
-                    same_thread = getattr(self, "_run_follow", False) or is_follow_up(
-                        getattr(self, "_run_pill_raw", text) or text, hold,
-                    )
+                    # (Known when it began: asked again now, the thread is this very request, and "play until it's
+                    # over" would follow from itself, never ending.)
+                    same_thread = getattr(self, "_run_follow", False)
                     if sc and not sc.complete and agent.outcome is None and same_thread:
                         agent.driving = True
                         agent.drive_stopped = ""
@@ -418,7 +428,9 @@ class LiveEngine:
                         "ms": round((time.monotonic() - started) * 1000)}
             out = agent.outcome or {}
             said = agent.agent_text.strip()
-            summary = (out.get("answer") or said or out.get("summary") or "").strip()
+            summary = to_show(out, said)
+            if not summary and out.get("status") == "not_done" and not hold.get("continuous_pill"):
+                summary = "I couldn't finish that."
             if not summary:
                 rd = getattr(agent, "_reflex_did", "") or ""
                 if rd:

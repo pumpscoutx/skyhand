@@ -43,3 +43,16 @@ def test_what_was_typed_from_a_page_is_left_as_a_gap():
     got = routines.worked(acted, "make an invoice of the cheapest books, then search for Grace Hopper")
     assert got == ['click @"Notes"', 'type "<from the page>"', "press enter", 'type "<from the page>"',
                    'click @"Search"', 'type "Grace Hopper"']
+
+
+def test_a_played_game_is_kept_as_how_to_play_not_as_its_moves(tmp_path, monkeypatch):
+    f = tmp_path / "r.json"
+    monkeypatch.setenv("SKYHAND_ROUTINES", str(f))
+    ask = "Play this board game as White until it is over"
+    old = '[{"site": "games.example", "request": "%s", "lines": ["move e2-e4", "move g1-f3"], "secs": 1}]' % ask
+    f.write_text(old, encoding="utf-8")
+    assert routines.recall("games.example", ask) is None  # kept by an earlier version: those moves were that game's
+    assert routines.learn("games.example", ask, ["move e2-e4 -> (ok)", "move g1-f3 -> (ok)"], 20)
+    r = routines.recall("games.example", ask)
+    assert r.lines == ("play best until over",) and routines.adapt(r, ask) == ["play best until over"]
+    assert not routines.learn("games.example", "Set up and play the puzzle on this page", ['click @"New" -> ok', "move e2-e4 -> (ok)"])

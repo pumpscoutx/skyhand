@@ -100,6 +100,30 @@ def text_took(want: str, field_value: str | None, before: set[str] | None, after
     return any(w in line.lower() for line in new)
 
 
+def only_scrolled(before: list[dict] | None, after: list[dict] | None) -> bool:
+    """Everything still on the page moved up or down by the same distance: the keys went to the page, not into anything."""
+    def places(els):
+        page = next((e for e in els or () if e.get("role") == "document"), None)
+        out: dict[str, int] = {}
+        for e in els or ():
+            name = str(e.get("title") or "")
+            if len(name) > 2 and e is not page and (page is None or e.get("y", 0) + e.get("h", 0) > page.get("y", 0)):
+                out[name] = -1 if name in out else e.get("y", 0)  # (a name used twice says nothing)
+        return {k: y for k, y in out.items() if y != -1}
+
+    a, b = places(before), places(after)
+    moved = [b[k] - a[k] for k in a if k in b]
+    return len(moved) >= 2 and abs(moved[0]) > 8 and max(moved) - min(moved) <= 3
+
+
+def copied(want: str, role: str, before: set[str] | None, after: set[str] | None) -> bool:
+    """A passage the page shows for typing it, typed into the page itself: no field holds it afterwards, and its words
+    stood there before. That the page answered (a count, a result, the next passage) is the sign the keys arrived."""
+    w = " ".join(want.lower().split())
+    return len(w) >= 12 and role in ("AXStaticText", "document") and bool(before) and bool(after) and before != after \
+        and any(w[:60] in " ".join(line.lower().split()) for line in before)
+
+
 @dataclass
 class FailureLog:
     """What failed during this request: never the same failure a third time on the same screen

@@ -295,6 +295,37 @@ def test_on_screen_command_still_tries_the_fast_path_first():
     asyncio.run(run())
 
 
+def test_a_slow_connection_is_said(monkeypatch):
+    monkeypatch.setattr("skyhand.desktop.live_engine.SLOW_CONNECT_S", 0.02)
+
+    async def run(takes):
+        said = []
+        e = LiveEngine(Config(), said.append)
+        e._connecting = asyncio.create_task(asyncio.sleep(takes))
+        await e._await_model()
+        return [s["text"] for s in said]
+
+    assert "slow" in asyncio.run(run(0.1))[0] and asyncio.run(run(0)) == []
+
+
+def test_a_request_that_says_it_does_not_follow_from_itself():
+    async def run():
+        asked = []
+        e = LiveEngine(Config(), lambda ev: None)
+        e.agent = _session_agent([], asked)
+        async def ask(text, **_kw):  # the model says something and calls nothing: no outcome
+            asked.append(text)
+            e.agent.outcome = None
+
+        e.agent.ask, e.agent.tasks = ask, set()
+        e.host = types.SimpleNamespace(killswitch=types.SimpleNamespace(stopped=False), can_delegate=False,
+                                       clock=types.SimpleNamespace(now=time.monotonic))
+        res = await asyncio.wait_for(e.run("sort the shelf until it's tidy", {}), 12)
+        assert len(asked) == 1 and res["status"]
+
+    asyncio.run(run())
+
+
 def test_typed_request_uses_fast_path_even_without_a_shortcut():
     async def run():
         fast_calls, asked = [], []
@@ -413,3 +444,11 @@ def test_the_screen_is_kept_on_only_during_a_task(monkeypatch):
     monkeypatch.setattr(ctypes.windll.kernel32, "SetThreadExecutionState", lambda f: calls.append(f) or 1)
     assert awake.keep_awake(True) and awake.keep_awake(False)
     assert calls == [awake.ES_CONTINUOUS | awake.ES_SYSTEM_REQUIRED | awake.ES_DISPLAY_REQUIRED, awake.ES_CONTINUOUS]
+
+
+def test_a_claim_the_finish_check_turned_down_is_not_shown():
+    from skyhand.desktop.live_engine import to_show
+
+    claim = {"status": "not_done", "summary": "Done, the same way as last time.", "answer": "Done"}
+    assert to_show(claim, "") == "" and to_show(claim, "The page is stuck.") == "The page is stuck."
+    assert to_show({**claim, "status": "confirmed"}, "") == "Done"

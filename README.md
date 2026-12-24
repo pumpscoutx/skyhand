@@ -48,11 +48,10 @@ with express delivery"*. Skyhand starts while you are still talking, checks ever
 it's really done.
 
 > [!NOTE]
-> **New in 0.3.5:** Sky reads a game or tool before it plays and then clicks everything it saw in one go (about
-> 20 ms a click); hard decisions go to a stronger thinker, and chess is played by a real engine. It speaks
-> with a natural on-device voice and hears soft speech but not your keyboard. You can follow up in plain words
-> ("no, the other one"), and it asks when a request is unclear. It also has undo, memory and "tell me when".
-> A new, quieter window. [All changes ↓](#whats-new-in-035)
+> **New in 0.3.6:** Sky plays chess on boards that are only drawn, as on most chess sites: it finds the board on
+> screen, learns how that site draws its pieces, and plays a whole game against the computer at about a second a
+> move. It also finishes requests sooner, types whole passages on typing tests, and works in windows the browser
+> extension can't see. [All changes ↓](#whats-new-in-036)
 
 ## See it work
 
@@ -77,7 +76,25 @@ that records what was booked: both runs were checked, and were right.
 > Once installed, Skyhand keeps itself up to date: new versions download in the background, are checked against
 > their published SHA-256, and install the next time it starts.
 
-## What's new in 0.3.5
+<p align="center">
+  <a href="https://pumpscoutx.github.io/skyhand/media/chess.mp4"><img src="site/media/chess.jpg" width="100%" alt="The end of a chess game Skyhand won as White, 39 moves in 42.2 seconds"></a>
+</p>
+<p align="center"><sub>A whole game in real time: 39 moves, checkmate in 42.2 s, against Stockfish set to 2800 Elo on our own
+<a href="evals/arena">test board</a>. <a href="https://pumpscoutx.github.io/skyhand/media/chess.mp4"><b>Watch the clip</b></a></sub></p>
+
+## What's new in 0.3.6
+
+| | |
+|---|---|
+| **Chess on real sites** | Most chess sites only draw their board, with no names on the squares. Sky finds the 8 x 8 board in the picture, learns at the first move how that site draws its pieces and squares, and matches every look against the moves the rules allow. The moves come from Stockfish running on your computer; Sky reads, clicks, promotes, and stops at the end. Checked in full games on 8 different boards, as White and as Black, and on a real site against its computer opponent. A drawn game has to be followed from its first move, and one that was interrupted is taken up again. |
+| **Only against the computer** | A solver's moves against another person are cheating and get accounts banned. When Sky sees that the opponent is a person, it says so and offers a game against the computer. |
+| **Never plays on a guess** | A position that any square in view speaks against isn't accepted: Sky looks again, and if nothing fits it stops and says it lost track. |
+| **Finishes sooner, claims less** | The finish check knows which steps already worked, so it confirms on the first look more often. A "Done" that the check turned down is no longer shown. |
+| **Typing tests** | Text drawn letter by letter is read as whole words, so a passage is typed in full. |
+| **Any browser window** | When the page in front belongs to another profile or an app window, Sky reads it through Windows instead of relying on the extension's answer about a different tab. |
+
+<details>
+<summary><b>What came in 0.3.5</b></summary>
 
 | | |
 |---|---|
@@ -92,6 +109,8 @@ that records what was booked: both runs were checked, and were right.
 | **Muscle memory** | A request it has done before is done again with the steps that worked, without asking the model. File work in a folder runs as one safe command. |
 | **Sharper on real pages** | Pages are read by the page itself through the extension. Icons with no name are found by the words beside them or in a close-up, words drawn on screen by Windows' own text recognition, and calendar days by name. A target off screen is scrolled into view first. |
 | **A quieter window** | Conversation first: a sidebar that folds away, one composer with the model, Act/Preview and the mic inside it, and all settings in one place. The pill's text box edits like any chat box: select, copy, paste, undo. |
+
+</details>
 
 <details>
 <summary><b>What came in 0.3</b></summary>

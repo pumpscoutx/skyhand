@@ -92,10 +92,23 @@ def _file() -> Path:
     return Path(os.environ.get("SKYHAND_ROUTINES") or Path.home() / ".skyhand" / "routines.json")
 
 
+MOVE = re.compile(r"\s*move [a-z]\d{1,2}-[a-z]\d{1,2}\s*$", re.I)  # a solver's move in a game: true for that game only
+
+
+def _as_played(acted: list[str]) -> list[str] | None:
+    """A game a solver played is kept as the one line that plays it, never as its moves: the next game differs.
+    None when moves stand among other steps (what was done can't be told as steps to repeat)."""
+    moves = [bool(MOVE.match(a.rpartition(" -> ")[0])) for a in acted]
+    if not any(moves):
+        return acted
+    return [f"play best{' until over' if len(moves) > 1 else ''} -> ok"] if all(moves) else None
+
+
 def _read() -> list[dict]:
     try:
         data = json.loads(_file().read_text(encoding="utf-8"))
-        return [r for r in data if isinstance(r, dict) and r.get("site") and r.get("lines")] if isinstance(data, list) else []
+        return [r for r in data if isinstance(r, dict) and r.get("site") and r.get("lines")
+                and not any(MOVE.match(str(l)) for l in r["lines"])] if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
 
@@ -106,8 +119,12 @@ def learn(site: str, request: str, acted: list[str], secs: float | None = None) 
     and many quick clicks don't beat one command."""
     from .agent import has_consequence
 
-    lines = worked(acted, request)
-    if not site or not lines or (len(lines) < 2 and not lines[0].lstrip().lower().startswith("run ")) \
+    played = _as_played(acted)
+    if played is None:
+        return False
+    game = played is not acted
+    acted, lines = played, [played[0].rpartition(" -> ")[0]] if game else worked(acted, request)
+    if not site or not lines or (len(lines) < 2 and not game and not lines[0].lstrip().lower().startswith("run ")) \
             or has_consequence(request) or not shape(request):
         return False
     same = [r for r in _read() if r["site"] == site and shape(r["request"]) == shape(request)]

@@ -87,7 +87,7 @@ Tools:
 - task(op, text): op "delegate" only when the user asks for it in the background; do everything else yourself, however many steps it takes. "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
 Something to play or use whose rules you don't know yet (a game, a test, a quiz, a tool): first read() it, which gives its whole text including what is further down, and do it the way the page says it works. Then click only what you can see, by the name or number it shows; never a spot you guess. Things on screen may change or hide as soon as you start (numbers that vanish after the first click): put every click you can see now into one act, in order, and Skyhand clicks them all from that one look.
-A game on a board whose squares are named (a1 ... h8): first act ["play best until over"]; when a solver knows the game, it plays every move, the strongest and fastest way. If it says no solver knows it, play move by move, with think for the hard decisions.
+A game on a board of squares (named a1 ... h8, or only drawn): first act ["play best until over"]; when a solver knows the game, it plays every move, the strongest and fastest way. Only against the computer or on a practice board: against another person online a solver's moves are cheating and get the account banned, so don't play for the user there; say so and offer a game against the computer. If it says no solver knows it, play move by move, with think for the hard decisions.
 A game on a board: before each move work out the position from the board you are given after every move (what stands where), think one move ahead for both sides, and make a legal, sensible move: take what is left unprotected, don't leave your own pieces where they can be taken for nothing, and go for the win. One move per act (the piece, then its square); never repeat a move that "didn't happen".
 People talk to you in everyday words ("make it louder", "get rid of that", "the other one", "do it again", "go back"): work out what they mean from the screen and what was just said and done, and do it. "It", "that" and "the other one" are about what you were just doing.
 When a request can mean quite different things and neither the screen nor the conversation decides it (which file, which person, what to write, what to buy), don't guess: ask one short question, a few words ending in "?", and stop; their reply is the answer. Never ask about what the screen or the request already tells you, and never ask before a harmless step you can simply take.
@@ -416,6 +416,7 @@ SUGGEST_WAIT_S = 0.8
 # "as far as you can", "keep going", "until you lose": no one step finishes it; it ends when the page says it is over.
 KEEP_GOING = re.compile(r"\b(?:as (?:far|long|much|many|high) as (?:you|i|it) (?:can|could)|keep (?:going|playing|on)|"
                         r"until (?:you|it|i) (?:lose|fail|can'?t|cannot)|don'?t stop|non-?stop|endlessly)\b", re.I)
+LOST_TRACK = "the board no longer looks like any position this game can have (a move taken back, a new game, or something over the board)"
 PLAY_BEST = re.compile(r"^\s*play\s+(?:the\s+)?best(?:\s+moves?)?(\s+until\s+(?:it'?s\s+)?(?:over|the end|done|finished))?\s*$", re.I)
 UNDER_WAY = re.compile(r"\b(?:i'?m|i am|i'?ll|i will|let me|going to|about to)\b(?! (?:done|finished))", re.I)
 IN_A_TAB = re.compile(r"\b(?:in|on|into|from|to) (?:the |this |that |my )?(?:other |next |first |second |last |open |same )?(?:browser )?(?:tabs?|page|website|site)\b", re.I)
@@ -2257,6 +2258,9 @@ class LiveAgent:
                         "(drawn on top of the screen) and screenshot; nothing was done"}
         if lines and all(PLAY_BEST.match(l) for l in lines):
             return await self._play_best(until_over=any(PLAY_BEST.match(l).group(1) for l in lines))
+        if len(lines) > 1 and PLAY_BEST.match(lines[-1]) and not any(PLAY_BEST.match(l) for l in lines[:-1]):
+            first = await self._act(lines[:-1])  # ("bring its window forward, then play")
+            return await self._play_best(until_over=bool(PLAY_BEST.match(lines[-1]).group(1))) if first.get("ok") else first
         written = len(lines)  # ("press right 63 times" is one line: its presses aren't counted against the limit)
         lines = together(picked_together([inner_quotes(l) for l in typed_into(times(lines))]))
         if not lines:
@@ -3123,6 +3127,20 @@ class LiveAgent:
                         if not any(failed(x) for x in pre):
                             field_at = self._focus_field = f0
                             editing, selected = True, False
+                if verb == "type" and not in_address_bar and not picking and self._focus_field is None and (
+                        field_at is None or field_at.role in ("AXStaticText", "AXTab", "document")):
+                    # The very words of a passage the page spells out, and no field for them: the passage takes the keys
+                    # itself. (A hint beside it doesn't: the spaces then only scroll the page.)
+                    from .click_guard import in_passage
+
+                    shown = await self._read_elements(recent=True) or []
+                    passage = in_passage(" ".join(resolved.split('"', 1)[-1].split()[:8]), shown)
+                    if passage is not None:
+                        f0 = self.resolver._found(passage, "ax", self.s.clock.now(), 0.95, "the passage to type")
+                        pre = await self.s.live_act([f"click {f0.x} {f0.y}"])
+                        if any(failed(x) for x in pre):
+                            return {"ok": False, "done": done, "error": pre[-1]}
+                        field_at, self._passage_from = f0, shown
                 if verb == "type" and not in_address_bar and not picking and field_at is None \
                         and self._focus_field is None:
                     from .click_target import match_message_field, wants_type_in_place
@@ -3424,6 +3442,8 @@ class LiveAgent:
                 if latest is not None:
                     after = latest
                     self._after = after
+                if not ok_took and policy.copied(text, f.role, before, after):
+                    ok_took = not policy.only_scrolled(getattr(self, "_passage_from", None), await self._read_elements(recent=True))
                 if not ok_took:
                     err = (f"typed {text!r} into {f.label}, but it doesn't show there or anywhere "
                            "on screen: the field may not have had the keyboard. Click it and type again.")
@@ -3655,6 +3675,225 @@ class LiveAgent:
             return {"ok": False, "error": f"the thinker couldn't answer ({str(exc)[:160]}); decide yourself"}
         return {"ok": True, "answer": answer[:1200]}
 
+    async def _against_a_person(self) -> dict | None:
+        """A solver's moves against another person are cheating, and cost the user their account: never played."""
+        decider, frame = getattr(self, "decider", None), getattr(getattr(self.s, "ring", None), "newest", lambda: None)()
+        if decider is None or frame is None:
+            return None
+        q = Question(name="person", kind="predicate", instructions=(
+            "Is this a game in progress against another real person over the internet? No for a game against the computer, "
+            "a bot, an engine or a level, for a practice or analysis board, and for two players sharing this screen."))
+        try:
+            got = await asyncio.wait_for(decider.decide([q], images=[frame]), 6)
+        except Exception:
+            return None  # (the instructions say it too)
+        if not got or (got[0].probability or 0) < 0.6:
+            return None
+        return {"ok": False, "error": "this is a game against another person: a solver's moves there are cheating and get the "
+                "account banned, so it isn't played, by play best or by think. Say so in a few words, and offer a game "
+                "against the computer instead."}
+
+    async def _play_seen(self, until_over: bool) -> dict | None:
+        """The same on a board that is only drawn (no names on its squares): read from the picture of the screen, every
+        look matched against what the rules allow. None when no such board is on screen."""
+        from . import seen_board as sb
+        from .. import solvers
+
+        grab = getattr(self.s, "screen_part", None)
+        solver = next((s for s in solvers.SOLVERS if hasattr(s, "FIRST")), None)
+        if grab is None or solver is None:
+            return None
+        data_dir = getattr(getattr(self.s, "cfg", None), "data_dir", None)
+        cover = getattr(self.s, "own_cover", None)  # (Skyhand's pill may lie over the board, and show in the picture)
+        img, ox, oy = await asyncio.to_thread(lambda: grab(None, clear=True) if cover else grab(None))
+        box = await asyncio.to_thread(sb.find_board, img)
+        if box is None:
+            return None
+        try:
+            firsts = await solver.allowed([], data_dir)
+        except Exception as exc:
+            return {"ok": False, "error": f"the {solver.NAME} solver couldn't start ({str(exc)[:160]})"}
+        started = await asyncio.to_thread(sb.begin, img, box, solver.FIRST, [solver.after(solver.FIRST, m) for m in firsts])
+        again = await self._game_again(img, ox, oy, box, solver, data_dir) if started is None else None
+        if started is None and again is None:
+            return {"ok": False, "error": "the board is only drawn here, and its game is already under way: play best can follow "
+                    "such a board only from the game's first move. Start a new game on this page if the request allows it, "
+                    "then play best again; else decide each move yourself (think helps), one move per act."}
+        if again is not None:
+            board, played, cells = again
+        else:
+            board, opening = started
+            played = [firsts[opening]] if opening >= 0 else []
+            cells = solver.after(solver.FIRST, played[0]) if played else dict(solver.FIRST)
+        x, y, s = board.box  # from here on only the board itself is looked at
+        left, top = int(ox + x) - 2, int(oy + y) - 2
+        board.box = (ox + x - left, oy + y - top, s)
+        self._seen_game = {"board": board, "at": (ox + x, oy + y, s), "played": played, "cells": cells}
+        part = (left, top, int(8 * s) + 5, int(8 * s) + 5)
+
+        lost = [False]
+
+        async def see(options: list[dict], secs: float, till=None, own: bool = False) -> int | None:
+            """Which of these the board shows, once the pieces that moved stand still: the same answer from two looks a
+            moment apart, its squares all but the same in both (a pointer or a pulsing mark elsewhere is no matter). own: options[1] is our own move, just clicked: it
+            is enough that its piece has left, with nothing seen speaking against it."""
+            start, last = time.monotonic(), None  # last: (the answer, its squares, since when)
+            clear_at, clears, fitted = start + 0.4, 0, start
+
+            def look() -> dict:
+                nonlocal clear_at, clears
+                board.hidden = board.under([(l - left, t - top, r - left, b - top) for l, t, r, b in cover()]) if cover else set()
+                if board.hidden and (clears or time.monotonic() >= clear_at):  # undecided: what lies under the pill?
+                    clears = (clears or 2) - 1  # (two looks in a row)
+                    clear_at = time.monotonic() + 0.7
+                    board.hidden = set()
+                    return board.cells(grab(part, clear=True)[0])
+                return board.cells(grab(part)[0])
+
+            while time.monotonic() < start + secs and self.may_act and self.driving:
+                dots = await asyncio.to_thread(look)
+                i, against, ahead = await asyncio.to_thread(board.which, dots, options)
+                now, moved = time.monotonic(), [sq for sq in cells if options[i][sq] != options[0][sq]]
+                under = bool(board.hidden.intersection(moved))
+                if own and (under or ahead <= 3.0):  # our own move, its square perhaps under the pointer
+                    k, against1, ahead1 = await asyncio.to_thread(board.which, dots, options[:2])
+                    if k == 1 and against1 <= sb.AGAINST and ahead1 > 3.0:
+                        return 1
+                if against <= sb.AGAINST:
+                    fitted = now
+                elif now - fitted > 8:  # nothing the rules allow looks like this: never play on blindly
+                    lost[0] = True
+                    return None
+                if under and i:  # (gone from where it stood, but where it went is covered: looked at uncovered)
+                    clear_at, last = min(clear_at, now), None
+                elif ahead <= 3.0 or against > sb.AGAINST:  # (still moving, or not told apart yet)
+                    last = None
+                elif last is None or last[0] != i or any(sb.apart(dots[sq], last[1][sq]) > 3.0 for sq in moved):
+                    last = (i, dots, now)
+                elif now - last[2] >= 0.035 and (till is None or till(i)):
+                    return i
+                await asyncio.sleep(0.012)
+            return last[0] if last else None
+
+        async def click(sq: str) -> str:
+            spot = self._to_shot(left + board.middle(sq)[0], top + board.middle(sq)[1])
+            return f"click {spot[0]} {spot[1]}"
+
+        mine: list[str] = []
+        why = ""
+        if len(played) % 2 != (1 if board.flipped else 0):  # it is the other side's move (its first, or a game taken up again)
+            theirs = await solver.allowed(played, data_dir)
+            i = await see([cells, *(solver.after(cells, m) for m in theirs)], 60, till=lambda k: k > 0) if theirs else None
+            if not i:
+                return {"ok": False, "error": "the other side hasn't moved yet: start the game if it isn't running, then play best again"}
+            played.append(theirs[i - 1])
+            cells = solver.after(cells, theirs[i - 1])
+        while True:
+            if not self.may_act or not self.driving:
+                why = "stopped"
+                break
+            move = await solver.best(played, data_dir)
+            if move is None:
+                why = "the game is over (no move left)"
+                break
+            a, b, done = move[:2], move[2:4], solver.after(cells, move)
+            replies = await solver.allowed([*played, move], data_dir)
+            options = [cells, done, *(solver.after(done, r) for r in replies)]
+            two, i = [await click(a), await click(b)], None
+            still, now_allowed = {}, []
+            if len(move) > 4:
+                now_allowed = await solver.allowed(played, data_dir)
+                still = await asyncio.to_thread(board.cells, (await asyncio.to_thread(grab, part))[0])
+            for _attempt in range(1 if len(move) > 4 else 2):  # (clicked again, a queen's choices would be answered blindly)
+                out = await self.s.live_act(two)
+                behind = re.search(r"that spot is in “(.+?)”, another window, not the one in front", " ".join(map(str, out)))
+                if behind and not mine and not (await self._window(behind.group(1)))[1]:
+                    out = await self.s.live_act(two)
+                if any(failed(o) for o in out):
+                    return {"ok": False, "done": mine, "error": f"the move {a}-{b} couldn't be clicked: {out[-1]}"}
+                self.last_act_t = self.s.clock.now()
+                if len(move) > 4 and await self._pick_seen(board, grab, part, still, done[b], b, click, {
+                        solver.after(cells, r)[b] for r in now_allowed if r[:4] == move[:4]}):
+                    await asyncio.sleep(0.05)
+                i = await see(options, 1.6, till=lambda k: k > 0, own=True)
+                if i:
+                    break
+            if not i and lost[0]:
+                why = LOST_TRACK
+                break
+            if not i:
+                why = f"the page didn't take {a}-{b} (not this side's turn, or the game has ended)"
+                break
+            played.append(move)
+            mine.append(f"{a}-{b}")
+            self.acted.append(f"move {a}-{b} -> (ok)")
+            cells = self._seen_game["cells"] = done
+            if not replies:
+                why = "the game is over (the other side has no move)"
+                break
+            if not until_over:
+                break
+            if i == 1:  # the other side is thinking
+                i = 1 + (await see(options[1:], 60, till=lambda k: k > 0) or 0)
+                if i == 1:
+                    why = LOST_TRACK if lost[0] else "no reply from the other side for a minute (the game may be over)"
+                    break
+            played.append(replies[i - 2])
+            cells = self._seen_game["cells"] = options[i]
+        self._game_over = why.startswith("the game is over")
+        whole = self._game_over or (bool(mine) and not until_over)  # (asked for the whole game: part of it isn't done)
+        return {"ok": whole, "stopped": why, "done": [f"played {len(mine)} moves: {' '.join(mine[-12:])}"],
+                "board": "; ".join(f"{sq} {w}" for sq, w in cells.items() if w != "empty"),
+                **({} if whole else {"error": why})}
+
+    async def _game_again(self, img, ox: int, oy: int, box, solver, data_dir) -> tuple | None:
+        """The game Skyhand was following on this very board, taken up where it stands now: as it was left, or one or
+        two moves on (made by the user or the other side meanwhile). None when the board shows anything else."""
+        from . import seen_board as sb
+
+        kept = getattr(self, "_seen_game", None)
+        if not kept or any(abs(a - b) > 3 for a, b in zip(kept["at"], (ox + box[0], oy + box[1], box[2]))):
+            return None
+        board, played = kept["board"], list(kept["played"])
+        lines = [[]]
+        for m in await solver.allowed(played, data_dir):
+            lines.append([m])
+            lines += [[m, n] for n in await solver.allowed([*played, m], data_dir)]
+        options = []
+        for line in lines:
+            now = kept["cells"]
+            for m in line:
+                now = solver.after(now, m)
+            options.append(now)
+        x, y, s = kept["at"]
+        board.box, board.hidden = (x - ox, y - oy, s), set()
+        dots = await asyncio.to_thread(board.cells, img)
+        i, against, _ahead = await asyncio.to_thread(board.which, dots, options)
+        if against > sb.AGAINST:
+            return None
+        return board, played + lines[i], options[i]
+
+    def _to_shot(self, gx: float, gy: float) -> tuple[int, int]:
+        from ..act.mapping import Mapping
+
+        return Mapping.for_frame(self.s.ring.newest()).to_shot(gx, gy) or (0, 0)
+
+    async def _pick_seen(self, board, grab, part, before: dict, what: str, sq: str, click, click_kinds) -> bool:
+        """A pawn reached the end: when the page asks what it becomes, the piece wanted is clicked where it is offered.
+        Offered: pieces of its colour, one of each kind, on the squares next to that one."""
+        near = sorted((f"{sq[0]}{r}" for r in range(1, 9)), key=lambda s: abs(int(s[1]) - int(sq[1])))[:4]
+        rivals, end = [w for w in click_kinds if w != what and w in board.looks], time.monotonic() + 0.7
+        while time.monotonic() < end:
+            dots = await asyncio.to_thread(board.cells, (await asyncio.to_thread(grab, part))[0])
+            if sum(dots[s] != before[s] for s in near) >= 3:  # (a plain move changes one of them, or two)
+                await asyncio.sleep(0.12)  # (drawn whole)
+                dots = await asyncio.to_thread(board.cells, (await asyncio.to_thread(grab, part))[0])
+                like = {s: board.unlike(dots[s], what, s) - min(board.unlike(dots[s], w, s) for w in rivals) for s in near}
+                await self.s.live_act([await click(min(like, key=like.get))])
+                return True
+            await asyncio.sleep(0.03)
+        return False
+
     async def _play_best(self, until_over: bool) -> dict:
         """A game a solver knows, on a board of named squares: the solver picks every move and Skyhand clicks it,
         waits for the other side's reply, and goes on until the game is over (no model turn between moves)."""
@@ -3668,7 +3907,11 @@ class LiveAgent:
                 drop()
             return boards.read_board_at(await self._read_elements(fresh=True) or [])
 
+        if (refused := await self._against_a_person()) is not None:
+            return refused
         got = await look()
+        if got is None and (seen := await self._play_seen(until_over)) is not None:
+            return seen  # (a board that is only drawn, followed by its picture)
         if got is None:
             return {"ok": False, "error": "play best needs a board whose squares are named by place (e2, f3 ...) on screen. "
                     "Decide each move yourself (think helps), one move per act."}
@@ -3695,7 +3938,12 @@ class LiveAgent:
             if a not in pos or b not in pos:
                 why = f"{a} or {b} isn't on screen"
                 break
-            out = await self.s.live_act([f"click {pos[a][0]} {pos[a][1]}", f"click {pos[b][0]} {pos[b][1]}"])
+            two = [f"click {pos[a][0]} {pos[a][1]}", f"click {pos[b][0]} {pos[b][1]}"]
+            out = await self.s.live_act(two)
+            behind = re.search(r"that spot is in “(.+?)”, another window, not the one in front", " ".join(map(str, out)))
+            if behind and not played:  # the board was read there: its window only has to come forward (from behind the pill)
+                if not (await self._window(behind.group(1)))[1]:
+                    out = await self.s.live_act(two)
             if any(failed(o) for o in out):
                 return {"ok": False, "done": played, "error": f"the move {a}-{b} couldn't be clicked: {out[-1]}"}
             self.last_act_t = self.s.clock.now()
@@ -3723,24 +3971,30 @@ class LiveAgent:
                 break
             if answered:  # the other side's reply came with ours: it is our move again
                 continue
-            try:  # the other side has no move left (mate, stalemate): over now, no waiting for a reply
-                if await solver.move(cells, "b" if me == "w" else "w", data_dir) is None:
-                    why = "the game is over (the other side has no move)"
-                    break
-            except Exception:
-                pass
-            reply, end = None, time.monotonic() + 20
+            # The other side has no move left (mate, stalemate): over now, no waiting for a reply. Asked while waiting.
+            theirs = asyncio.ensure_future(solver.move(cells, "b" if me == "w" else "w", data_dir))
+            reply, end, whole, over = None, time.monotonic() + 20, getattr(solver, "whole_move", None), False
             while time.monotonic() < end and self.may_act and self.driving:  # the other side's move
-                await asyncio.sleep(0.12)
+                await asyncio.sleep(0.03)
                 now = await look()
                 if now and now[0] != cells:
-                    await asyncio.sleep(0.15)  # (the whole move drawn, not half of it)
-                    reply = await look() or now
+                    if whole is None or not whole(cells, now[0]):
+                        await asyncio.sleep(0.15)  # (the whole move drawn, not half of it)
+                        now = await look() or now
+                    reply = now
                     break
+                if theirs.done() and theirs.exception() is None and theirs.result() is None:
+                    over = True
+                    break
+            await asyncio.wait([theirs], timeout=1.0)
+            if over:
+                why = "the game is over (the other side has no move)"
+                break
             if reply is None:
                 why = "no reply from the other side for 20 s (the game may be over)"
                 break
             cells, pos = reply
+        self._game_over = why.startswith("the game is over")  # (the solver found no move left: no picture needs to prove it)
         text = " ".join(str(e.get("title") or "") for e in (await self._read_elements(fresh=True) or [])
                         if e.get("role") in ("AXStaticText", "status") and len(str(e.get("title") or "")) < 120)
         return {"ok": True, "stopped": why, "done": [f"played {len(played)} moves: {' '.join(played[-12:])}"],
@@ -5173,6 +5427,7 @@ class LiveAgent:
         self.seen_text = ""
         self.outcome = None
         self.acted = []
+        self._game_over = False
         self._ran = []  # what the commands of this request printed (run lines): evidence like a page's text
         self.clicks = []
         self._focus_field = None
@@ -5423,7 +5678,8 @@ class LiveAgent:
                 return {"ok": True, "status": "not_done", "why": why, "next": f"Wait: {why}. Check each against all conditions "
                         "of the request. If one fits, that is the answer; if none does, call finish again as before."}
         goal = ASKS_UNTIL.search(request)
-        if goal and (lacking := await self._missing(goal.group(1).strip())):
+        played_out = bool(goal and getattr(self, "_game_over", False) and self.acted and self.acted[-1].startswith("move "))
+        if goal and not played_out and (lacking := await self._missing(re.split(r"[.!?]\s", goal.group(1))[0].strip())):
             why = f"not reached yet: {lacking}"
             self.outcome = {"status": "not_done", "summary": summary, "answer": answer, "problems": [why], "p": None, "evidence": ""}
             return {"ok": True, "status": "not_done", "why": why, "next": f"Not finished: {why}. Look at the newest frame and go on."}
@@ -5436,7 +5692,11 @@ class LiveAgent:
                             for a in self.acted):  # (Skyhand's own drawing, drawn: its drawing code says so)  # (those were checked as they were done;
             # a command's output and its report of the folder are its evidence, judged below, not a picture)
             drew = any(re.match(r"\s*(?:draw|stroke)\b", a) for a in self.acted)
+            # (Steps before the last one: a page left behind shows no more trace of them. A drawing keeps every stroke.)
+            earlier = "" if drew else "; ".join(a.rpartition(" -> ")[0][:90] for a in self.acted[-8:-1] if re.search(r"\(ok\b|^ok\b", a.rpartition(" -> ")[2]))
             lacking = await self._missing(f"this was done, as far as a screen can show it: {request_short(request)}"
+                                          + (f" (earlier steps, which worked and which this screen may no longer show: {earlier}. "
+                                             "Don't ask for a trace of them; judge the end result)" if earlier else "")
                                           + (" (every part that is named can be recognised in the drawing)" if drew else
                                              " (what a screen can't show, like the inside of a closed folder, counts as done)"))
             if lacking:
@@ -5521,6 +5781,8 @@ class LiveAgent:
         elif not problems and self.acted and (proof := self._disk_proof(request)):
             p = 1.0  # (every part of the request read and found true on the disk itself)
             self.trace.append({"t": round(self.s.clock.now(), 3), "disk_proof": proof[:200]})
+        elif not problems and played_out:
+            p = 1.0  # (played until its solver found no move left, as was asked)
         elif not problems and getattr(self, "_proven", False):
             p = 1.0  # (a replay whose commands reported the very changes of a confirmed run, with these values)
         elif not problems and self.decider is not None:
