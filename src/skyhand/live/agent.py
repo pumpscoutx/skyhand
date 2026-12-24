@@ -85,6 +85,7 @@ Tools:
 - finish(summary, answer): call it when the request is done and you didn't already say so with act(done), and to answer a question. As soon as the screen text you were given holds the answer, call finish: no more reading. answer is the one-line reply the user sees and hears ("It takes 3 h 5 min"), values exactly as the screen shows them. Skyhand checks it: "confirmed" (say nothing more), "not_done" (keep working) or "unverified". Never state a value you have not read on screen.
 - task(op, text): op "delegate" only when the user asks for it in the background; do everything else yourself, however many steps it takes. "add" notes a task for later, "status" lists tasks, "stop" stops the delegated job.
 
+Something to play or use whose rules you don't know yet (a game, a test, a quiz, a tool): first read() it, which gives its whole text including what is further down, and do it the way the page says it works. Then click only what you can see, by the name or number it shows; never a spot you guess. Things on screen may change or hide as soon as you start (numbers that vanish after the first click): put every click you can see now into one act, in order, and Skyhand clicks them all from that one look.
 The request is about what is on screen now: work in the app and page in front, and don't ask for details the screen or the request already give.
 Keep going until the request is fully done: after each tool result, look at the newest frame and make the next call in the same turn. Never end your turn with what you are about to do ("I'll look for it"): do it. When the user asked a question, finish by saying the answer.
 To scroll, use scroll @"the page" 0 5 (down) or 0 -5 (up); to find text on a page, look at the frames first.
@@ -401,6 +402,9 @@ ASKS_TO_REPLACE = re.compile(r"\b(replace|overwrite|update|change|correct|fix|ed
 SUGGEST_WAIT_S = 0.8
 
 
+# "as far as you can", "keep going", "until you lose": no one step finishes it; it ends when the page says it is over.
+KEEP_GOING = re.compile(r"\b(?:as (?:far|long|much|many|high) as (?:you|i|it) (?:can|could)|keep (?:going|playing|on)|"
+                        r"until (?:you|it|i) (?:lose|fail|can'?t|cannot)|don'?t stop|non-?stop|endlessly)\b", re.I)
 UNDER_WAY = re.compile(r"\b(?:i'?m|i am|i'?ll|i will|let me|going to|about to)\b(?! (?:done|finished))", re.I)
 IN_A_TAB = re.compile(r"\b(?:in|on|into|from|to) (?:the |this |that |my )?(?:other |next |first |second |last |open |same )?(?:browser )?(?:tabs?|page|website|site)\b", re.I)
 
@@ -1451,6 +1455,31 @@ class LiveAgent:
         except Exception:
             return None
 
+    async def _seen_together(self, lines: list[str]) -> dict[int, tuple[str, object]]:
+        """Clicks on several things that are all on screen now, each by its exact name: found from one look, before the
+        first click, so they go one after another at once, and a page that hides or moves them after the first
+        click (a memory game, a list that redraws) still gets them where they were seen. Only exact names, each
+        meaning one control; anything else is looked for at its turn, as usual. {line index: (line, found)}."""
+        picks = {i: PICK.match(l).group(1)[2:-1] for i, l in enumerate(lines) if PICK.match(l)}
+        if len(picks) < 2 or any(not (PICK.match(l) or re.match(r"\s*wait\b", l, re.I)) for l in lines):
+            return {}
+        from .click_guard import forbid_click
+        from .resolve import exact_matches
+
+        els = await self._read_elements(fresh=True) or []
+        frame = self.s.ring.newest()
+        request = self.request or self.user_text or ""
+        out: dict[int, tuple[str, object]] = {}
+        for i, desc in picks.items():
+            hits = exact_matches(desc, els)
+            if len(hits) != 1 or forbid_click(desc, request):
+                return {}  # one not plain: the whole batch the usual way (each looked for, checked) instead
+            f = _listed(hits[0])
+            if frame is not None and not (0 <= f.x < frame.width and 0 <= f.y < frame.height):
+                return {}
+            out[i] = (f"click {f.x} {f.y}", f)
+        return out
+
     async def _resolve_line(self, line: str) -> tuple[str | None, str | None]:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
         if re.match(r'^\s*(?:click|double|move|scroll)\s+@?"[^"]*"\s+@?"', line, re.I):
@@ -2082,6 +2111,10 @@ class LiveAgent:
         done, expect = str(done or "").strip(), str(expect or "").strip()
         if UNDER_WAY.search(done):  # "I'm opening the list": a word on the way, not a claim to be finished
             done = ""
+        if done and KEEP_GOING.search(self.request or self.user_text or "") and res.get("ok"):
+            res["next"] = ("The request is to keep going: do the next round now, the same way. It ends only when the page "
+                           "itself says it is over (game over, a final score, nothing left); then call finish with the result.")
+            return res
         asked = self.request or self.user_text or ""
         given = [str(l) for l in (lines.splitlines() if isinstance(lines, str) else lines or ())]
         said_by_model = bool(done)
@@ -2247,10 +2280,12 @@ class LiveAgent:
             return {"ok": False, "error": f"this failed {policy.REPEAT_FAILURES} times on this same screen ({why[:160]}). "
                     "Don't repeat it: look at what the page says and try a different way."
                     + (f" What can be clicked now: {there}" if there else "")}
-        self._batches = [*self._batches[-11:], key]
-        if self._batches.count(key) > ROUNDS and not MORE_THAN_ONCE.search(self.request or self.user_text) \
+        # Going in circles is the same step on the same screen; the same step on a new screen each time (Continue on
+        # each new level, Next on each new page) is progress.
+        self._batches = [*self._batches[-11:], (key, screen)]
+        if self._batches.count((key, screen)) > ROUNDS and not MORE_THAN_ONCE.search(self.request or self.user_text) \
                 and not all(PLAY_KEY.match(l) or SCROLL_LINE.match(l) or re.match(r"\s*wait\b", l, re.I) for l in lines):
-            res = {"ok": False, "error": f"you have done exactly this {self._batches.count(key) - 1} times already in this request "
+            res = {"ok": False, "error": f"you have done exactly this {self._batches.count((key, screen)) - 1} times already on this screen "
                    "and are going in circles. Read what the page says now and do something different (another control, "
                    "another way), or tell the user plainly what stands in the way."}
         else:
@@ -2884,6 +2919,7 @@ class LiveAgent:
         tool, stroked = None, False  # the drawing tool clicked last, and whether a shape was drawn with it
         typed_over = None  # the screen before words were typed into a box that suggests entries
         skip_next: set[int] = set()  # lines a direct choice has done already
+        seen = await self._seen_together(lines)  # clicks on things all on screen at once: found from one look
         async with self.act_lock:
             for idx, line in enumerate(lines):
                 self._last_found = None
@@ -2962,7 +2998,12 @@ class LiveAgent:
                 self.resolver.still_s = AFTER_LINE_STILL_S if idx else None
                 text_next = idx + 1 < len(lines) and lines[idx + 1].lstrip().lower().startswith("type")
                 self.resolver.wants_field = True if text_next else None
-                resolved, err = await self._resolve_line(line.strip())
+                if idx in seen:  # found in the one look before the first click: no new look (it may have hidden)
+                    resolved, err = seen[idx][0], None
+                    self._last_found = seen[idx][1]
+                    self._ref(seen[idx][1])
+                else:
+                    resolved, err = await self._resolve_line(line.strip())
                 if err:
                     return {"ok": False, "done": done, "error": err}
                 verb = resolved.split(" ", 1)[0].lower()

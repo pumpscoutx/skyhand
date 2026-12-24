@@ -1169,9 +1169,20 @@ def test_going_in_circles_is_stopped():
     from skyhand.live import policy
 
     a, _ = session("open Ferns", LIST, LIST, Judge())
-    a._batches, a._last_batch = [policy.batch_key(['click @"Ferns"'])] * ag.ROUNDS, None
+    here = policy.screen_key(asyncio.run(a._page_in()))
+    step = policy.batch_key(['click @"Ferns"'])
+    a._batches, a._last_batch = [(step, here)] * ag.ROUNDS, None
     assert "going in circles" in asyncio.run(a._do_act(['click @"Ferns"']))["error"]
-    a._batches, a._last_batch = [policy.batch_key(['click @"Ferns"'])] * (ag.ROUNDS - 1), None
+    a._batches, a._last_batch = [(step, here)] * (ag.ROUNDS - 1), None
+    assert "going in circles" not in str(asyncio.run(a._do_act(['click @"Ferns"'])))
+
+
+def test_the_same_step_on_a_new_screen_each_time_is_progress():
+    from skyhand.live import policy
+
+    a, _ = session("open Ferns", LIST, LIST, Judge())
+    step = policy.batch_key(['click @"Ferns"'])
+    a._batches, a._last_batch = [(step, k) for k in range(ag.ROUNDS + 2)], None  # (Continue on level after level)
     assert "going in circles" not in str(asyncio.run(a._do_act(['click @"Ferns"'])))
 
 

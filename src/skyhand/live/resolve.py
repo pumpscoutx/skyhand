@@ -170,6 +170,9 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
 
         hit = sum(hit(w) for w in target_words)
         s = hit / len(target_words)
+        lone = target_words[0] if len(target_words) == 1 else ""
+        if lone and (lone.isdigit() or len(lone) == 1) and name and name != {lone}:
+            s *= 0.3  # a number or one letter names the control that shows just that: "4" is not "4 recent Esc"
     said = " ".join(target_words)
     shown = plain(c.get("title") or c.get("label") or "").split()
     if target_words and shown and ("don t" in said or bool(NEGATIONS & set(target_words))) != bool(NEGATIONS & set(shown)):
