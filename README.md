@@ -89,8 +89,11 @@ that records what was booked: both runs were checked, and were right.
 | **Chess on real sites** | Most chess sites only draw their board, with no names on the squares. Sky finds the 8 x 8 board in the picture, learns at the first move how that site draws its pieces and squares, and matches every look against the moves the rules allow. The moves come from Stockfish running on your computer; Sky reads, clicks, promotes, and stops at the end. Checked in full games on 8 different boards, as White and as Black, and on a real site against its computer opponent. A drawn game has to be followed from its first move, and one that was interrupted is taken up again. |
 | **Only against the computer** | A solver's moves against another person are cheating and get accounts banned. When Sky sees that the opponent is a person, it says so and offers a game against the computer. |
 | **Never plays on a guess** | A position that any square in view speaks against isn't accepted: Sky looks again, and if nothing fits it stops and says it lost track. |
+| **Fixes what is in the way** | When a small window cuts the board off, Sky enlarges the window and looks again. When something comes up over the board, it reads that first and never clicks through it. |
+| **Only the window in front** | A small window is read by itself, not together with the bigger one of the same app behind it. |
 | **Finishes sooner, claims less** | The finish check knows which steps already worked, so it confirms on the first look more often. A "Done" that the check turned down is no longer shown. |
 | **Typing tests** | Text drawn letter by letter is read as whole words, so a passage is typed in full. |
+| **No silent waiting** | A call for a second opinion that hangs is given up after 25 seconds, and a step that takes long says it is still running. |
 | **Any browser window** | When the page in front belongs to another profile or an app window, Sky reads it through Windows instead of relying on the extension's answer about a different tab. |
 
 <details>
