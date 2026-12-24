@@ -399,6 +399,7 @@ function renderSettings() {
   $(".set-wake").checked = p.wake_word !== false;
   $(".set-ask").checked = !!p.ask_first;
   $(".set-speak").checked = p.speak_replies !== false;
+  document.querySelectorAll(".set-voice button").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.voice === (p.voice || "female"))));
   $(".set-engine").checked = p.engine === "live";
   $(".set-turbo").checked = p.live_turbo !== false;
   $(".set-login").checked = !!p.start_at_login;
@@ -464,6 +465,7 @@ $(".set-listen-stop").addEventListener("change", (e) => setPrefs({ listen_until_
 $(".set-wake").addEventListener("change", (e) => setPrefs({ wake_word: e.target.checked }));
 $(".set-ask").addEventListener("change", (e) => setPrefs({ ask_first: e.target.checked }));
 $(".set-speak").addEventListener("change", (e) => setPrefs({ speak_replies: e.target.checked }));
+document.querySelectorAll(".set-voice button").forEach((b) => b.addEventListener("click", () => setPrefs({ voice: b.dataset.voice })));
 $(".set-engine").addEventListener("change", (e) => setPrefs({ engine: e.target.checked ? "live" : "loop" }));
 $(".set-turbo").addEventListener("change", (e) => setPrefs({ live_turbo: e.target.checked }));
 $(".set-login").addEventListener("change", (e) => setPrefs({ start_at_login: e.target.checked }));

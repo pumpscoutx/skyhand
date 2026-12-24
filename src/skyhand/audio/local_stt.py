@@ -64,10 +64,13 @@ def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
 
 
 async def ensure_model(data_dir: str | os.PathLike, progress: Callable[[int, int], None] | None = None,
-                       url: str = MODEL_URL) -> Path:
-    """Download and unpack the model once. `progress(done_bytes, total_bytes)`."""
-    if installed(data_dir):
-        return model_path(data_dir)
+                       url: str = MODEL_URL, name: str = MODEL, size_mb: int = MODEL_MB,
+                       check: Callable[[str | os.PathLike], bool] | None = None) -> Path:
+    """Download and unpack a model once (this speech model, or another sherpa-onnx archive: `name` is the folder
+    inside it, `check(data_dir)` says it is complete). `progress(done_bytes, total_bytes)`."""
+    check = check or installed
+    if check(data_dir):
+        return models_dir(data_dir) / name
     import httpx
 
     root = models_dir(data_dir)
@@ -77,7 +80,7 @@ async def ensure_model(data_dir: str | os.PathLike, progress: Callable[[int, int
         async with httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(30.0, read=60.0)) as c:
             async with c.stream("GET", url) as r:
                 r.raise_for_status()
-                total = int(r.headers.get("content-length") or MODEL_MB * 1_000_000)
+                total = int(r.headers.get("content-length") or size_mb * 1_000_000)
                 done = 0
                 with os.fdopen(fd, "wb") as f:
                     fd = -1
@@ -93,10 +96,10 @@ async def ensure_model(data_dir: str | os.PathLike, progress: Callable[[int, int
                     _safe_extract(tar, work)
 
             await asyncio.to_thread(unpack)
-            got = work / MODEL
+            got = work / name
             if not got.is_dir():
-                raise ValueError("the speech model download did not contain the model")
-            dest = model_path(data_dir)
+                raise ValueError("the model download did not contain the model")
+            dest = models_dir(data_dir) / name
             if dest.exists():
                 shutil.rmtree(dest)
             for extra in ("test_wavs",):  # samples we don't need
@@ -108,9 +111,9 @@ async def ensure_model(data_dir: str | os.PathLike, progress: Callable[[int, int
         if fd != -1:
             os.close(fd)
         Path(tmp).unlink(missing_ok=True)
-    if not installed(data_dir):
-        raise ValueError("the speech model is incomplete; try again")
-    return model_path(data_dir)
+    if not check(data_dir):
+        raise ValueError("the model is incomplete; try again")
+    return models_dir(data_dir) / name
 
 
 _loaded: dict[str, "LocalStreamingSTT"] = {}

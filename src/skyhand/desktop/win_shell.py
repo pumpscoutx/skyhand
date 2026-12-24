@@ -52,6 +52,8 @@ WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_RBUTTONUP, WM_LBUTT
 WM_MOUSEACTIVATE = 0x0021
 WM_APP = 0x8000
 WM_CHAR, WM_ACTIVATE, GWL_EXSTYLE = 0x0102, 0x0006, -20
+WM_KEYDOWN = 0x0100
+VK_SHIFT, VK_CONTROL, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_DELETE = 0x10, 0x11, 0x23, 0x24, 0x25, 0x27, 0x2E
 WM_TRAY, WM_CALL, WM_STATE, WM_SHOWAPP = WM_APP + 1, WM_APP + 2, WM_APP + 3, WM_APP + 4
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION = 0, 1, 2, 4
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO, NIF_SHOWTIP = 1, 2, 4, 0x10, 0x80
@@ -202,6 +204,13 @@ _sig(user32, "CloseClipboard", wintypes.BOOL)
 _sig(user32, "GetClipboardData", wintypes.HANDLE, wintypes.UINT)
 _sig(kernel32, "GlobalLock", ctypes.c_void_p, wintypes.HANDLE)
 _sig(kernel32, "GlobalUnlock", wintypes.BOOL, wintypes.HANDLE)
+_sig(kernel32, "GlobalAlloc", wintypes.HANDLE, wintypes.UINT, ctypes.c_size_t)
+_sig(kernel32, "GlobalFree", wintypes.HANDLE, wintypes.HANDLE)
+_sig(user32, "EmptyClipboard", wintypes.BOOL)
+_sig(user32, "SetClipboardData", wintypes.HANDLE, wintypes.UINT, wintypes.HANDLE)
+_sig(user32, "GetKeyState", ctypes.c_short, ctypes.c_int)
+_sig(user32, "SetCapture", wintypes.HWND, wintypes.HWND)
+_sig(user32, "ReleaseCapture", wintypes.BOOL)
 _sig(user32, "GetClassNameW", I, wintypes.HWND, wintypes.LPWSTR, I)
 _sig(user32, "FindWindowW", wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
 _sig(user32, "GetDpiForSystem", U)
@@ -622,7 +631,14 @@ class Orb:
         # Typing instead of talking: click the pill, type, Enter. The widget takes the
         # keyboard only while you type, then hands it back to the app you were in.
         self.typing = False
-        self.draft = ""
+        from .textedit import LineEdit
+
+        self.edit = LineEdit()  # what you type: caret, selection, undo, like any text box
+        self._scroll = 0  # first character shown when the text is wider than the pill
+        self._xs: tuple = ((), [])  # (key, caret x of each shown character), for clicks
+        self._text_box = (0.0, 0.0)  # where the text starts and how wide it may be
+        self._typed_at = 0.0  # the caret stays solid while you type, then blinks
+        self._dragging = False
         self._prev_fg = None
         self._ignore_deactivate_until = 0.0
         # Motion: the pill widens and narrows, fades in and out, and follows your voice without jumps.
@@ -634,6 +650,10 @@ class Orb:
         self.contested = 0  # checks in a row that the same always-on-top window lay over it
         self.avoid = None  # that window's place, once the pill has moved beside it
         self._drawn_at = 0.0
+
+    @property
+    def draft(self) -> str:
+        return self.edit.text
 
     def create(self, hinst, proc) -> None:
         cls = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0x0008, proc, 0, 0, hinst, None,
@@ -930,16 +950,49 @@ class Orb:
         self._glass(c, px, pill_y, pw, pill_h)
         c.rounded(px, pill_y, pw, pill_h, pill_h / 2, stroke=argb("ff5a14", 150), width=1.2 * s)
         room = pw - 14 * s - btn - 14 * s
-        shown = self.draft
-        while shown and c.measure(shown, size) > room:  # the end of what you typed stays in view
-            shown = shown[1:]
         tx = px + 14 * s
-        if shown:
-            c.text(shown, tx, pill_y, room, pill_h, size, argb("efe9dd"))
+        e = self.edit
+        t = e.text
+        bar = c.measure("|", size)
+
+        def width(i: int, j: int) -> float:  # spaces kept (GDI+ drops trailing ones), padding cancelled
+            return c.measure(t[i:j].replace(" ", "\u00a0") + "|", size) - bar if j > i else 0.0
+
+        # scroll so the caret stays in view, the way a text field does
+        self._scroll = min(self._scroll, e.caret)
+        while self._scroll < e.caret and width(self._scroll, e.caret) > room:
+            self._scroll += 1
+        while self._scroll > 0 and width(self._scroll - 1, len(t)) <= room:
+            self._scroll -= 1  # room freed (text deleted): show more of the start again
+        key = (t, self._scroll, round(size, 2))
+        if self._xs[0] != key:
+            xs, i = [], self._scroll
+            while i <= len(t):
+                x = width(self._scroll, i)
+                xs.append(x)
+                if x > room:
+                    break
+                i += 1
+            self._xs = (key, xs)
+        xs = self._xs[1]
+        pad = size / 6  # GDI+ starts a line this far in
+        self._text_box = (tx + pad, room)
+
+        def at(i: int) -> float:
+            k = i - self._scroll
+            return tx + pad + (xs[k] if 0 <= k < len(xs) else (room if k > 0 else 0))
+
+        sel = e.selection()
+        if sel:
+            x1, x2 = max(tx, at(sel[0])), min(tx + room, at(sel[1]))
+            if x2 > x1:
+                c.rounded(x1, pill_y + 7 * s, x2 - x1, pill_h - 14 * s, 2.5 * s, fill=argb("ff5a14", 95))
+        if t:
+            c.text(t[self._scroll:], tx, pill_y, room, pill_h, size, argb("efe9dd"), trim=0)
         else:
             c.text("Type what Skyhand should do", tx, pill_y, room, pill_h, size, argb("efe9dd", 110))
-        if int(now * 1.8) % 2 == 0:  # the caret
-            x = tx + (c.measure(shown, size) if shown else 0) + 1 * s
+        if not sel and (now - self._typed_at < 0.6 or int(now * 1.8) % 2 == 0):  # the caret
+            x = at(e.caret)
             c.line(x, pill_y + 8 * s, x, pill_y + pill_h - 8 * s, argb("ff5a14"), 1.5 * s)
         bx, by = px + pw - btn - 4 * s, pill_y + (pill_h - btn) / 2
         ready = bool(self.draft.strip())
@@ -985,7 +1038,8 @@ class Orb:
         text = " ".join(self.draft.split())
         if not text:
             return
-        self.draft = ""
+        self.edit.clear()
+        self._scroll = 0
         self.stop_typing()
         self.quiet_since = time.monotonic()
         def go(app):
@@ -996,20 +1050,84 @@ class Orb:
         self.shell.call_app(go)
 
     def key(self, ch: int) -> None:
+        """A typed character (WM_CHAR), Ctrl shortcuts included, as in any text box."""
+        e = self.edit
         if ch == 13:
-            self.send()
-        elif ch == 27:
-            self.stop_typing()
+            return self.send()
+        if ch == 27:
+            if e.selection():
+                e.anchor = None
+            else:
+                self.stop_typing()
         elif ch == 8:
-            self.draft = self.draft[:-1]
-        elif ch == 127:  # Ctrl+Backspace: the last word
-            d = self.draft.rstrip()
-            self.draft = d[: len(d) - len(d.split(" ")[-1])]
+            e.backspace()
+        elif ch == 127:  # Ctrl+Backspace: the word before
+            e.backspace(word=True)
+        elif ch == 1:  # Ctrl+A
+            e.select_all()
+        elif ch == 3:  # Ctrl+C
+            if e.selected():
+                _set_clipboard(e.selected(), self.hwnd)
+        elif ch == 24:  # Ctrl+X
+            got = e.cut()
+            if got:
+                _set_clipboard(got, self.hwnd)
         elif ch == 22:  # Ctrl+V
-            self.draft = (self.draft + " ".join(_clipboard_text().split()))[:2000]
+            e.insert(_clipboard_text())
+        elif ch == 26:  # Ctrl+Z
+            e.undo()
+        elif ch == 25:  # Ctrl+Y
+            e.redo()
         elif ch >= 32:
-            self.draft = (self.draft + chr(ch))[:2000]
+            e.insert(chr(ch))
+        self._typed_at = time.monotonic()
         if self.typing:
+            self.update(self.snap)
+
+    def nav(self, vk: int) -> bool:
+        """Arrows, Home, End and Delete (WM_KEYDOWN); Shift selects, Ctrl goes by words."""
+        shift = user32.GetKeyState(VK_SHIFT) < 0
+        ctrl = user32.GetKeyState(VK_CONTROL) < 0
+        e = self.edit
+        if vk == VK_LEFT:
+            e.left(word=ctrl, select=shift)
+        elif vk == VK_RIGHT:
+            e.right(word=ctrl, select=shift)
+        elif vk == VK_HOME:
+            e.home(select=shift)
+        elif vk == VK_END:
+            e.end(select=shift)
+        elif vk == VK_DELETE:
+            e.delete(word=ctrl)
+        else:
+            return False
+        self._typed_at = time.monotonic()
+        self.update(self.snap)
+        return True
+
+    def char_at(self, x: float) -> int:
+        """The caret place nearest a click at x (from the last frame's character positions)."""
+        x0, room = self._text_box
+        xs = self._xs[1]
+        if not xs:
+            return len(self.edit.text)
+        rel = max(0.0, min(room, x - x0))
+        best = min(range(len(xs)), key=lambda k: abs(xs[k] - rel))
+        return min(len(self.edit.text), self._scroll + best)
+
+    def press(self, x: int, y: int, double: bool = False) -> None:
+        """Mouse down on the text: place the caret (Shift extends) and start a drag; double-click: the word."""
+        if double:
+            self.edit.select_word(self.char_at(x))
+        else:
+            self.edit.place(self.char_at(x), select=user32.GetKeyState(VK_SHIFT) < 0)
+            self._dragging = True
+        self._typed_at = time.monotonic()
+        self.update(self.snap)
+
+    def drag(self, x: int) -> None:
+        if self._dragging and self.typing:
+            self.edit.place(self.char_at(x), select=True)
             self.update(self.snap)
 
     # ----------------------------------------------------------- input
@@ -1039,6 +1157,32 @@ class Orb:
             self.close()
         elif name == "pill":
             self.start_typing()
+
+
+def _set_clipboard(text: str, hwnd=None) -> bool:
+    """Put text on the clipboard (Ctrl+C / Ctrl+X in the pill)."""
+    data = ctypes.create_unicode_buffer(text)
+    size = ctypes.sizeof(data)
+    h = kernel32.GlobalAlloc(0x0002, size)  # GMEM_MOVEABLE
+    if not h:
+        return False
+    p = kernel32.GlobalLock(h)
+    if not p:
+        kernel32.GlobalFree(h)
+        return False
+    ctypes.memmove(p, data, size)
+    kernel32.GlobalUnlock(h)
+    if not user32.OpenClipboard(hwnd):
+        kernel32.GlobalFree(h)
+        return False
+    try:
+        user32.EmptyClipboard()
+        if not user32.SetClipboardData(13, h):  # CF_UNICODETEXT; the clipboard owns it from here
+            kernel32.GlobalFree(h)
+            return False
+        return True
+    finally:
+        user32.CloseClipboard()
 
 
 def _clipboard_text() -> str:
@@ -1656,12 +1800,19 @@ class Shell:
             if msg == WM_TIMER:
                 self._draw_frame(only_if_stalled=True)
                 return 0
-            if msg == WM_LBUTTONDOWN:
+            if msg in (WM_LBUTTONDOWN, WM_LBUTTONDBLCLK):
                 if self.orb.hit(x, y) == "pill":
+                    was = self.orb.typing
                     self.orb.start_typing()
+                    if was:  # already typing: the click places the caret, a double-click takes the word
+                        self.orb.press(x, y, double=msg == WM_LBUTTONDBLCLK)
+                        user32.SetCapture(hwnd)
                 return 0
             if msg == WM_LBUTTONUP:
-                self.orb.click(x, y)
+                dragged, self.orb._dragging = self.orb._dragging, False
+                user32.ReleaseCapture()
+                if not (dragged and self.orb.typing and self.orb.hit(x, y) in ("pill", "")):
+                    self.orb.click(x, y)
                 return 0
             if msg == WM_CHAR:
                 if self.orb.typing:
@@ -1669,6 +1820,9 @@ class Shell:
                     if rep <= 1 or ch in (8, 127):  # holding a key repeats Backspace only, never text
                         self.orb.key(ch)
                 return 0
+            if msg == WM_KEYDOWN and self.orb.typing:
+                if self.orb.nav(wp & 0xFFFF):
+                    return 0
             if msg == WM_ACTIVATE:
                 if (wp & 0xFFFF) == 0 and self.orb.typing:
                     if time.monotonic() < self.orb._ignore_deactivate_until:
@@ -1681,6 +1835,8 @@ class Shell:
                 self._show_edge("")
                 return 0
             if msg == WM_MOUSEMOVE:
+                if self.orb._dragging:
+                    self.orb.drag(x)
                 h = self.orb.hit(x, y)
                 if h != self.orb.hover:
                     self.orb.hover = h

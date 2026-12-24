@@ -158,6 +158,25 @@
   new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ["data-task"] });
   new MutationObserver(() => { sync(); if (!fresh) scrollDown(); }).observe($(".task-summary"), { childList: true, characterData: true, subtree: true });
 
+  // Copy Sky's answer, as in any chat
+  const copyBtn = $(".copy-answer"), summary = $(".task-summary");
+  const syncCopy = () => { const v = summary.hidden || !summary.textContent.trim(); if (copyBtn.hidden !== v) copyBtn.hidden = v; };
+  new MutationObserver(syncCopy).observe(summary, { attributes: true, childList: true, characterData: true, subtree: true });
+  syncCopy();
+  copyBtn.addEventListener("click", async () => {
+    const label = copyBtn.querySelector("span");
+    try {
+      await navigator.clipboard.writeText(summary.textContent.trim());
+      label.textContent = "Copied";
+    } catch {
+      const r = document.createRange(); r.selectNodeContents(summary);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      document.execCommand("copy"); sel.removeAllRanges();
+      label.textContent = "Copied";
+    }
+    setTimeout(() => (label.textContent = "Copy"), 1400);
+  });
+
   // ----------------------------------------------------------------- the rest
   const hide = (el, v) => { if (el && el.hidden !== v) el.hidden = v; };
   setInterval(() => {

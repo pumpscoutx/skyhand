@@ -1,12 +1,17 @@
-"""Speaks Skyhand's short replies aloud with the voice built into Windows.
+"""Speaks Skyhand's short replies aloud.
 
-One hidden PowerShell process (System.Speech) is started on the first reply and
+Sky's own voice (audio/tts.py: a natural on-device model) when it is downloaded and this computer makes speech
+faster than it plays; until then, and on a computer too slow for it, the voice built into Windows. The model is
+fetched in the background the first time a reply is spoken.
+
+For the Windows voice one hidden PowerShell process (System.Speech) is started on the first reply and
 kept running, so later replies start in milliseconds. `speaking` is true while a
 reply plays (and a moment after), so the microphone can ignore Skyhand's own voice.
 Elsewhere (macOS: the Mac app speaks itself) `available` is False and nothing happens.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -45,7 +50,11 @@ def speakable(text: str) -> str:
 class Speaker:
     available = sys.platform == "win32"
 
-    def __init__(self) -> None:
+    def __init__(self, data_dir: str | None = None, voice=lambda: "female") -> None:
+        self.data_dir = data_dir
+        self.voice = voice  # () -> "female" | "male", read when the model is first loaded
+        self.neural = None  # tts.NeuralVoice once its model is here
+        self._fetching = False
         self.proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._busy_until = 0.0
@@ -71,8 +80,50 @@ class Speaker:
         with self._lock:
             self._pending = 0
 
+    def _neural_ready(self):
+        """Sky's own voice, if it is here and fast enough on this computer; starts fetching it otherwise."""
+        n = self.neural
+        if n is not None:
+            return None if n.too_slow else n
+        if not self.available or not self.data_dir or os.environ.get("SKYHAND_SYSTEM_VOICE"):  # (macOS speaks itself)
+            return None
+        try:
+            from ..audio import local_stt, tts
+        except Exception:
+            return None
+        if not local_stt.available():
+            return None
+        if tts.installed(self.data_dir):
+            try:
+                self.neural = tts.NeuralVoice(self.data_dir, self.voice(), on_done=self._done)
+                threading.Thread(target=self.neural.load, daemon=True).start()  # ~2 s, off the reply's path
+            except Exception:
+                return None
+            return None  # still loading: this reply uses the system voice
+        if not self._fetching:
+            self._fetching = True
+
+            def fetch():
+                import asyncio
+
+                try:
+                    asyncio.run(tts.ensure_model(self.data_dir))
+                except Exception:
+                    self._fetching = False  # try again on a later reply
+
+            threading.Thread(target=fetch, daemon=True, name="sky-voice-fetch").start()
+        return None
+
+    def _done(self) -> None:
+        with self._lock:
+            self._pending = max(0, self._pending - 1)
+            self._busy_until = time.monotonic() + TAIL_S
+
     def warm(self) -> None:
-        """Start the voice process ahead of the first reply (about a second, once)."""
+        """Start the voice ahead of the first reply (about a second, once)."""
+        n = self._neural_ready()
+        if n is not None or (self.neural is not None and not self.neural.too_slow):
+            return
         if self.available and (self.proc is None or self.proc.poll() is not None):
             try:
                 self._start()
@@ -81,9 +132,22 @@ class Speaker:
 
     def say(self, text: str) -> None:
         text = speakable(text)
-        if not text or not self.available:
+        if not text:
             return
-        self.warm()
+        n = self._neural_ready()
+        if n is not None and n._tts is not None:
+            with self._lock:
+                self._pending += 1
+                self._busy_until = time.monotonic() + 3 + len(text) * 0.09  # until its audio has played
+            n.say(text)
+            return
+        if not self.available:
+            return
+        if self.proc is None or self.proc.poll() is not None:
+            try:
+                self._start()
+            except OSError:
+                self.available = False
         if not self.available or self.proc is None:
             return
         with self._lock:
@@ -99,6 +163,8 @@ class Speaker:
 
     def stop(self) -> None:
         """Cut the reply short (you started talking, or pressed stop)."""
+        if self.neural is not None:
+            self.neural.stop()
         proc, self.proc = self.proc, None
         with self._lock:
             self._pending = 0

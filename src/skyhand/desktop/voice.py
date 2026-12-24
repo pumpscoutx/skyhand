@@ -226,6 +226,12 @@ class VoiceSession:
         """The first time: download the on-device speech model, showing progress."""
         from ..audio import local_stt
 
+        from ..audio.vad import ensure_silero
+
+        try:
+            await ensure_silero(self.cfg.data_dir)  # 2 MB, once: hears soft speech, not typing or fans
+        except Exception:
+            pass  # loudness alone still works
         if local_stt.installed(self.cfg.data_dir):
             return
         self._push(listening=False, preparing=True, text=f"Getting voice ready… 0 of {local_stt.MODEL_MB} MB")
@@ -291,7 +297,8 @@ class VoiceSession:
         partial_s = getattr(self.cfg, "partial_every_s", None) or PARTIAL_EVERY_S
         pipe = VoicePipeline(stt, decider, partial_every_s=partial_s, act_threshold=0.65, min_words_for_intent=MIN_WORDS,
                              on_intent=on_intent, on_final=on_final, on_partial=on_partial, gate=self.gate,
-                             context=self.context, quick_end=self.quick_end, quick_end_ms=120)
+                             context=self.context, quick_end=self.quick_end, quick_end_ms=120,
+                             data_dir=str(self.cfg.data_dir))
         # Open the connections now, so the first words you say don't wait for a handshake.
         from ..providers._http import prewarm
 

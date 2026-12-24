@@ -19,7 +19,7 @@ from typing import AsyncIterator, Awaitable, Callable
 from ..decide import base as dq
 from ..decide.base import Decider
 from .stt import STT
-from .vad import EnergyVAD
+from .vad import EnergyVAD, make_vad
 from .wake import WakeGate
 
 INTENT_COMPLETE = dq.Question(
@@ -53,6 +53,16 @@ _ARTICLES = {"the", "a", "an", "my", "up"}
 _SIMPLE = {"scroll down", "scroll up", "go back", "go forward", "new tab", "close tab", "next tab",
            "previous tab", "zoom in", "zoom out", "refresh the page", "reload the page",
            "search youtube for", "search google for", "open wikipedia", "open gmail"}
+
+
+BUSY_BAR = 0.75  # how sure "this is for Sky" must be while a task runs (0.5 when idle)
+
+
+def related_words(text: str) -> bool:
+    """Sounds like it is for the assistant without a model to judge: its name, a short command, or a stop."""
+    w = "".join(c if c.isalnum() or c in " '" else " " for c in text.lower()).split()
+    return ("sky" in w or len(w) <= 4 or obvious_command(text)
+            or bool(w) and w[0] in {"stop", "wait", "cancel", "no", "pause", "undo", "now", "then", "also", "and"})
 
 
 def obvious_command(text: str) -> bool:
@@ -128,6 +138,7 @@ class VoicePipeline:
     quick_end: Callable[[str], bool] | None = None
     quick_end_ms: int = 120
     quick_end_max_s: float = 3.0  # only short stretches of speech (since the last pause) are finished early
+    data_dir: str | None = None  # where the neural speech detector is kept (loudness is used without it)
 
     def _begin(self) -> None:
         if self.gate is not None:
@@ -172,6 +183,14 @@ class VoicePipeline:
         except Exception:
             return False
 
+    def _act_bar(self) -> float:
+        """Sureness needed to start on half a sentence: higher while a task runs."""
+        return max(self.act_threshold, BUSY_BAR) if self._busy() else self.act_threshold
+
+    def _busy(self) -> bool:
+        d = self._doing()
+        return bool(d) and not d.startswith("Just finished")
+
     def _doing(self) -> str:
         try:
             return " ".join(str(self.context() or "").split())[:400] if self.context else ""
@@ -213,7 +232,7 @@ class VoicePipeline:
             if self._fired or len(text.split()) < self.min_words_for_intent:
                 return
             p, dms = await self._addressed(text, partial=True)
-            if p is not None and p >= self.act_threshold and not self._fired:
+            if p is not None and p >= self._act_bar() and not self._fired:
                 self._fired = True
                 pending_fired = True
                 self.events.append(VoiceEvent("intent", text, time.monotonic() - start, p, stt_ms, dms))
@@ -242,7 +261,7 @@ class VoicePipeline:
         try:
             async for pcm, rate in chunks:
                 if vad is None:
-                    vad = EnergyVAD(rate=rate)
+                    vad = make_vad(rate, self.data_dir)
                 for ev in vad.feed(pcm):
                     if ev.kind == "start":
                         last_partial = time.monotonic()
@@ -289,8 +308,12 @@ class VoicePipeline:
                 return
         fired = self._fired
         p, dms = (1.0, 0.0) if (fired or woken) else await self._addressed(text)
-        # While a task runs, more of what is said nearby is not for the assistant.
-        bar = 0.6 if self._doing() else 0.5
+        # While a task runs, much of what is said nearby (a call, someone in the room, a video) isn't for the
+        # assistant: it takes a clear request or a follow-up on the task to cut in.
+        busy = self._busy()
+        bar = BUSY_BAR if busy else 0.5
+        if (p is None or self.decider is None) and busy and not (fired or woken or related_words(text)):
+            p = 0.0  # nothing could judge it, and it doesn't sound like a command: leave the task alone
         kind = "final" if (p is None or p >= bar) else "ignored"
         self.events.append(VoiceEvent(kind, text, time.monotonic() - start, p, stt_ms, dms))
         if kind == "final":
@@ -330,7 +353,7 @@ class VoicePipeline:
 
         async def check(words: str) -> None:
             p, dms = await self._addressed(words, partial=True)
-            if p is not None and p >= self.act_threshold and not self._fired:
+            if p is not None and p >= self._act_bar() and not self._fired:
                 self._fired = True
                 self.events.append(VoiceEvent("intent", words, time.monotonic() - start, p, 0.0, dms))
                 await self._emit(self.on_intent, words)
@@ -347,7 +370,7 @@ class VoicePipeline:
         try:
             async for pcm, rate in chunks:
                 if vad is None:
-                    vad = EnergyVAD(rate=rate)
+                    vad = make_vad(rate, self.data_dir)
                 events = vad.feed(pcm)
                 # After a short pause in a short utterance, the words so far are finished on the side
                 # while a fresh recognizer stream listens on (a pause is a break between words): a whole

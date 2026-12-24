@@ -253,3 +253,6 @@ body::after { display: none; }
 [data-view="run"]:not(.convo):not([hidden]) { padding-bottom: 8vh; }
 @media (max-height: 820px) { [data-view="run"]:not(.convo):not([hidden]) { padding-bottom: 5vh; } }
 .ideas .empty, .ideas .empty[hidden] { display: block !important; }
+
+.turn .task-text, .turn .task-summary, .past-turn .pt-user, .past-turn .pt-reply { user-select: text; cursor: text; }
+.turn .task-actions { gap: 2px; }

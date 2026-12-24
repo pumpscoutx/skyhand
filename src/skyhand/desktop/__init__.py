@@ -42,6 +42,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "connect-src ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 CONFIRM_TIMEOUT_S = 30
 MAX_HISTORY = 60
+FINISHED = "Just finished: "  # how the voice check is told about the task before (not one still running)
 MODEL_STATE_TTL_S = 1.0  # the window's model status is at most this old
 CLICK_SEEN_S = 10.0  # "click X" ends early when X was on screen this recently
 MODEL_WARM_S = 60.0  # the model replies fast this long after its last call
@@ -49,7 +50,7 @@ DEFAULT_PREFS = {"mode": "live", "theme": "auto", "hud": True, "hud_pin": False,
                  "voice_hotkey": "ctrl+alt+space", "start_at_login": False,
                  "listen_on_open": True, "listen_until_stop": True, "ask_first": False, "speak_replies": True,
                  "wake_word": True, "auto_update": True, "show_in_recordings": False, "engine": "live",
-                 "live_turbo": True}
+                 "live_turbo": True, "voice": "female"}
 
 
 def _data(name: str) -> Path:
@@ -113,7 +114,7 @@ class DesktopApp:
         self._task_queue: list[tuple[str, bool, bool]] = []
         from .speaker import Speaker
 
-        self.speaker = Speaker()
+        self.speaker = Speaker(str(cfg.data_dir), voice=lambda: self.prefs.get("voice", "female"))
         self.quick = None  # instant keys ("left", "up"), made on first use
         self.eyes = None  # the screen's elements, read ahead for instant clicks
         self.live_engine = None  # Settings > Live engine: the realtime model, made on first use
@@ -529,6 +530,15 @@ class DesktopApp:
     def _doing(self) -> str:
         """What the running task was asked ("" when idle), for judging what is said."""
         if not self._busy():
+            # Just after a task, what it was about: a follow-up on the same thing ("now send it to Sam") is for Sky.
+            import time as _t
+
+            from ..live.pill_request import THREAD_S
+
+            th = self.hold.get("pill_thread") or {}
+            if th.get("goal") and _t.monotonic() - th.get("t", 0) < THREAD_S:
+                said = f" (Sky said: {th['said'][:160]})" if th.get("said") else ""
+                return f"{FINISHED}{th['goal'][:240]}{said}"
             return ""
         return getattr(self.hold.get("brain"), "task", "") or (self.task.d.get("text", "") if self.task else "")
 
@@ -845,6 +855,12 @@ class DesktopApp:
             clean.pop("theme")
         if "engine" in clean and clean["engine"] not in {"loop", "live"}:
             clean.pop("engine")
+        if "voice" in clean:
+            if clean["voice"] not in {"female", "male"}:
+                clean.pop("voice")
+            elif clean["voice"] != self.prefs.get("voice") and self.speaker.neural is not None:
+                self.speaker.stop()
+                self.speaker.neural = None  # the next reply loads the new voice
         if "live_turbo" in clean:
             self.cfg.live_turbo = bool(clean["live_turbo"])
             from ..live.perf import live_perf
