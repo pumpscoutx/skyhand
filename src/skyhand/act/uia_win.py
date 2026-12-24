@@ -42,6 +42,8 @@ ACTIONABLE = {50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 500
 
 DESKTOPS = {"Progman", "WorkerW"}
 TRAYS = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+GWL_STYLE, WS_MAXIMIZEBOX, GW_OWNER, SW_MAXIMIZE = -16, 0x10000, 4, 3
+WM_SYSCOMMAND, SC_MAXIMIZE = 0x112, 0xF030
 GWL_EXSTYLE, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = -20, 0x20, 0x80, 0x08000000
 
 # property ids
@@ -297,6 +299,8 @@ class _Reader:
         """The window a small pop-up belongs to (a bubble, a menu, a dialog): what the user is looking
         at is still that window, so it is read too. Nothing when the one in front is a window itself."""
         u = self.user32
+        if self._stands_alone(front):  # (however small: what is behind it is another window, not this one's page)
+            return []
 
         def box(h):
             r = wintypes.RECT()
@@ -326,6 +330,28 @@ class _Reader:
 
         u.EnumWindows(each, 0)
         return main
+
+    def _stands_alone(self, h: int) -> bool:
+        """A window of its own, with a Maximise button and no window it belongs to; not a dialog, menu or bubble."""
+        self.user32.GetWindow.restype = wintypes.HWND
+        return bool(self.user32.GetWindowLongW(wintypes.HWND(h), GWL_STYLE) & WS_MAXIMIZEBOX) \
+            and not self.user32.GetWindow(wintypes.HWND(h), GW_OWNER)
+
+    def enlarge(self) -> bool:
+        """The window in use made as big as the screen, when it isn't yet: True once it is."""
+        u = self.user32
+        h = next(iter(self._targets(u.GetForegroundWindow())), 0)
+        if not h or not self._stands_alone(h) or u.IsZoomed(wintypes.HWND(h)):
+            return False
+        for ask in (lambda: u.ShowWindowAsync(wintypes.HWND(h), SW_MAXIMIZE),
+                    lambda: u.PostMessageW(wintypes.HWND(h), WM_SYSCOMMAND, SC_MAXIMIZE, 0)):
+            ask()
+            end = time.monotonic() + 0.8
+            while time.monotonic() < end:
+                if u.IsZoomed(wintypes.HWND(h)):
+                    return True
+                time.sleep(0.02)
+        return False
 
     def _named(self, uia, words: str) -> ctypes.c_void_p:
         """Condition: these words in its name. The app searches, so a long page needn't be listed (seconds)."""
@@ -1161,6 +1187,12 @@ def read_below(max_chars: int = 6000) -> str:
     """The text that is there but scrolled out of view ("" when none, or off Windows)."""
     r = _the_reader()
     return r.below(max_chars) if r else ""
+
+
+def enlarge_window(_=None) -> bool:
+    """The window in use fills the screen now, and didn't before (Skyhand's own pill may stand in front of it)."""
+    r = _the_reader()
+    return bool(r and r.enlarge())
 
 
 def nudge_page(times: int | None = None) -> bool:

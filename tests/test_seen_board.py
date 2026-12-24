@@ -266,3 +266,39 @@ def test_a_game_that_was_interrupted_is_taken_up_again(monkeypatch):
     assert again(after("e2e4", "e7e5"))[1] == ["e2e4", "e7e5"]
     assert again(after("e2e4", "e7e5", "g1f3", "g8f6"))[1] == ["e2e4", "e7e5", "g1f3", "g8f6"]
     assert again(after("d2d4", "d7d5", "c2c4")) is None
+
+
+@pytest.mark.parametrize("last", [True, False])
+def test_what_comes_up_over_the_board_is_never_clicked(monkeypatch, last):
+    """A result slides over the board before the winning move was seen on it: the game is won, and nothing more is
+    clicked. In the middle of a game Skyhand stops and says so."""
+    clicked = []
+
+    async def allowed(played, data_dir=None):
+        return ["e2e4", "d2d4"] if not played else [] if last else ["e7e5", "c7c5"]
+
+    async def best(played, data_dir=None):
+        return "e2e4"
+
+    monkeypatch.setattr(chess, "allowed", allowed)
+    monkeypatch.setattr(chess, "best", best)
+
+    def grab(part=None):
+        img = draw(chess.FIRST)
+        if clicked:
+            ImageDraw.Draw(img).rectangle((290, 200, 610, 440), fill=(35, 34, 32))
+            ImageDraw.Draw(img).rectangle((320, 330, 580, 380), fill=(110, 170, 70))
+        return (img, 0, 0) if part is None else (img.crop((part[0], part[1], part[0] + part[2], part[1] + part[3])), part[0], part[1])
+
+    async def act(lines):
+        clicked.extend(lines)
+        return [f"{l} (ok)" for l in lines]
+
+    a = LiveAgent.__new__(LiveAgent)
+    a.may_act = a.driving = True
+    a.acted = []
+    a.s = types.SimpleNamespace(live_act=act, screen_part=grab, clock=types.SimpleNamespace(now=lambda: 0.0),
+                                ring=types.SimpleNamespace(newest=lambda: Frame(b"", 960, 640, 0.0)))
+    got = asyncio.run(a._play_seen(True))
+    assert len(clicked) == 2 and got["ok"] is last
+    assert got["stopped"].startswith("the game is over" if last else "something came up over the board")

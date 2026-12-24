@@ -574,6 +574,13 @@ class WindowsLiveHost:
         """Wake a page that shows nothing to read although its tab is in front."""
         return bool(await self._on_screen_thread("nudge_page", times, default=False))
 
+    async def enlarge_window(self) -> bool:
+        """The window in use fills the screen, when it didn't yet (something in it is cut off)."""
+        grown = bool(await self._on_screen_thread("enlarge_window", None, default=False))
+        if grown:
+            self.invalidate_elements()
+        return grown
+
     def front_window(self) -> int:
         """The window in front (0 where that can't be told)."""
         try:

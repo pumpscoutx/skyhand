@@ -1989,7 +1989,7 @@ class LiveAgent:
     async def _browsers_bar(self, f: "Found") -> str:
         """A button of the browser's own bar (bookmark star, extensions, tab list) when the request names nothing of
         it: the request is about the page in front, so the page's own one is meant ("click the star")."""
-        from .click_guard import page_of
+        from .click_guard import CAPTION, page_of
 
         els = await self._read_elements(recent=True) or []
         bar, page = page_of(els)
@@ -1998,6 +1998,8 @@ class LiveAgent:
         name = re.sub(r"^\S*AX\w+\s+", "", str(f.label or "")).strip(" '\"")
         asked = set(words_of(self.request or self.user_text or ""))
         mine = set(words_of(name)) - {"this", "the", "button"}
+        if mine and mine <= CAPTION:  # (the window's size: nothing of the page is meant, and nothing is lost by it)
+            return ""
         if not mine or mine & asked or ADDRESS_BAR.search(name) or re.search(r"\b(?:back|forward|reload|refresh|tab|address|url|bookmark)", self.request or self.user_text or "", re.I):
             return ""
         return (f"{name!r} is the browser's own button, and the request is about the page: name what is on the page "
@@ -3775,6 +3777,14 @@ class LiveAgent:
                 await asyncio.sleep(0.012)
             return last[0] if last else None
 
+        async def covered(*could: dict) -> bool:
+            """Something lies over the board now (a result, a notice): several squares look like nothing they could hold.
+            A click there would land on that, not on the board."""
+            board.hidden = set()
+            dots = await asyncio.to_thread(board.cells, (await asyncio.to_thread(grab, part, True) if cover else
+                                                         await asyncio.to_thread(grab, part))[0])
+            return sum(min(board.unlike(dots[sq], now[sq], sq) for now in could) > 2 * sb.AGAINST for sq in dots) >= 4
+
         async def click(sq: str) -> str:
             spot = self._to_shot(left + board.middle(sq)[0], top + board.middle(sq)[1])
             return f"click {spot[0]} {spot[1]}"
@@ -3800,7 +3810,7 @@ class LiveAgent:
             replies = await solver.allowed([*played, move], data_dir)
             options = [cells, done, *(solver.after(done, r) for r in replies)]
             two, i = [await click(a), await click(b)], None
-            still, now_allowed = {}, []
+            still, now_allowed, over = {}, [], False
             if len(move) > 4:
                 now_allowed = await solver.allowed(played, data_dir)
                 still = await asyncio.to_thread(board.cells, (await asyncio.to_thread(grab, part))[0])
@@ -3818,6 +3828,14 @@ class LiveAgent:
                 i = await see(options, 1.6, till=lambda k: k > 0, own=True)
                 if i:
                     break
+                if over := await covered(cells, done):
+                    if not replies:  # (the move that ends the game: its result came up over the board)
+                        i = 1
+                    break
+            if not i and over:
+                why = ("something came up over the board: read what it says and deal with it, then play best again "
+                       "(the game is taken up where it stands)")
+                break
             if not i and lost[0]:
                 why = LOST_TRACK
                 break
@@ -3912,6 +3930,12 @@ class LiveAgent:
         got = await look()
         if got is None and (seen := await self._play_seen(until_over)) is not None:
             return seen  # (a board that is only drawn, followed by its picture)
+        enlarge = getattr(self.s, "enlarge_window", None)
+        if got is None and enlarge is not None and await enlarge():  # (the board may be cut off by a small window)
+            await asyncio.sleep(0.8)  # (the page lays itself out again)
+            got = await look()
+            if got is None and (seen := await self._play_seen(until_over)) is not None:
+                return seen
         if got is None:
             return {"ok": False, "error": "no whole board is in view. If part of it is cut off or covered, bring all of it into "
                     "view first (click its window's Maximise button, or scroll), start the game if it isn't running, then "
